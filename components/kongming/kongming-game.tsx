@@ -873,7 +873,15 @@ export default function KongmingGame({
   // 只能用整数倍放大 + 整像素定位，否则瓦片会被浏览器重采样，烘焙阴影边缘出现半像素断层。
   const [viewScale, setViewScale] = useState(1);
   const [viewOffset, setViewOffset] = useState({ x: 0, y: 0 });
+  // 坐标网格：按 G 切换，给场景坐标对表用（每格左上角写 gx,gy）。
+  const [gridOn, setGridOn] = useState(false);
   const suppressInteractUntil = useRef(0);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("grid") === "1") setGridOn(true);
+  }, []);
 
   useEffect(() => {
     const el = fieldViewRef.current;
@@ -3110,6 +3118,12 @@ export default function KongmingGame({
     }
     if (isDir || ["KeyJ", "KeyK"].includes(key)) e.preventDefault();
     if (key === "KeyJ" || key === "KeyK") gameAudio.play("click");
+    // G：切换坐标网格，任何界面都能开，用来核对场景格子。
+    if (key === "KeyG") {
+      e.preventDefault();
+      setGridOn((on) => !on);
+      return;
+    }
     const s = snapRef.current;
 
     if (s.dialogue) {
@@ -3874,6 +3888,53 @@ export default function KongmingGame({
                   className={styles.pixel}
                   preserveAspectRatio="none"
                 />
+              )}
+              {gridOn && map && (
+                <g pointerEvents="none">
+                  {Array.from({ length: map.w * map.h }, (_, i) => {
+                    const gx = map.x + (i % map.w);
+                    const gy = map.y + map.h - 1 - Math.floor(i / map.w);
+                    const x = sx(gx) - cell / 2;
+                    const y = sy(gy) - cell / 2;
+                    if (x < -cell || y < -cell || x > viewW || y > viewH) return null;
+                    return (
+                      <g key={`grid-${gx}-${gy}`}>
+                        <rect
+                          x={x}
+                          y={y}
+                          width={cell}
+                          height={cell}
+                          fill="none"
+                          stroke="#ffffff"
+                          strokeOpacity={0.4}
+                          strokeWidth={0.5}
+                        />
+                        <text
+                          x={x + 1.5}
+                          y={y + 8}
+                          fontSize={7}
+                          fill="#101010"
+                          stroke="#ffffff"
+                          strokeWidth={1.8}
+                          paintOrder="stroke"
+                          strokeLinejoin="round"
+                          style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+                        >
+                          {`${gx},${gy}`}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  <rect
+                    x={sx(Math.round(s.x)) - cell / 2}
+                    y={sy(Math.round(s.y)) - cell / 2}
+                    width={cell}
+                    height={cell}
+                    fill="none"
+                    stroke="#ff4b4b"
+                    strokeWidth={1.5}
+                  />
+                </g>
               )}
             </svg>
 
