@@ -1,3 +1,12 @@
+## [0.108.8] - 2026-12-04
+
+### 军师体系与阵形人数门槛
+
+- **军师任命**：按原版 `TeamManager.Adviser` / `SelectGeneralListView.AdviserHandler`，军帐「部将」页按 **J** 让当前武将出任军师、再按一次卸任；智力低于 `AdviserMinLer = 160` 的武将提示「×××无法成为军师」。页签上标「·军师」，页头显示「军师 刘备　剩余 SP 7 / 109」。
+- **SP 上限按智力折算**：原版 `AdviserMaxMp`：有军师时 `CalcMaxMp(ler) = clamp((int)(MaxMp × ler / 255), 0, MaxMp)`，没有军师时才直接用等级上限。任命 / 卸任按 `MP` setter 的 `MpRatio` 同比重算当前 SP（`(int)(AdviserMaxMp × 比率)`，截断不回满）；升级时 `LevelTo` 先重算等级上限再按同一比例抬值、最后夹到折算后的上限；住宿 / 野营帐 / 剧情 `Rest()` 按折算后的上限回满。存档新增 `adviser`（军师武将 id），旧档读入后为「未设军师」，SP 夹进按等级重算的上限。
+- **谋略以军师为准**：原版 `SkillsInBattle = AdviserSkills`，战场谋略列表与军帐计策页都改为列**军师的计策**，不再按当前行动者取；未设军师时军帐提示「未设置军师，无法使用谋略」、战场同句，军师战死时军帐「军师已战死，无法使用谋略」、战场「军师战死，无法使用谋略」（原版 `MenuAllPanel` 与 `WaitCommand` 的两处文案本就不同）。军帐「部将」页各将的谋略栏保留，仍可逐个查看。
+- **非默认阵形要 5 人**：原版 `FormationCommand` 在扣 SP 之后判定 `playerTeamData.AliveCharacters.Count < 5 && formation != defaultFormation` → toast「当前队伍人数不足」。网页版同步接入（存活 = `!dead && hp > 0`），阵形页把不满足的阵形卡按「SP 不足」同样的方式压暗并写「人数不足 需 5 人」，默认阵形「散开阵」不受此限。
+
 ## [0.108.7] - 2026-12-04
 
 ### 战斗：敌将谋略、计策目标切换、施法特效与血条基准

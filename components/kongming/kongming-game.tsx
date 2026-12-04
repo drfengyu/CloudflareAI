@@ -321,6 +321,8 @@ interface SavePayload {
   activityConsumeGold?: number;
   mp: number;
   maxMp: number;
+  /** 原版 SaveData.adviserIndex：出任军师的武将 id，null 表示未设军师。 */
+  adviser?: number | null;
   level: number;
   exp: number;
   inventory: InventorySlot[];
@@ -348,6 +350,8 @@ interface Snap {
   activityConsumeGold?: number;
   mp: number;
   maxMp: number;
+  /** 出任军师的武将 id（原版 TeamManager.Adviser）；null 表示未设军师。 */
+  adviser: number | null;
   level: number;
   exp: number;
   inventory: InventorySlot[];
@@ -705,6 +709,20 @@ export function maxMpForLevel(level: number) {
   return clamp(Math.floor((level - 1) * 4.5) + BASE_MAX_MP, 0, 255);
 }
 
+/** 原版 TeamManager.AdviserMinLer：智力不到 160 的武将不能出任军师。 */
+const ADVISER_MIN_LER = 160;
+
+/**
+ * 原版 TeamManager.CalcMaxMp：军师按智力把等级上限折算成实际谋略点上限，
+ * `clamp((int)(MaxMp * ler / 255), 0, MaxMp)`，智力低于 160 折算为 0。
+ * 没有军师时原版 AdviserMaxMp 直接返回 MaxMp，所以 ler 传 null。
+ */
+export function adviserMaxMpFor(maxMp: number, ler: number | null) {
+  if (ler == null) return maxMp;
+  if (ler < ADVISER_MIN_LER) return 0;
+  return clamp(Math.floor((maxMp * ler) / 255), 0, maxMp);
+}
+
 const EMPTY_SNAP: Snap = {  ready: false,
   screen: "loading",
   titleCursor: 2,
@@ -720,6 +738,7 @@ const EMPTY_SNAP: Snap = {  ready: false,
   activityConsumeGold: 0,
   mp: 10,
   maxMp: 10,
+  adviser: null,
   level: 1,
   exp: 0,
   inventory: [],
@@ -1149,6 +1168,48 @@ export default function KongmingGame({
       spd: (c?.stats[6] ?? 50) + eq.spd,
     };
   }, [equipmentStats]);
+
+  /** 原版 TeamManager.Adviser：按 id 认人，队里没有此人就当没设军师。 */
+  const adviserMemberOf = useCallback((party: Member[], adviser: number | null) =>
+    (adviser == null ? null : party.find((m) => m.id === adviser) ?? null), []);
+
+  /**
+   * 原版 TeamManager.AdviserMaxMp：有军师时按军师智力折算 SP 上限，
+   * 没有军师时退回等级上限。
+   */
+  const adviserMaxMpOf = useCallback((party: Member[], adviser: number | null, maxMp: number) => {
+    const m = adviserMemberOf(party, adviser);
+    return adviserMaxMpFor(maxMp, m ? memberCombatStats(m).ler : null);
+  }, [adviserMemberOf, memberCombatStats]);
+
+  /**
+   * 原版谋略入口的统一判定：未设军师 / 军师已战死都不许用计。
+   * 军帐里原版提示「军师已战死」，战场上提示「军师战死」，所以战死文案由调用方给。
+   */
+  const adviserProblemOf = useCallback((snap: Snap, deadText: string) => {
+    const m = adviserMemberOf(snap.party, snap.adviser);
+    if (!m) return "未设置军师，无法使用谋略";
+    if (m.dead || m.hp <= 0) return deadText;
+    return null;
+  }, [adviserMemberOf]);
+
+  /**
+   * 原版 SelectGeneralListView.AdviserHandler：智力够格的武将点一下就任军师，
+   * 已是军师再点则卸任。任命/卸任都按 MpRatio 重算当前 SP（TeamManager.Adviser setter）。
+   */
+  const appointAdviser = useCallback((member: Member) => {
+    if (memberCombatStats(member).ler < ADVISER_MIN_LER) {
+      toast(`${member.name}无法成为军师`);
+      return;
+    }
+    mutate((prev) => {
+      const oldMax = adviserMaxMpOf(prev.party, prev.adviser, prev.maxMp);
+      const ratio = oldMax > 0 ? prev.mp / oldMax : 1;
+      const nextAdviser = prev.adviser === member.id ? null : member.id;
+      const nextMax = adviserMaxMpOf(prev.party, nextAdviser, prev.maxMp);
+      return { ...prev, adviser: nextAdviser, mp: clamp(Math.trunc(nextMax * ratio), 0, nextMax) };
+    });
+  }, [adviserMaxMpOf, memberCombatStats, mutate, toast]);
 
   const autoEquip = useCallback((party: Member[], inventory: InventorySlot[], onlyLeader = false) => {
     const d = dataRef.current;
@@ -2056,12 +2117,15 @@ export default function KongmingGame({
       party: partyLevel,
       level: leveled.level,
       exp: leveled.exp,
-      // 原版 TeamManager.LevelTo：升级重算上限，并按同一比例抬当前谋略点。
+      // 原版 TeamManager.LevelTo：升级重算等级上限，再按 MpRatio 抬当前谋略点，
+      // 落到实际 SP 上限时仍受军师智力折算（MP setter 会夹到 AdviserMaxMp）。
       ...(() => {
-        const nextMax = maxMpForLevel(leveled.level);
-        if (nextMax === prev.maxMp) return { maxMp: prev.maxMp, mp: prev.mp };
-        const ratio = prev.maxMp > 0 ? prev.mp / prev.maxMp : 1;
-        return { maxMp: nextMax, mp: clamp(Math.round(nextMax * ratio), 0, nextMax) };
+        const nextLevelMax = maxMpForLevel(leveled.level);
+        const oldMax = adviserMaxMpOf(prev.party, prev.adviser, prev.maxMp);
+        const nextMax = adviserMaxMpOf(prev.party, prev.adviser, nextLevelMax);
+        if (nextLevelMax === prev.maxMp) return { maxMp: prev.maxMp, mp: clamp(prev.mp, 0, nextMax) };
+        const ratio = oldMax > 0 ? prev.mp / oldMax : 1;
+        return { maxMp: nextLevelMax, mp: clamp(Math.round(nextMax * ratio), 0, nextMax) };
       })(),
       money: prev.money + rewardMoney,
       battle: prev.battle ? {
@@ -2086,7 +2150,7 @@ export default function KongmingGame({
     locked.current = false;
     finishBattle(result);
     return result;
-  }, [addExp, battlePrompt, finishBattle, makeBattleUnits, memberSkillsAtLevel, mutate, recalcHp]);
+  }, [addExp, adviserMaxMpOf, battlePrompt, finishBattle, makeBattleUnits, memberSkillsAtLevel, mutate, recalcHp]);
 
   /**
    * 原版 TeamMove.CheckMeetEnemy：每走一格 MeetStep++；超过 30 格后按
@@ -2424,7 +2488,7 @@ export default function KongmingGame({
               ...prev,
               money: Math.max(0, prev.money - money),
               activityConsumeGold: (prev.activityConsumeGold ?? 0) + Math.min(prev.money, Math.max(0, money)),
-              mp: prev.maxMp,
+              mp: adviserMaxMpOf(prev.party, prev.adviser, prev.maxMp),
               party: prev.party.map((m) => ({ ...m, hp: resurrect || !m.dead ? m.maxHp : m.hp, dead: resurrect ? false : m.dead })),
             }));
             return undefined;
@@ -2778,6 +2842,7 @@ export default function KongmingGame({
       activityConsumeGold: s.activityConsumeGold ?? 0,
       mp: s.mp,
       maxMp: s.maxMp,
+      adviser: s.adviser,
       level: s.level,
       exp: s.exp,
       inventory: s.inventory,
@@ -2803,6 +2868,10 @@ export default function KongmingGame({
     save = repaired;
     trailRef.current = seedTeamTrail(save.x, save.y, save.dir, Math.max(0, save.party.length - 1));
     followPosRef.current = trailRef.current.map((p) => ({ ...p }));
+    const party = repairStoryParty(save.party, repaired.flags, save.level, d);
+    const levelMaxMp = maxMpForLevel(save.level);
+    const loadAdviser = save.adviser ?? null;
+    const spMax = adviserMaxMpOf(party, loadAdviser, levelMaxMp);
     mutate((prev) => ({
       ...prev,
       screen: "field",
@@ -2811,12 +2880,13 @@ export default function KongmingGame({
       x: save.x,
       y: save.y,
       dir: save.dir,
-      party: repairStoryParty(save.party, repaired.flags, save.level, d),
+      party,
       money: save.money,
       activityRechargeGold: save.activityRechargeGold ?? 0,
       activityConsumeGold: save.activityConsumeGold ?? 0,
-      mp: clamp(save.mp, 0, maxMpForLevel(save.level)),
-      maxMp: maxMpForLevel(save.level),
+      mp: clamp(save.mp, 0, spMax),
+      maxMp: levelMaxMp,
+      adviser: loadAdviser,
       level: save.level,
       exp: save.exp,
       inventory: save.inventory,
@@ -2837,7 +2907,7 @@ export default function KongmingGame({
     const spawn = { x: save.x, y: save.y };
     currentSceneToken.current++;
     setTimeout(() => runAutoEvents(scene, spawn, currentSceneToken.current), 520);
-  }, [currentData, mutate, repairStoryParty, runAutoEvents, toast]);
+  }, [adviserMaxMpOf, currentData, mutate, repairStoryParty, runAutoEvents, toast]);
 
   const useInventoryItem = useCallback((name: string) => {
     const d = currentData();
@@ -2856,7 +2926,7 @@ export default function KongmingGame({
         toast("野营帐：全队兵力与 SP 已恢复");
         return {
           ...prev,
-          mp: prev.maxMp,
+          mp: adviserMaxMpOf(prev.party, prev.adviser, prev.maxMp),
           party: prev.party.map((m) => (m.dead ? m : { ...m, hp: m.maxHp })),
           inventory: inv.filter((i) => i.count > 0),
         };
@@ -2931,9 +3001,17 @@ export default function KongmingGame({
       toast(`SP 不足：${name} 需 ${cost} SP，当前 ${snap.mp}`);
       return;
     }
-    mutate((prev) => ({ ...prev, formation: name, mp: clamp(prev.mp - cost, 0, prev.maxMp) }));
+    // 原版同一处判定：存活武将不满 5 人时，只允许用默认阵形（散开阵）。
+    const defaultFormation = d.content.start.defaultFormation;
+    const aliveCount = snap.party.filter((m) => !m.dead && m.hp > 0).length;
+    if (aliveCount < 5 && name !== defaultFormation) {
+      toast("当前队伍人数不足");
+      return;
+    }
+    const spMax = adviserMaxMpOf(snap.party, snap.adviser, snap.maxMp);
+    mutate((prev) => ({ ...prev, formation: name, mp: clamp(prev.mp - cost, 0, spMax) }));
     toast(cost > 0 ? `阵形变更为 ${name}　消耗 ${cost} SP` : `阵形变更为 ${name}`);
-  }, [currentData, mutate, toast]);
+  }, [adviserMaxMpOf, currentData, mutate, toast]);
 
   /* ------------------------------------------------------------------ */
   /* New game / prologue                                                 */
@@ -2949,6 +3027,9 @@ export default function KongmingGame({
     }
     let inventory: InventorySlot[] = start.inventory.slots.map((slot) => ({ name: slot.item, count: slot.count }));
     const equipped = autoEquip(party, inventory, true);
+    // 原版 GameConfig.adviserIndex：开局可以直接指定军师，-1 表示空。
+    const startAdviser = start.adviserIndex >= 0 ? equipped.party[start.adviserIndex]?.id ?? null : null;
+    const startSpMax = adviserMaxMpOf(equipped.party, startAdviser, start.maxMp);
     mutate((prev) => ({
       ...prev,
       screen: "prologue",
@@ -2959,8 +3040,9 @@ export default function KongmingGame({
       money: start.money,
       activityRechargeGold: 0,
       activityConsumeGold: 0,
-      mp: start.maxMp,
+      mp: startSpMax,
       maxMp: start.maxMp,
+      adviser: startAdviser,
       level: start.lv,
       exp: start.exp,
       flags: {},
@@ -2980,7 +3062,7 @@ export default function KongmingGame({
     if (startScene) {
       // The prologue is rendered first; the first playable scene is 徐州宫殿.
     }
-  }, [autoEquip, currentData, makeMember, mutate]);
+  }, [adviserMaxMpOf, autoEquip, currentData, makeMember, mutate]);
 
   const proceedPrologue = useCallback(() => {
     const d = currentData();
@@ -3353,7 +3435,9 @@ export default function KongmingGame({
       const allies = b.units.filter((u) => u.side === "player" && u.hp > 0);
       const pendingSkill = b.skill ? dataRef.current?.skills.get(b.skill) : undefined;
       const targetList = () => (pendingSkill?.heal || pendingSkill?.resurrect ? allies : enemies);
-      const skills = b.units.find((u) => u.key === b.pending)?.skills ?? [];
+      // 原版 TeamManager.SkillsInBattle 取的是军师的计策，与当前行动的是谁无关。
+      const battleAdviser = s.adviser == null ? null : s.party.find((m) => m.id === s.adviser) ?? null;
+      const skills = battleAdviser ? memberSkillsAtLevel(battleAdviser, s.level) : [];
       const items = s.inventory.filter((i) => {
         const it = dataRef.current?.items.get(i.name);
         return it?.heal;
@@ -3408,7 +3492,10 @@ export default function KongmingGame({
               resolve?.({ type: "defend" });
             }
           } else if (b.cursor === 2) {
-            if (skills.length === 0) toast("尚未习得计策");
+            // 原版 WaitCommand：没军师 / 军师战死时，谋略这一项点不动。
+            const adviserProblem = adviserProblemOf(s, "军师战死，无法使用谋略");
+            if (adviserProblem) toast(adviserProblem);
+            else if (skills.length === 0) toast("尚未习得计策");
             else mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, menu: "skill", cursor: 0 } } : prev);
           } else if (b.cursor === 3) mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, menu: "enemy", cursor: 0 } } : prev);
           else if (b.cursor === 4) {
@@ -3468,7 +3555,13 @@ export default function KongmingGame({
         }
         if (key === "KeyJ") {
           if (p.cursor >= ROOT_ITEMS.length) { closePanel(); return; }
-          openPanel(ROOT_ITEMS[p.cursor]);
+          const kind = ROOT_ITEMS[p.cursor];
+          // 原版 MenuAllPanel.SelectSkillTypesPanel：没军师 / 军师战死时打不开计策页。
+          if (kind === "skills") {
+            const adviserProblem = adviserProblemOf(s, "军师已战死，无法使用谋略");
+            if (adviserProblem) { toast(adviserProblem); return; }
+          }
+          openPanel(kind);
           return;
         }
       }
@@ -3484,6 +3577,12 @@ export default function KongmingGame({
               cursor: 0,
             },
           } : prev);
+          return;
+        }
+        if (key === "KeyJ") {
+          const m = s.party[p.member ?? 0];
+          if (m) appointAdviser(m);
+          return;
         }
         return;
       }
@@ -3549,19 +3648,9 @@ export default function KongmingGame({
         return;
       }
       if (p.kind === "skills") {
-        const member = s.party[p.member ?? 0];
-        const skills = member ? memberSkillsAtLevel(member, s.level) : [];
-        if (key === "KeyA" || key === "KeyD") {
-          mutate((prev) => prev.panel ? {
-            ...prev,
-            panel: {
-              ...prev.panel,
-              member: ((prev.panel.member ?? 0) + (key === "KeyA" ? prev.party.length - 1 : 1)) % Math.max(1, prev.party.length),
-              cursor: 0,
-            },
-          } : prev);
-          return;
-        }
+        // 原版计策页列的是军师的计策（TeamManager.SkillsInBattle），不按人切换。
+        const adviser = adviserMemberOf(s.party, s.adviser);
+        const skills = adviser ? memberSkillsAtLevel(adviser, s.level) : [];
         if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? Math.max(1, skills.length) - 1 : 1)) % Math.max(1, skills.length) } } : prev);
         if (key === "KeyJ") { const sk = skills[p.cursor]; if (sk) useSkillInfo(sk); }
         return;
@@ -3625,7 +3714,7 @@ export default function KongmingGame({
       else if (key === "KeyJ") void interact();
       else if (key === "KeyK") openPanel("root");
     }
-  }, [activateTitle, activity, banner, buyShopItem, changeFormation, closeCouponVendor, closePanel, closeShop, continueBattleOutcome, currentData, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, saveGame, startNewGame, toast, useInventoryItem, useSkillInfo, interact]);
+  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, buyShopItem, changeFormation, closeCouponVendor, closePanel, closeShop, continueBattleOutcome, currentData, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, saveGame, startNewGame, toast, useInventoryItem, useSkillInfo, interact]);
 
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
@@ -3843,9 +3932,13 @@ export default function KongmingGame({
   };
   const panel = s.panel;
   const battle = s.battle;
+  const adviser = adviserMemberOf(s.party, s.adviser);
+  /** 原版 TeamManager.AdviserMaxMp：实际可用的谋略点上限。 */
+  const spMax = adviserMaxMpOf(s.party, s.adviser, s.maxMp);
   const pendingUnit = battle ? battle.units.find((u) => u.key === battle.pending) : null;
   const enemies = battle ? battle.units.filter((u) => u.side === "enemy" && u.hp > 0) : [];
-  const battleSkills = pendingUnit?.skills ?? [];
+  // 战场上能放的计策取自军师，和当前轮到谁无关。
+  const battleSkills = adviser ? memberSkillsAtLevel(adviser, s.level) : [];
   const battleItems = s.inventory.filter((i) => data.items.get(i.name)?.heal);
   const battleLeaderKey = battle?.units.find((u) => u.side === "player")?.key;
   // 原版 BattleCharacterMono：fillAmount = min(1, Hp / TeamData.HpBarMaxHp)，
@@ -4385,7 +4478,7 @@ export default function KongmingGame({
                   );
                 })() : battle.menu === "skill" ? (
                   <div className={styles.battleSkillMenu}>
-                    <div className={styles.battleSkillHead}><span>谋略</span><b>剩余 SP {s.mp}</b></div>
+                    <div className={styles.battleSkillHead}><span>谋略</span><b>剩余 SP {s.mp} / {spMax}</b></div>
                     <div className={styles.battleSkillGrid} data-km-scroll="1">
                       {battleSkills.map((name, i) => {
                         const sk = data.skills.get(name);
@@ -4469,9 +4562,12 @@ export default function KongmingGame({
                   <div className={`${styles.panelBody} ${styles.generalBody}`} data-km-scroll="1">
                     <div className={styles.memberTabs}>
                       {s.party.map((member, i) => (
-                        <span key={member.key} className={(panel.member ?? 0) === i ? styles.tabOn : undefined}>{member.name}</span>
+                        <span key={member.key} className={(panel.member ?? 0) === i ? styles.tabOn : undefined}>{member.name}{member.id === s.adviser ? "·军师" : ""}</span>
                       ))}
-                      <small>A/D 切换</small>
+                      <small>A/D 切换　J 任军师／卸任</small>
+                    </div>
+                    <div className={styles.moneyLine}>
+                      军师 <b>{adviser ? `${adviser.name}　剩余 SP ${s.mp} / ${spMax}` : "未设置　J 任命"}</b>
                     </div>
                     <div className={styles.generalCard}>
                       <div className={styles.generalPortrait}>
@@ -4628,18 +4724,14 @@ export default function KongmingGame({
               )}
 
               {panel.kind === "skills" && (() => {
-                const m = s.party[panel.member ?? 0];
-                const skills = m ? memberSkillsAtLevel(m, s.level) : [];
+                const skills = adviser ? memberSkillsAtLevel(adviser, s.level) : [];
                 return (
                   <div className={styles.panelBody} data-km-scroll="1">
-                    <div className={styles.memberTabs}>
-                      {s.party.map((member, i) => (
-                        <span key={member.key} className={(panel.member ?? 0) === i ? styles.tabOn : undefined}>{member.name}</span>
-                      ))}
-                      <small>A/D 切换</small>
+                    <div className={styles.moneyLine}>
+                      军师 <b>{adviser ? adviser.name : "未设置"}</b>
                     </div>
                     <div className={styles.menuSkillHead}>
-                      <span>剩余 SP</span><b>{s.mp} / {s.maxMp}</b>
+                      <span>剩余 SP</span><b>{s.mp} / {spMax}</b>
                     </div>
                     {skills.length > 0 ? (
                       <div className={styles.menuSkillGrid}>
@@ -4657,11 +4749,12 @@ export default function KongmingGame({
 
               {panel.kind === "formations" && (() => {
                 const owned = learnedFormationsAtLevel(data.content, s.level, s.formation);
+                const aliveCount = s.party.filter((m) => !m.dead && m.hp > 0).length;
                 return (
                   <div className={styles.panelBody} data-km-scroll="1">
                     <div className={styles.moneyLine}>当前阵形 <b>{s.formation}</b><span className={styles.formationHint}>J 变阵</span></div>
                     <div className={styles.menuSkillHead}>
-                      <span>剩余 SP</span><b>{s.mp} / {s.maxMp}</b>
+                      <span>剩余 SP</span><b>{s.mp} / {spMax}</b>
                     </div>
                     <div className={styles.formationGrid}>
                       {owned.map((name, i) => {
@@ -4669,11 +4762,13 @@ export default function KongmingGame({
                         const cost = Math.max(0, f?.cost ?? 0);
                         const active = name === s.formation;
                         const short = !active && cost > s.mp;
+                        // 原版 FormationCommand：不满 5 人只认默认阵形。
+                        const few = !active && !short && aliveCount < 5 && name !== data.content.start.defaultFormation;
                         return (
-                          <div key={name} data-km-cursor={panel.cursor === i ? "1" : undefined} className={`${styles.formationCard} ${panel.cursor === i ? styles.rowOn : ""} ${short ? styles.formationShort : ""}`}>
+                          <div key={name} data-km-cursor={panel.cursor === i ? "1" : undefined} className={`${styles.formationCard} ${panel.cursor === i ? styles.rowOn : ""} ${short || few ? styles.formationShort : ""}`}>
                             <div>
                               <strong>{name}</strong>
-                              <span>{active ? "使用中" : short ? `SP 不足 ${cost}` : cost > 0 ? `J 布阵 ${cost} SP` : "J 布阵"}</span>
+                              <span>{active ? "使用中" : short ? `SP 不足 ${cost}` : few ? "人数不足 需 5 人" : cost > 0 ? `J 布阵 ${cost} SP` : "J 布阵"}</span>
                             </div>
                             <small>{formationEffectText(f)}</small>
                           </div>
