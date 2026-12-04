@@ -2098,6 +2098,11 @@
   text-overflow: ellipsis;
 }
 
+/* SP 不够时原版阵形卡整行变灰、点不动 */
+.formationShort {
+  opacity: 0.45;
+}
+
 .equipSlots {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

@@ -684,6 +684,12 @@ function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n));
 }
 
+/** 原版 TeamManager：初始谋略点 10（GameConfig.maxMp），每级 +4.5、向下取整，封顶 255。 */
+const BASE_MAX_MP = 10;
+export function maxMpForLevel(level: number) {
+  return clamp(Math.floor((level - 1) * 4.5) + BASE_MAX_MP, 0, 255);
+}
+
 const EMPTY_SNAP: Snap = {  ready: false,
   screen: "loading",
   titleCursor: 2,
@@ -1986,6 +1992,13 @@ export default function KongmingGame({
       party: partyLevel,
       level: leveled.level,
       exp: leveled.exp,
+      // 原版 TeamManager.LevelTo：升级重算上限，并按同一比例抬当前谋略点。
+      ...(() => {
+        const nextMax = maxMpForLevel(leveled.level);
+        if (nextMax === prev.maxMp) return { maxMp: prev.maxMp, mp: prev.mp };
+        const ratio = prev.maxMp > 0 ? prev.mp / prev.maxMp : 1;
+        return { maxMp: nextMax, mp: clamp(Math.round(nextMax * ratio), 0, nextMax) };
+      })(),
       money: prev.money + rewardMoney,
       battle: prev.battle ? {
         ...prev.battle,
@@ -2738,8 +2751,8 @@ export default function KongmingGame({
       money: save.money,
       activityRechargeGold: save.activityRechargeGold ?? 0,
       activityConsumeGold: save.activityConsumeGold ?? 0,
-      mp: save.mp,
-      maxMp: save.maxMp,
+      mp: clamp(save.mp, 0, maxMpForLevel(save.level)),
+      maxMp: maxMpForLevel(save.level),
       level: save.level,
       exp: save.exp,
       inventory: save.inventory,
@@ -2834,9 +2847,20 @@ export default function KongmingGame({
     const d = currentData();
     const f = d.formations.get(name);
     if (!f) return;
-    mutate((prev) => ({ ...prev, formation: name }));
-    toast(`阵形变更为 ${name}`);
-  }, [mutate, toast]);
+    const snap = snapRef.current;
+    if (snap.formation === name) {
+      toast(`正在使用 ${name}`);
+      return;
+    }
+    // 原版 FormationCommand：变阵扣该阵 cost 点谋略，SP 不足则点不动。
+    const cost = Math.max(0, f.cost ?? 0);
+    if (cost > snap.mp) {
+      toast(`SP 不足：${name} 需 ${cost} SP，当前 ${snap.mp}`);
+      return;
+    }
+    mutate((prev) => ({ ...prev, formation: name, mp: clamp(prev.mp - cost, 0, prev.maxMp) }));
+    toast(cost > 0 ? `阵形变更为 ${name}　消耗 ${cost} SP` : `阵形变更为 ${name}`);
+  }, [currentData, mutate, toast]);
 
   /* ------------------------------------------------------------------ */
   /* New game / prologue                                                 */
@@ -4515,14 +4539,20 @@ export default function KongmingGame({
                 return (
                   <div className={styles.panelBody} data-km-scroll="1">
                     <div className={styles.moneyLine}>当前阵形 <b>{s.formation}</b><span className={styles.formationHint}>J 变阵</span></div>
+                    <div className={styles.menuSkillHead}>
+                      <span>剩余 SP</span><b>{s.mp} / {s.maxMp}</b>
+                    </div>
                     <div className={styles.formationGrid}>
                       {owned.map((name, i) => {
                         const f = data.formations.get(name);
+                        const cost = Math.max(0, f?.cost ?? 0);
+                        const active = name === s.formation;
+                        const short = !active && cost > s.mp;
                         return (
-                          <div key={name} data-km-cursor={panel.cursor === i ? "1" : undefined} className={`${styles.formationCard} ${panel.cursor === i ? styles.rowOn : ""}`}>
+                          <div key={name} data-km-cursor={panel.cursor === i ? "1" : undefined} className={`${styles.formationCard} ${panel.cursor === i ? styles.rowOn : ""} ${short ? styles.formationShort : ""}`}>
                             <div>
                               <strong>{name}</strong>
-                              <span>{name === s.formation ? "使用中" : "J 布阵"}</span>
+                              <span>{active ? "使用中" : short ? `SP 不足 ${cost}` : cost > 0 ? `J 布阵 ${cost} SP` : "J 布阵"}</span>
                             </div>
                             <small>{formationEffectText(f)}</small>
                           </div>
