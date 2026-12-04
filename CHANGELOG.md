@@ -1,3 +1,13 @@
+## [0.108.7] - 2026-12-04
+
+### 战斗：敌将谋略、计策目标切换、施法特效与血条基准
+
+- **敌将谋略**：原版敌将的计策不是从角色可学表里挑的，`BattleCharacterData.enemySkills` 指向 `EnemySkills` 资产（该资产同时给 `maxMp` 与该将的火 / 水 / 木 / 回复计策表）。网页版此前拿角色自身 `learnableSkills` 再筛 `lv <= 3`，曹操这类只有高阶计的敌将直接筛空，部将页就写「尚未习得计策」。现按表接入：曹操 `EnemySkills 1E`（谋 290）显示火神计 / 完复计 / 免击计 / 解策计 / 暗杀计 / 解阵计；本就没有配表的（如 `1-纪灵战` 的纪灵 `enemySkills = null`、谋 0）仍显示「尚未习得计策」，与原版数据一致。敌方 AI 用计同步改为按该将谋略点挑（`cost <= Mp`，放完扣点），不再固定只放 4 点以下的计。
+- **同系只留最高阶**：按原版 `Character.LevelUp` 的 `Skills.RemoveAll(s => s.property == skill.property && s.lv < skill.lv)`，谋略列表按 `property` 去重取最高阶、再按 id 排序，火 / 水 / 木 / 回复各只留一条，不再炼火计与炎热计并列。
+- **选目标可切全体 / 单体**：原版 `TargetScope`（`Team = 1`、`Single = 2`），火水木与回复计 `targetScope = 3`（可全体可单体），暗杀 / 陷阱 / 心乱 = 2（仅单体），解阵等 = 1（仅全体）。选目标界面支持**右键**或 **A / D** 在「单体 ↔ 全体」间切换（默认单体，与原版 `BattleSelectTargetGroup` 的 `_selectAll` 默认 false 一致），**J** 确认；全体打敌方存活全员、回复计返回我方存活全员，扣队伍 SP。只带 `Single` 的计策点 J 直接进选目标，只带 `Team` 的直接按全体结算，与原版 `SkillCommand` 的 `targetScope.HasFlag(Single)` 判定一致。
+- **施法演出**：按原版 `SkillExecuteCommand`（命中前 `Hit.Effect = skill.animEffect`，`GetHurtAction` 播完再结算）在受术者身上播 0.66 秒属性色特效——火橙红、水蓝青、木黄绿、回复翠绿，外扩一圈冲击环，配 `cast` / `heal` 音，之后才扣兵力或回血；我方、敌方用计都走这套，特效压在精灵身后，人物轮廓仍看得见。
+- **血条长短**：原版 `BattleCharacterMono.Refresh` 取 `hpImage.fillAmount = min(1, Hp / _hpBarMaxHp)`，而 `_hpBarMaxHp` 来自 `TeamData.HpBarMaxHp`——`BattleData` 里敌我两队都取我方参战武将的兵力档，是**双方共用**的基准。网页版此前每条血条各自按 `maxHp` 铺满，所以长短没差别；现改为共用基准，各将按实际兵力长短不齐，满血也未必满格，敌方高兵力会顶满格（与原版观感一致）。
+
 ## [0.108.6] - 2026-12-04
 
 ### 谋略点按原版成长，变阵消耗 SP

@@ -165,6 +165,13 @@ export interface EnemyStat {
   skills: (string | null)[];
 }
 
+export interface EnemySkillData {
+  name: string;
+  maxMp: number;
+  skills: string[];
+  formations: string[];
+}
+
 export interface Content {
   characters: CharacterData[];
   battles: BattleData[];
@@ -178,6 +185,7 @@ export interface Content {
   formations: FormationData[];
   exp: { levels: { exp: number; next: number; skills: string[]; formations: string[] }[] };
   hpLevels: HpLevelData[];
+  enemySkills?: EnemySkillData[];
   awards: { name: string; money: number; exp: number; items: (string | null)[] }[];
   start: StartConfig;
 }
@@ -236,6 +244,7 @@ export interface GameData {
   battles: Map<string, BattleData>;
   scenesByName: Map<string, Scene[]>;
   hpLevels: Map<string, HpLevelData>;
+  enemySkills: Map<string, EnemySkillData>;
 }
 
 let cached: Promise<GameData> | null = null;
@@ -269,6 +278,7 @@ export function loadGameData(): Promise<GameData> {
     const formations = new Map(content.formations.map((f) => [f.name, f]));
     const battles = new Map(content.battles.map((b) => [b.name, b]));
     const hpLevels = new Map(content.hpLevels.map((h) => [h.name, h]));
+    const enemySkills = new Map((content.enemySkills ?? []).map((e) => [e.name, e]));
     const scenesByName = new Map<string, Scene[]>();
     for (const s of scenes) {
       for (const key of [s.name, s.legacyName]) {
@@ -279,7 +289,7 @@ export function loadGameData(): Promise<GameData> {
         scenesByName.set(base, list);
       }
     }
-    return { content, scenes, lua, palettes, characters, equipment, items, skills, formations, battles, scenesByName, hpLevels };
+    return { content, scenes, lua, palettes, characters, equipment, items, skills, formations, battles, scenesByName, hpLevels, enemySkills };
   })();
   return cached;
 }

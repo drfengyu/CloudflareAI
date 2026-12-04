@@ -184,6 +184,8 @@ interface BattleFx {  /** 正在播放攻击帧的我方 / 敌方单位 key。 *
   frame: number | null;
   /** 目标被命中的瞬间（伤害结算后）。 */
   hurt: boolean;
+  /** 计策演出：属性（火 5 / 水 2 / 木 8 / 回复 16）、计策名与命中单位。 */
+  spell?: { property: number; heal: boolean; name: string; targets: string[] } | null;
 }
 
 interface BattleState {
@@ -195,6 +197,8 @@ interface BattleState {
   menu: "command" | "attack" | "skill" | "item" | "general" | "enemy" | "target";
   cursor: number;
   skill: string | null;
+  /** 计策选目标时是否打全体（右键切换）。 */
+  allTargets?: boolean;
   menuTitle: string;
   intro?: boolean;
   terrain?: string;
@@ -237,11 +241,22 @@ function formationEffectText(f: FormationData | null | undefined) {
   return parts.join(" · ") || "无额外加成";
 }
 
+/** 原版 Property：水 2 / 火 5（写死 5）/ 石 8 / 回复 16，映射到特效样式。 */
+function spellStyleKey(property: number) {
+  if ((property & 16) !== 0) return "spellHeal";
+  if (property === 5 || (property & 4) !== 0) return "spellFire";
+  if ((property & 2) !== 0) return "spellWater";
+  if ((property & 8) !== 0) return "spellStone";
+  return "spellFire";
+}
+
 interface BattleAction {
   type: "attack" | "defend" | "skill" | "item" | "flee" | "offensive";
   target?: string;
   skill?: string;
   item?: string;
+  /** 计策是否打全体（右键在全体 / 单体之间切换）。 */
+  all?: boolean;
 }
 
 /** 桌面 TerrainType 位值 -> 原版战斗地形条 */
@@ -1079,7 +1094,18 @@ export default function KongmingGame({
     const d = dataRef.current;
     if (!d) return [];
     const learned = new Set(learnedAtLevel(d.content, level).skills);
-    return (d.characters.get(m.name)?.skills ?? []).filter((name) => learned.has(name));
+    const list = (d.characters.get(m.name)?.skills ?? []).filter((name) => learned.has(name));
+    // 原版 Character.LevelUp：学到新计时执行
+    // `Skills.RemoveAll(s => s.property == skill.property && s.lv < skill.lv)`，
+    // 同一系（火 / 水 / 木 / 回复 / 特殊）只保留最高等级，最后按 id 排序。
+    const best = new Map<number, SkillData>();
+    for (const name of list) {
+      const sk = d.skills.get(name);
+      if (!sk) continue;
+      const prev = best.get(sk.property);
+      if (!prev || sk.lv > prev.lv) best.set(sk.property, sk);
+    }
+    return [...best.values()].sort((a, b) => a.id - b.id).map((sk) => sk.name);
   }, []);
 
   const recalcHp = useCallback((m: Member, level = m.level): Member => {
@@ -1608,7 +1634,13 @@ export default function KongmingGame({
         ? hpList[Math.floor(Math.random() * (hpList.length - 1))]
         : (hpList[0] ?? 180);
       const maxHp = real && real.maxHp >= 0 ? real.maxHp : (real ? chapterHp : Math.max(chapterHp, hpFor(c, d.hpLevels, s.level)));
-      const skillNames = (c?.skills ?? []).filter((sk) => (d.skills.get(sk)?.lv ?? 99) <= 3).slice(0, 4);
+      // 原版敌方谋略不是从角色可学表里挑的：BattleCharacterData.enemySkills 指向
+      // EnemySkills 资产（含该敌将的谋略点与火 / 水 / 木 / 回复计策）。没有配表的
+      // 杂兵才退回角色自身可学计策里等级最低的几手。
+      const enemySkillSet = real?.enemySkills ? d.enemySkills.get(real.enemySkills) : undefined;
+      const skillNames = enemySkillSet
+        ? enemySkillSet.skills.filter((sk) => d.skills.has(sk))
+        : (c?.skills ?? []).filter((sk) => (d.skills.get(sk)?.lv ?? 99) <= 3).slice(0, 4);
       const str = c?.stats[4] ?? ch?.str ?? 55;
       const ler = c?.stats[5] ?? ch?.ler ?? 30;
       const spd = c?.stats[6] ?? ch?.spd ?? 30;
@@ -1625,7 +1657,7 @@ export default function KongmingGame({
         spd,
         atk: real && real.atk >= 0 ? real.atk : (c?.stats[2] || ch?.attack || 15),
         def: real && real.def >= 0 ? real.def : (c?.stats[3] || ch?.defense || 10),
-        mp: c?.stats[1] ?? 0,
+        mp: enemySkillSet?.maxMp ?? (c?.stats[1] ?? 0),
         weaponBits: c?.weapon ?? 0,
         terrainBits: c?.terrain ?? 0,
         skills: skillNames,
@@ -1801,6 +1833,26 @@ export default function KongmingGame({
       setBattleFx(null);
     };
 
+    /**
+     * 原版 `SkillExecuteCommand` 的演出：命中前先在目标身上播 `skill.animEffect`
+     * （`GetHurtAction`，animTime 0.5~0.8 秒），再结算伤害 / 回复。
+     * 网页版按计策属性播火 / 水 / 木 / 回复四套特效，并把计策名压在目标上。
+     */
+    const playSpellFx = async (targets: BattleUnit[], sk: SkillData) => {
+      if (targets.length === 0) return;
+      const speed = Math.max(0.5, snapRef.current.speed);
+      setBattleFx({
+        actor: null,
+        target: targets[0].key,
+        frame: null,
+        hurt: false,
+        spell: { property: sk.property, heal: !!sk.heal || !!sk.resurrect, name: sk.name, targets: targets.map((t) => t.key) },
+      });
+      gameAudio.play(sk.heal || sk.resurrect ? "heal" : "cast");
+      await sleep(660 / speed);
+      setBattleFx(null);
+    };
+
     /** 原版 AttackExecuteCommand：按武器 AttackTimes 连击，92% 命中、暴击、防御减半。 */
     const performAttack = async (attacker: BattleUnit, target: BattleUnit) => {
       const attackTimes = Math.max(1, attacker.attackTimes);
@@ -1894,23 +1946,29 @@ export default function KongmingGame({
               const cost = sk.cost;
               if (snapRef.current.mp >= cost) {
                 mutate((prev) => ({ ...prev, mp: prev.mp - cost }));
-                gameAudio.play(sk.heal || sk.resurrect ? "heal" : "cast");
-                if (sk.heal || sk.resurrect) {
-                  const target = units.filter((u) => u.side === "player" && u.hp > 0);
+                const ourSide = !!(sk.heal || sk.resurrect);
+                const pool = units.filter((u) => (ourSide ? u.side === "player" : u.side === "enemy") && u.hp > 0);
+                const targets = action.all
+                  ? pool
+                  : [units.find((u) => u.key === action.target)].filter(Boolean) as BattleUnit[];
+                await playSpellFx(targets, sk);
+                if (ourSide) {
                   const heal = Math.max(40, Math.round((sk.damageCoef || 800) * current.ler / 2400));
-                  const one = action.target ? units.find((u) => u.key === action.target) : target[0];
-                  if (one) {
-                    Object.assign(one, hpAfter(one, one.hp + heal));
-                    addLog(`${current.name} 使用 ${sk.name}，${one.name} 恢复 ${heal}`);
+                  for (const t of targets) {
+                    const amount = Math.min(heal, t.maxHp - t.hp);
+                    Object.assign(t, hpAfter(t, sk.resurrect ? t.maxHp : t.hp + heal));
+                    addLog(sk.resurrect
+                      ? `${current.name} 使用 ${sk.name}，${t.name} 复归`
+                      : `${current.name} 使用 ${sk.name}，${t.name} 恢复 ${Math.max(0, amount)}`);
                   }
                 } else {
-                  const targets = sk.targetScope > 1 ? units.filter((u) => u.side === "enemy" && u.hp > 0) : [units.find((u) => u.key === action.target)].filter(Boolean) as BattleUnit[];
                   for (const t of targets) {
-                    const dmg = skillDamage(current, t as BattleUnit, sk);
-                    Object.assign(t, hpAfter(t as BattleUnit, (t as BattleUnit).hp - dmg));
-                    addLog(`${current.name} 施放 ${sk.name}，${(t as BattleUnit).name} 损失 ${dmg}`);
+                    const dmg = skillDamage(current, t, sk);
+                    Object.assign(t, hpAfter(t, t.hp - dmg));
+                    addLog(`${current.name} 施放 ${sk.name}，${t.name} 损失 ${dmg}`);
                   }
                 }
+                updateUnits(units);
               } else {
                 addLog("SP 不足，行动取消");
               }
@@ -1930,18 +1988,24 @@ export default function KongmingGame({
           const alivePlayers = units.filter((u) => u.side === "player" && u.hp > 0);
           if (alivePlayers.length === 0) break;
           const target = alivePlayers[Math.floor(Math.random() * alivePlayers.length)];
-          const skill = current.skills.find((name) => (dataRef.current?.skills.get(name)?.cost ?? 99) <= 4 && Math.random() < 0.25);
+          // 原版 AttackAI：只在 `skill.cost <= character.Mp` 的计策里挑，
+          // 施放后从该敌将自己的谋略点里扣掉。
+          const skill = current.skills.find((name) => (dataRef.current?.skills.get(name)?.cost ?? 999) <= current.mp && Math.random() < 0.35);
           if (skill) {
             const sk = dataRef.current?.skills.get(skill);
             if (sk) {
+              current.mp = Math.max(0, current.mp - sk.cost);
+              updateUnits(units);
               if (sk.heal) {
                 const enemy = units.filter((u) => u.side === "enemy" && u.hp > 0)[0];
                 if (enemy) {
+                  await playSpellFx([enemy], sk);
                   const heal = Math.max(20, Math.round((sk.damageCoef || 800) * current.ler / 2600));
                   Object.assign(enemy, hpAfter(enemy, enemy.hp + heal));
                   addLog(`${current.name} 使用 ${sk.name}，${enemy.name} 恢复 ${heal}`);
                 }
               } else {
+                await playSpellFx([target], sk);
                 const dmg = skillDamage(current, target, sk);
                 Object.assign(target, hpAfter(target, target.hp - dmg));
                 addLog(`${current.name} 施放 ${sk.name}，${target.name} 损失 ${dmg}`);
@@ -2843,8 +2907,17 @@ export default function KongmingGame({
     toast(`${sk.name}　消耗 ${sk.cost} SP　${sk.text || ""}`);
   }, [currentData, toast]);
 
-  const changeFormation = useCallback((name: string) => {
-    const d = currentData();
+  /** 原版 BattleSelectTargetGroup：全体 / 单体切换（键盘 A/D、鼠标右键或点提示条）。 */
+  const toggleTargetAll = useCallback(() => {
+    mutate((prev) => {
+      if (!prev.battle || prev.battle.menu !== "target" || !prev.battle.skill) return prev;
+      const sk = dataRef.current?.skills.get(prev.battle.skill);
+      if (!sk || (sk.targetScope & 1) === 0) return prev;
+      return { ...prev, battle: { ...prev.battle, allTargets: !prev.battle.allTargets, cursor: 0 } };
+    });
+  }, [mutate]);
+
+  const changeFormation = useCallback((name: string) => {    const d = currentData();
     const f = d.formations.get(name);
     if (!f) return;
     const snap = snapRef.current;
@@ -3277,13 +3350,17 @@ export default function KongmingGame({
       }
       if (!b.pending) return;
       const enemies = b.units.filter((u) => u.side === "enemy" && u.hp > 0);
+      const allies = b.units.filter((u) => u.side === "player" && u.hp > 0);
+      const pendingSkill = b.skill ? dataRef.current?.skills.get(b.skill) : undefined;
+      const targetList = () => (pendingSkill?.heal || pendingSkill?.resurrect ? allies : enemies);
       const skills = b.units.find((u) => u.key === b.pending)?.skills ?? [];
       const items = s.inventory.filter((i) => {
         const it = dataRef.current?.items.get(i.name);
         return it?.heal;
       });
       const cursorMax = () => {
-        if (b.menu === "attack" || b.menu === "target") return Math.max(1, enemies.length);
+        if (b.menu === "attack") return Math.max(1, enemies.length);
+        if (b.menu === "target") return Math.max(1, targetList().length);
         if (b.menu === "skill") return Math.max(1, skills.length);
         if (b.menu === "item") return Math.max(1, items.length);
         if (b.menu === "enemy") return Math.max(1, enemies.length);
@@ -3310,6 +3387,10 @@ export default function KongmingGame({
         const col = b.cursor % 2;
         const nextCol = clamp(col + (key === "KeyA" ? -1 : 1), 0, 1);
         mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, cursor: row * 2 + nextCol } } : prev);
+      } else if (b.menu === "target" && (key === "KeyA" || key === "KeyD")) {
+        // 原版 BattleSelectTargetGroup：左右键在「全体 / 单体」之间切。
+        toggleTargetAll();
+        return;
       } else if (key === "KeyW") mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, cursor: (prev.battle.cursor + cursorMax() - 1) % cursorMax() } } : prev);
       else if (key === "KeyS") mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, cursor: (prev.battle.cursor + 1) % cursorMax() } } : prev);
       else if (key === "KeyK") {
@@ -3343,22 +3424,26 @@ export default function KongmingGame({
           if (target) { battleResolve.current = null; mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, pending: null, menu: "command" } } : prev); resolve?.({ type: "attack", target: target.key }); }
         } else if (b.menu === "skill") {
           const skillName = skills[b.cursor];
-          if (skillName) {
-            const sk = dataRef.current?.skills.get(skillName);
-            if (sk && sk.targetScope > 1) {
+          const sk = skillName ? dataRef.current?.skills.get(skillName) : undefined;
+          if (sk) {
+            // 原版 SkillCommand：targetScope 带 Single(2) 才进选目标界面，否则直接打全体。
+            if ((sk.targetScope & 2) !== 0) {
+              mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, menu: "target", cursor: 0, skill: skillName, allTargets: false } } : prev);
+            } else {
               battleResolve.current = null;
               mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, pending: null, menu: "command" } } : prev);
-              resolve?.({ type: "skill", skill: skillName });
-            } else {
-              mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, menu: "target", cursor: 0, skill: skillName } } : prev);
+              resolve?.({ type: "skill", skill: skillName, all: true });
             }
           }
         } else if (b.menu === "target") {
-          const target = enemies[b.cursor];
+          const sk = b.skill ? dataRef.current?.skills.get(b.skill) : undefined;
+          const canAll = (sk?.targetScope ?? 0) !== 0 && ((sk?.targetScope ?? 0) & 1) !== 0;
+          const target = targetList()[b.cursor];
           if (target && b.skill) {
+            const all = !!b.allTargets && canAll;
             battleResolve.current = null;
-            mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, pending: null, menu: "command", skill: null } } : prev);
-            resolve?.({ type: "skill", skill: b.skill, target: target.key });
+            mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, pending: null, menu: "command", skill: null, allTargets: false } } : prev);
+            resolve?.({ type: "skill", skill: b.skill, target: all ? undefined : target.key, all });
           }
         } else if (b.menu === "item") {
           const item = items[b.cursor];
@@ -3763,6 +3848,9 @@ export default function KongmingGame({
   const battleSkills = pendingUnit?.skills ?? [];
   const battleItems = s.inventory.filter((i) => data.items.get(i.name)?.heal);
   const battleLeaderKey = battle?.units.find((u) => u.side === "player")?.key;
+  // 原版 BattleCharacterMono：fillAmount = min(1, Hp / TeamData.HpBarMaxHp)，
+  // 而 HpBarMaxHp 取我方参战武将里最大的兵力。各将上限不同，血条长短才会拉开。
+  const battleBarMaxHp = Math.max(1, ...(battle ? battle.units.filter((u) => u.side === "player").map((u) => u.maxHp) : [1]));
   const battleCommands = pendingUnit?.key === battleLeaderKey
     ? ["攻击", "总攻", "谋略", "部将", "宝物", "撤退"]
     : ["攻击", "防御", "谋略", "部将", "宝物", ""];
@@ -4049,7 +4137,14 @@ export default function KongmingGame({
         )}
 
         {s.screen === "battle" && battle && (
-          <div className={styles.battleScreen}>
+          <div
+            className={styles.battleScreen}
+            onContextMenu={(e) => {
+              if (battle.menu !== "target") return;
+              e.preventDefault();
+              toggleTargetAll();
+            }}
+          >
             <div className={styles.battleTerrain} />
 
             {battle.units.filter((u) => u.side === "player").slice(0, 5).map((u, i) => {
@@ -4077,8 +4172,11 @@ export default function KongmingGame({
                   <span>{u.hp}</span>
                 </div>
                 <div className={styles.battleHpBar}>
-                  <i style={{ clipPath: `inset(0 ${100 - (u.maxHp ? (u.hp / u.maxHp) * 100 : 0)}% 0 0)` }} />
+                  <i style={{ clipPath: `inset(0 ${100 - clamp((u.hp / battleBarMaxHp) * 100, 0, 100)}% 0 0)` }} />
                 </div>
+                {battle.fx?.spell && battle.fx.spell.targets.includes(u.key) && (
+                  <span aria-hidden className={`${styles.battleSpellFx} ${styles[spellStyleKey(battle.fx.spell.property)] ?? ""}`} />
+                )}
                 <div className={styles.battleSprite}>
                   {deadSprite ? (
                     <TintedSprite className={styles.battleFrameTall} src={deadSprite} palette={palette} alt="" />
@@ -4137,8 +4235,11 @@ export default function KongmingGame({
                     )}
                   </div>
                   <div className={`${styles.battleHpBar} ${styles.battleHpBarEnemy}`}>
-                    <i style={{ clipPath: `inset(0 0 0 ${100 - (u.maxHp ? (u.hp / u.maxHp) * 100 : 0)}%)` }} />
+                    <i style={{ clipPath: `inset(0 0 0 ${100 - clamp((u.hp / battleBarMaxHp) * 100, 0, 100)}%)` }} />
                   </div>
+                  {battle.fx?.spell && battle.fx.spell.targets.includes(u.key) && (
+                    <span aria-hidden className={`${styles.battleSpellFx} ${styles[spellStyleKey(battle.fx.spell.property)] ?? ""}`} />
+                  )}
                   <div className={`${styles.battleStats} ${styles.battleStatsEnemy}`}>
                     <strong>{u.name}</strong>
                     <span>{u.hp}</span>
@@ -4252,17 +4353,37 @@ export default function KongmingGame({
                     })}
                     <small>W/S 选择　K 返回</small>
                   </div>
-                ) : battle.menu === "attack" || battle.menu === "target" ? (
-                  <div className={styles.battleTargetPrompt}>
-                    <p className={styles.battlePanelTitle}>{battle.menu === "target" ? `${battle.skill} · 选择目标` : "攻击 · 选择目标"}</p>
-                    <div className={styles.battleTargetNow}>
-                      <span className={styles.commandCursor} />
-                      <b>{enemies[battle.cursor]?.name ?? "无目标"}</b>
-                      <em>兵 {enemies[battle.cursor]?.hp ?? 0}</em>
+                ) : battle.menu === "attack" || battle.menu === "target" ? (() => {
+                  const sk = battle.menu === "target" && battle.skill ? data.skills.get(battle.skill) : undefined;
+                  const ourSide = !!(sk?.heal || sk?.resurrect);
+                  const list = battle.menu === "target"
+                    ? battle.units.filter((u) => (ourSide ? u.side === "player" : u.side === "enemy") && u.hp > 0)
+                    : enemies;
+                  const canAll = !!sk && (sk.targetScope & 1) !== 0;
+                  const all = canAll && !!battle.allTargets;
+                  const now = list[battle.cursor];
+                  return (
+                    <div className={styles.battleTargetPrompt}>
+                      <p className={styles.battlePanelTitle}>
+                        {battle.menu === "target"
+                          ? `${battle.skill} · ${all ? "全体" : "单体"}${ourSide ? "回复" : ""}`
+                          : "攻击 · 选择目标"}
+                      </p>
+                      <div className={styles.battleTargetNow}>
+                        <span className={styles.commandCursor} />
+                        <b>{all ? (ourSide ? "我方全体" : "敌方全体") : now?.name ?? "无目标"}</b>
+                        {!all && <em>兵 {now?.hp ?? 0}</em>}
+                        {all && <em>{list.length} 名</em>}
+                      </div>
+                      {canAll ? (
+                        <button type="button" className={styles.battleTargetToggle} onClick={toggleTargetAll}>
+                          右键 / A·D 切换：{all ? "全体" : "单体"}
+                        </button>
+                      ) : null}
+                      <small>{canAll ? "W/S 选目标　A/D 全体↔单体　J 确认　K 返回" : "W/S 选敌　J 确认　K 返回"}</small>
                     </div>
-                    <small>W/S 选敌　J 确认　K 返回</small>
-                  </div>
-                ) : battle.menu === "skill" ? (
+                  );
+                })() : battle.menu === "skill" ? (
                   <div className={styles.battleSkillMenu}>
                     <div className={styles.battleSkillHead}><span>谋略</span><b>剩余 SP {s.mp}</b></div>
                     <div className={styles.battleSkillGrid} data-km-scroll="1">
