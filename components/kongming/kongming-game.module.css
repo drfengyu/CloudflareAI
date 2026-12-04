@@ -1749,6 +1749,23 @@
   border-left: 2px solid #c64d3a;
 }
 
+.partyPicked {
+  background: linear-gradient(90deg, rgba(196, 154, 58, 0.32), rgba(196, 154, 58, 0.04));
+  border-left: 2px solid #d8b35a;
+  color: #ffe9ae;
+}
+
+.partyPicked b {
+  color: #ffe08a;
+}
+
+.partyHint {
+  margin-top: 0.8em;
+  color: #928e7b;
+  letter-spacing: 0.08em;
+  font-size: clamp(9px, 1vw, 13px);
+}
+
 .moneyLine {
   color: #928e7b;
   margin-bottom: 0.6em;
