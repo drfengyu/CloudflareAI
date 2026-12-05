@@ -184,8 +184,8 @@ interface BattleFx {  /** 正在播放攻击帧的我方 / 敌方单位 key。 *
   frame: number | null;
   /** 目标被命中的瞬间（伤害结算后）。 */
   hurt: boolean;
-  /** 计策演出：属性（火 5 / 水 2 / 木 8 / 回复 16）、计策名与命中单位。 */
-  spell?: { property: number; heal: boolean; name: string; targets: string[] } | null;
+  /** 计策演出：原版 AnimEffect 名（Fire1/Water1/…）、当前帧与命中单位。 */
+  spell?: { effect: string; frame: number; heal: boolean; name: string; targets: string[] } | null;
 }
 
 interface BattleState {
@@ -241,14 +241,38 @@ function formationEffectText(f: FormationData | null | undefined) {
   return parts.join(" · ") || "无额外加成";
 }
 
-/** 原版 Property：水 2 / 火 5（写死 5）/ 石 8 / 回复 16，映射到特效样式。 */
-function spellStyleKey(property: number) {
-  if ((property & 16) !== 0) return "spellHeal";
-  if (property === 5 || (property & 4) !== 0) return "spellFire";
-  if ((property & 2) !== 0) return "spellWater";
-  if ((property & 8) !== 0) return "spellStone";
-  return "spellFire";
-}
+/**
+ * 原版 `Skill.animEffect`：sharedassets0 里只有 9 个 AnimEffect
+ * （火计1 / 火计2 / 水计1 / 水计2 / 石计1 / 石计2 / 回复 / 招魂 / 连弩），
+ * 同级计策共用同一套演出。帧图已按动画剪辑顺序导出到
+ * `/game-assets/kongming/effects/<AnimEffect>/NN.png`。
+ */
+const SPELL_EFFECT_BY_SKILL: Record<string, string> = {
+  炼火计: "Fire1", 业火计: "Fire1",
+  炎热计: "Fire2", 大热计: "Fire2", 火神计: "Fire2",
+  水途计: "Water1", 水星计: "Water1",
+  水雷计: "Water2", 洪水计: "Water2", 水龙计: "Water2",
+  落木计: "Stone1", 流木计: "Stone1",
+  落石计: "Stone2", 投石计: "Stone2", 激石计: "Stone2",
+  赤心计: "Heal1", 铜仙计: "Heal1", 银仙计: "Heal1", 完复计: "Heal1", 金仙计: "Heal1",
+  招魂计: "Resurrect",
+};
+
+/**
+ * 原版剪辑时长（`m_MuscleClip.m_StopTime`，60fps）与去重后的帧数；
+ * AnimEffect 的 animTime / waitTime 都是 0.8 秒，即播完动画后再结算伤害。
+ */
+const SPELL_EFFECT_CLIP: Record<string, { frames: number; duration: number }> = {
+  Fire1: { frames: 10, duration: 0.6833 },
+  Fire2: { frames: 16, duration: 0.8167 },
+  Water1: { frames: 18, duration: 0.75 },
+  Water2: { frames: 13, duration: 0.6833 },
+  Stone1: { frames: 8, duration: 0.6833 },
+  Stone2: { frames: 12, duration: 0.8167 },
+  Heal1: { frames: 3, duration: 0.6833 },
+  Resurrect: { frames: 12, duration: 0.8167 },
+};
+const SPELL_ANIM_TIME = 800;
 
 interface BattleAction {
   type: "attack" | "defend" | "skill" | "item" | "flee" | "offensive";
@@ -360,6 +384,8 @@ interface Snap {
   formation: string;
   chapter: number;
   meetStep: number;
+  /** 坐船演出：原版 `TeamMove` 的船 NPC（`visible`）与 `IsBoating`（`active`，队伍隐藏）。 */
+  boat: { x: number; y: number; active: boolean; visible: boolean } | null;
   eventPos: Record<string, [number, number]>;
   dialogue: DialogueState | null;
   panel: PanelState | null;
@@ -747,6 +773,7 @@ const EMPTY_SNAP: Snap = {  ready: false,
   formation: "散开阵",
   chapter: 1,
   meetStep: 0,
+  boat: null,
   eventPos: {},
   dialogue: null,
   panel: null,
@@ -1505,6 +1532,9 @@ export default function KongmingGame({
     const events = scene.events.filter((e) => {
       if (!e.id) return false;
       if (e.when !== 0 && e.when !== 5) return false;
+      // Auto 事件进场景即触发；TransitionEntrance(5) 只在该入口点上触发，
+      // 否则同场景里别的城门/洞口剧情会被提前吞掉（如徐州曹操战的 11013）。
+      if (e.when === 5 && dist(e.pos[0], e.pos[1], spawn.x, spawn.y) > 1.6) return false;
       if (flags[e.id]) return false;
       return eventVisible(e, flags, chapter);
     });
@@ -1577,6 +1607,7 @@ export default function KongmingGame({
       y: spawn.y,
       dir: backDir,
       meetStep: 0,
+      boat: null,
       eventPos: {},
       flags,
       party: repairStoryParty(s.party, flags, s.level, d),
@@ -1806,7 +1837,8 @@ export default function KongmingGame({
       await sleep(420);
     }
     await sleep(260);
-    mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, intro: false, log: ["战斗开始"] } } : prev);
+    // 原版 BattleStart 只逐条显示「××出现了」后收起对话框，没有「战斗开始」这一句。
+    mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, intro: false } } : prev);
     await sleep(240);
 
     const resultPromise = new Promise<number>((resolve) => { battleLoopResolve.current = resolve; });
@@ -1895,22 +1927,34 @@ export default function KongmingGame({
     };
 
     /**
-     * 原版 `SkillExecuteCommand` 的演出：命中前先在目标身上播 `skill.animEffect`
-     * （`GetHurtAction`，animTime 0.5~0.8 秒），再结算伤害 / 回复。
-     * 网页版按计策属性播火 / 水 / 木 / 回复四套特效，并把计策名压在目标上。
+     * 原版 `BattleCharacterMono.GetHurt(AnimEffect, se)`：把 `effect.effectModel`
+     * 挂到受术者身上播换帧动画，`animTime` 后销毁，再 `waitTime`（0.8s）结算。
+     * 这里直接播从原版剪辑里导出的帧图。
      */
     const playSpellFx = async (targets: BattleUnit[], sk: SkillData) => {
       if (targets.length === 0) return;
       const speed = Math.max(0.5, snapRef.current.speed);
-      setBattleFx({
-        actor: null,
-        target: targets[0].key,
-        frame: null,
-        hurt: false,
-        spell: { property: sk.property, heal: !!sk.heal || !!sk.resurrect, name: sk.name, targets: targets.map((t) => t.key) },
-      });
+      const effect = SPELL_EFFECT_BY_SKILL[sk.name];
+      const clip = effect ? SPELL_EFFECT_CLIP[effect] : undefined;
       gameAudio.play(sk.heal || sk.resurrect ? "heal" : "cast");
-      await sleep(660 / speed);
+      if (!effect || !clip) {
+        await sleep(SPELL_ANIM_TIME / speed);
+        return;
+      }
+      const keys = targets.map((t) => t.key);
+      const step = clip.duration * 1000 / clip.frames / speed;
+      for (let frame = 0; frame < clip.frames; frame++) {
+        setBattleFx({
+          actor: null,
+          target: targets[0].key,
+          frame: null,
+          hurt: false,
+          spell: { effect, frame, heal: !!sk.heal || !!sk.resurrect, name: sk.name, targets: keys },
+        });
+        await sleep(step);
+      }
+      const rest = SPELL_ANIM_TIME - clip.duration * 1000;
+      if (rest > 0) await sleep(rest / speed);
       setBattleFx(null);
     };
 
@@ -2138,7 +2182,9 @@ export default function KongmingGame({
       log: [...prev.log, `${outcomeTitle}${escaped ? "撤退" : won ? "胜利" : "失败"}`].slice(-30),
     }));
     await ended;
-    const result = escaped ? 0 : won ? 1 : 0;
+    // 原版 BattleSystem.BattleEnd：胜利 1、撤退成功 -2、战败 0；
+    // Lua 里常用 `if Battle() ~= 0 then`（如 11013 徐州失散），撤退也算非 0。
+    const result = escaped ? -2 : won ? 1 : 0;
     mutate((prev) => ({
       ...prev,
       screen: escaped || won ? "field" : "gameover",
@@ -2261,6 +2307,50 @@ export default function KongmingGame({
         setEventPosition(tx, ty);
       }
     };
+    /**
+     * 原版 `LuaBridge.BoatMoveTo`：隐藏整支队伍，镜头改跟船，船按航点平滑移动，
+     * 靠岸后在终点放出队伍。网页版把船画在 `snap.boat` 上，队伍精灵暂时不画。
+     */
+    const moveBoat = async (positions: number[][]) => {
+      const path = positions.filter((p) => Array.isArray(p) && p.length >= 2);
+      if (path.length === 0) return;
+      let from: [number, number] = snapRef.current.boat
+        ? [snapRef.current.boat.x, snapRef.current.boat.y]
+        : [Number(path[0][0]), Number(path[0][1])];
+      mutate((prev) => ({ ...prev, boat: { x: from[0], y: from[1], active: true, visible: true } }));
+      for (const target of path) {
+        const tx = Number(target[0]);
+        const ty = Number(target[1]);
+        const span = Math.hypot(tx - from[0], ty - from[1]);
+        const duration = Math.min(900, Math.max(140, span * 90));
+        const began = performance.now();
+        const start = from;
+        await new Promise<void>((resolve) => {
+          const tick = (now: number) => {
+            const t = Math.min(1, (now - began) / duration);
+            // 原版 BoatMoveTo 期间镜头跟船，所以队伍坐标也同步到船上（队伍精灵已隐藏）。
+            const bx = start[0] + (tx - start[0]) * t;
+            const by = start[1] + (ty - start[1]) * t;
+            mutate((prev) => ({
+              ...prev,
+              x: bx,
+              y: by,
+              boat: { x: bx, y: by, active: true, visible: true },
+            }));
+            if (t < 1) requestAnimationFrame(tick);
+            else resolve();
+          };
+          requestAnimationFrame(tick);
+        });
+        from = [tx, ty];
+      }
+      mutate((prev) => ({
+        ...prev,
+        x: from[0],
+        y: from[1],
+        boat: { x: from[0], y: from[1], active: false, visible: true },
+      }));
+    };
     const applySceneByTag = async (type: number, name: string, tag?: string) => {
       loadSceneByName(name, tag, type);
       await sleep(280);
@@ -2378,7 +2468,13 @@ export default function KongmingGame({
           case "PlayAudio":
           case "SetCamera":
           case "ShakeCamera":
-          case "SetTeamBoatPosition":
+          case "SetTeamBoatPosition": {
+            const flat = flattenArgs(args).map(Number);
+            if (flat.length >= 2 && Number.isFinite(flat[0]) && Number.isFinite(flat[1])) {
+              mutate((prev) => ({ ...prev, boat: { x: flat[0], y: flat[1], active: false, visible: true } }));
+            }
+            return undefined;
+          }
           case "AddAlternateRole":
           case "AddNPCRole":
           case "ClearTempCharacters":
@@ -2392,10 +2488,14 @@ export default function KongmingGame({
           case "StartTalk":
             return undefined;
           case "MoveTo":
-          case "MoveToAsync":
-          case "BoatMoveTo": {
+          case "MoveToAsync": {
             const positions = flattenArgs(args).filter((x) => Array.isArray(x)) as number[][];
             await moveCurrentEvent(positions);
+            return undefined;
+          }
+          case "BoatMoveTo": {
+            const positions = flattenArgs(args).filter((x) => Array.isArray(x)) as number[][];
+            await moveBoat(positions);
             return undefined;
           }
           case "TeamMoveTo": {
@@ -3104,6 +3204,20 @@ export default function KongmingGame({
       .sort((a, b) => dist(a.pos[0], a.pos[1], nx, ny) - dist(b.pos[0], b.pos[1], nx, ny))[0];
     if (triggerEvent) {
       void runEvent(triggerEvent);
+      return;
+    }
+    // 原版 TeamMove.Move：先 TriggerQuestEvent(vector, When.InteractiveMove)，
+    // 再判 Collider2D。when=3 的事件格经常压在不可通行的水面（渡口上船），
+    // 必须先执行脚本，否则永远走不进那一格、也就永远上不了船。
+    const moveEvent = s.scene.events.find((e) => {
+      if (!e.id || e.when !== 3) return false;
+      if (!eventVisible(e, s.flags, chapterName(s.chapter))) return false;
+      const walk = npcWalkRef.current[e.id];
+      const p = walk ? [walk.x, walk.y] as [number, number] : s.eventPos[e.id] ?? e.pos;
+      return dist(p[0], p[1], nx, ny) < 0.8;
+    });
+    if (moveEvent) {
+      void runEvent(moveEvent);
       return;
     }
     if (blockedAt(s.scene, nx, ny)) {
@@ -3941,9 +4055,14 @@ export default function KongmingGame({
   const battleSkills = adviser ? memberSkillsAtLevel(adviser, s.level) : [];
   const battleItems = s.inventory.filter((i) => data.items.get(i.name)?.heal);
   const battleLeaderKey = battle?.units.find((u) => u.side === "player")?.key;
-  // 原版 BattleCharacterMono：fillAmount = min(1, Hp / TeamData.HpBarMaxHp)，
-  // 而 HpBarMaxHp 取我方参战武将里最大的兵力。各将上限不同，血条长短才会拉开。
-  const battleBarMaxHp = Math.max(1, ...(battle ? battle.units.filter((u) => u.side === "player").map((u) => u.maxHp) : [1]));
+  // 原版 BattleCharacterMono：fillAmount = min(1, Hp / TeamData.HpBarMaxHp)。
+  // 原版血条图 `hpbar` 是 26 格（9px 格 + 3px 白缝，315×24），按格数取整后
+  // 长短差一眼能看出来；基准兵力取全场（敌我）最高，避免敌将 9800 与
+  // 我方 1000 都顶到满格、看不出差距。
+  const HP_BAR_CELLS = 26;
+  const battleBarMaxHp = Math.max(1, ...(battle ? battle.units.map((u) => u.maxHp) : [1]));
+  const hpCellsOf = (hp: number) =>
+    hp <= 0 ? 0 : Math.max(1, Math.round(clamp(hp / battleBarMaxHp, 0, 1) * HP_BAR_CELLS));
   const battleCommands = pendingUnit?.key === battleLeaderKey
     ? ["攻击", "总攻", "谋略", "部将", "宝物", "撤退"]
     : ["攻击", "防御", "谋略", "部将", "宝物", ""];
@@ -4122,6 +4241,7 @@ export default function KongmingGame({
                 );
               })}
               {followerEntries.map(({ member: m, pos, frame }, i) => {
+                if (s.boat?.active) return null;
                 if (m.dead) return null;
                 // 换场景时队伍尾段还在门后或墙体里，不把精灵画到建筑上。
                 if (!scene || blockedAt(scene, pos.x, pos.y)) return null;
@@ -4149,7 +4269,7 @@ export default function KongmingGame({
                   </g>
                 );
               })}
-              {playerSprite ? (
+              {!s.boat?.active && (playerSprite ? (
                 <TintedSvgSprite
                   src={playerSprite}
                   palette={playerPalette}
@@ -4162,8 +4282,20 @@ export default function KongmingGame({
                 />
               ) : (
                 <circle cx={playerSX} cy={playerSY - 12} r={11} fill="#294b63" stroke="#d8c38f" strokeWidth={2} />
+              ))}
+              {/* 原版 `TeamMove.IsBoating`：队伍整体隐藏，船精灵（40×40，PPU 32）走航点。 */}
+              {s.boat?.visible && (
+                <image
+                  href="/game-assets/kongming/npc_walk/船.png"
+                  x={sx(s.boat.x) - WALK_CELL * 0.62}
+                  y={sy(s.boat.y) - WALK_CELL * 0.88}
+                  width={WALK_CELL * 1.25}
+                  height={WALK_CELL * 1.25}
+                  preserveAspectRatio="xMidYMid meet"
+                  className={styles.pixel}
+                />
               )}
-              {!playerSprite && (
+              {!playerSprite && !s.boat?.active && (
                 <text x={playerSX} y={playerSY - 8} textAnchor="middle" fill="#fff" fontSize={10}>{leader?.name?.[0] ?? "刘"}</text>
               )}
               {map.fg && (
@@ -4265,10 +4397,15 @@ export default function KongmingGame({
                   <span>{u.hp}</span>
                 </div>
                 <div className={styles.battleHpBar}>
-                  <i style={{ clipPath: `inset(0 ${100 - clamp((u.hp / battleBarMaxHp) * 100, 0, 100)}% 0 0)` }} />
+                  <i style={{ clipPath: `inset(0 ${100 - (hpCellsOf(u.hp) / HP_BAR_CELLS) * 100}% 0 0)` }} />
                 </div>
                 {battle.fx?.spell && battle.fx.spell.targets.includes(u.key) && (
-                  <span aria-hidden className={`${styles.battleSpellFx} ${styles[spellStyleKey(battle.fx.spell.property)] ?? ""}`} />
+                  <span aria-hidden className={styles.battleSpellFx}>
+                    <img
+                      src={`/game-assets/kongming/effects/${battle.fx.spell.effect}/${String(battle.fx.spell.frame).padStart(2, "0")}.png`}
+                      alt=""
+                    />
+                  </span>
                 )}
                 <div className={styles.battleSprite}>
                   {deadSprite ? (
@@ -4328,10 +4465,15 @@ export default function KongmingGame({
                     )}
                   </div>
                   <div className={`${styles.battleHpBar} ${styles.battleHpBarEnemy}`}>
-                    <i style={{ clipPath: `inset(0 0 0 ${100 - clamp((u.hp / battleBarMaxHp) * 100, 0, 100)}%)` }} />
+                    <i style={{ clipPath: `inset(0 0 0 ${100 - (hpCellsOf(u.hp) / HP_BAR_CELLS) * 100}%)` }} />
                   </div>
                   {battle.fx?.spell && battle.fx.spell.targets.includes(u.key) && (
-                    <span aria-hidden className={`${styles.battleSpellFx} ${styles[spellStyleKey(battle.fx.spell.property)] ?? ""}`} />
+                    <span aria-hidden className={styles.battleSpellFx}>
+                      <img
+                        src={`/game-assets/kongming/effects/${battle.fx.spell.effect}/${String(battle.fx.spell.frame).padStart(2, "0")}.png`}
+                        alt=""
+                      />
+                    </span>
                   )}
                   <div className={`${styles.battleStats} ${styles.battleStatsEnemy}`}>
                     <strong>{u.name}</strong>
@@ -4388,6 +4530,18 @@ export default function KongmingGame({
                   <img src={face} alt="" />
                 </div>
               ) : null;
+            })()}
+
+            {/* 原版 BattleUI.enemyProfile：右侧常驻敌军主将头像，镜像我方左侧头像位。 */}
+            {!battle.outcome && (() => {
+              const boss = enemies[0];
+              const face = boss ? faceForProfile(boss.profile) : null;
+              return (
+                <div className={styles.battleEnemyPortrait}>
+                  {face ? <img src={face} alt="" /> : <span>{boss?.name?.[0] ?? "敌"}</span>}
+                  {boss && <strong>{boss.name}</strong>}
+                </div>
+              );
             })()}
 
             {battle.outcome && (

@@ -1,0 +1,1182 @@
+{
+ "火计1": {
+  "clip": "Fire1",
+  "duration": 0.6833,
+  "frames": [
+   {
+    "file": "Fire1/00.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炼火计_0"
+   },
+   {
+    "file": "Fire1/01.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炼火计_1"
+   },
+   {
+    "file": "Fire1/02.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炼火计_2"
+   },
+   {
+    "file": "Fire1/03.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炼火计_3"
+   },
+   {
+    "file": "Fire1/04.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炼火计_4"
+   },
+   {
+    "file": "Fire1/05.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炼火计_5"
+   },
+   {
+    "file": "Fire1/06.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炼火计_6"
+   },
+   {
+    "file": "Fire1/07.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炼火计_7"
+   },
+   {
+    "file": "Fire1/08.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炼火计_8"
+   },
+   {
+    "file": "Fire1/09.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炼火计_9"
+   }
+  ],
+  "order": [
+   {
+    "t": 0.0,
+    "i": 0
+   },
+   {
+    "t": 0.0683,
+    "i": 1
+   },
+   {
+    "t": 0.1367,
+    "i": 2
+   },
+   {
+    "t": 0.205,
+    "i": 3
+   },
+   {
+    "t": 0.2733,
+    "i": 4
+   },
+   {
+    "t": 0.3417,
+    "i": 5
+   },
+   {
+    "t": 0.41,
+    "i": 6
+   },
+   {
+    "t": 0.4783,
+    "i": 7
+   },
+   {
+    "t": 0.5467,
+    "i": 8
+   },
+   {
+    "t": 0.615,
+    "i": 9
+   }
+  ]
+ },
+ "火计2": {
+  "clip": "Fire2",
+  "duration": 0.8167,
+  "frames": [
+   {
+    "file": "Fire2/00.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炎热计_0"
+   },
+   {
+    "file": "Fire2/01.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炎热计_1"
+   },
+   {
+    "file": "Fire2/02.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炎热计_2"
+   },
+   {
+    "file": "Fire2/03.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炎热计_3"
+   },
+   {
+    "file": "Fire2/04.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炎热计_4"
+   },
+   {
+    "file": "Fire2/05.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炎热计_5"
+   },
+   {
+    "file": "Fire2/06.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炎热计_6"
+   },
+   {
+    "file": "Fire2/07.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炎热计_7"
+   },
+   {
+    "file": "Fire2/08.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炎热计_8"
+   },
+   {
+    "file": "Fire2/09.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炎热计_9"
+   },
+   {
+    "file": "Fire2/10.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炎热计_10"
+   },
+   {
+    "file": "Fire2/11.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炎热计_11"
+   },
+   {
+    "file": "Fire2/12.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炎热计_12"
+   },
+   {
+    "file": "Fire2/13.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炎热计_13"
+   },
+   {
+    "file": "Fire2/14.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炎热计_14"
+   },
+   {
+    "file": "Fire2/15.png",
+    "w": 16,
+    "h": 32,
+    "pivotX": 0.0,
+    "pivotY": 0.0,
+    "sprite": "炎热计_15"
+   }
+  ],
+  "order": [
+   {
+    "t": 0.0,
+    "i": 0
+   },
+   {
+    "t": 0.051,
+    "i": 1
+   },
+   {
+    "t": 0.1021,
+    "i": 2
+   },
+   {
+    "t": 0.1531,
+    "i": 3
+   },
+   {
+    "t": 0.2042,
+    "i": 4
+   },
+   {
+    "t": 0.2552,
+    "i": 5
+   },
+   {
+    "t": 0.3062,
+    "i": 6
+   },
+   {
+    "t": 0.3573,
+    "i": 7
+   },
+   {
+    "t": 0.4083,
+    "i": 8
+   },
+   {
+    "t": 0.4594,
+    "i": 9
+   },
+   {
+    "t": 0.5104,
+    "i": 10
+   },
+   {
+    "t": 0.5615,
+    "i": 11
+   },
+   {
+    "t": 0.6125,
+    "i": 12
+   },
+   {
+    "t": 0.6635,
+    "i": 13
+   },
+   {
+    "t": 0.7146,
+    "i": 14
+   },
+   {
+    "t": 0.7656,
+    "i": 15
+   }
+  ]
+ },
+ "回复": {
+  "clip": "Heal1",
+  "duration": 0.6833,
+  "frames": [
+   {
+    "file": "Heal1/00.png",
+    "w": 32,
+    "h": 26,
+    "pivotX": 0.0156,
+    "pivotY": 0.0,
+    "sprite": "赤心计_0"
+   },
+   {
+    "file": "Heal1/01.png",
+    "w": 31,
+    "h": 22,
+    "pivotX": 0.0161,
+    "pivotY": 0.0,
+    "sprite": "赤心计_1"
+   },
+   {
+    "file": "Heal1/02.png",
+    "w": 26,
+    "h": 22,
+    "pivotX": 0.0192,
+    "pivotY": 0.0,
+    "sprite": "赤心计_2"
+   }
+  ],
+  "order": [
+   {
+    "t": 0.0,
+    "i": 0
+   },
+   {
+    "t": 0.1139,
+    "i": 1
+   },
+   {
+    "t": 0.2278,
+    "i": 2
+   },
+   {
+    "t": 0.3417,
+    "i": 0
+   },
+   {
+    "t": 0.4556,
+    "i": 1
+   },
+   {
+    "t": 0.5694,
+    "i": 2
+   }
+  ]
+ },
+ "招魂": {
+  "clip": "Resurrect",
+  "duration": 0.8167,
+  "frames": [
+   {
+    "file": "Resurrect/00.png",
+    "w": 48,
+    "h": 48,
+    "pivotX": 0.0104,
+    "pivotY": 0.0104,
+    "sprite": "招魂_0"
+   },
+   {
+    "file": "Resurrect/01.png",
+    "w": 48,
+    "h": 48,
+    "pivotX": 0.0104,
+    "pivotY": 0.0104,
+    "sprite": "招魂_1"
+   },
+   {
+    "file": "Resurrect/02.png",
+    "w": 48,
+    "h": 48,
+    "pivotX": 0.0104,
+    "pivotY": 0.0104,
+    "sprite": "招魂_2"
+   },
+   {
+    "file": "Resurrect/03.png",
+    "w": 48,
+    "h": 48,
+    "pivotX": 0.0104,
+    "pivotY": 0.0104,
+    "sprite": "招魂_3"
+   },
+   {
+    "file": "Resurrect/04.png",
+    "w": 48,
+    "h": 48,
+    "pivotX": 0.0104,
+    "pivotY": 0.0104,
+    "sprite": "招魂_4"
+   },
+   {
+    "file": "Resurrect/05.png",
+    "w": 48,
+    "h": 48,
+    "pivotX": 0.0104,
+    "pivotY": 0.0104,
+    "sprite": "招魂_5"
+   },
+   {
+    "file": "Resurrect/06.png",
+    "w": 48,
+    "h": 48,
+    "pivotX": 0.0104,
+    "pivotY": 0.0104,
+    "sprite": "招魂_6"
+   },
+   {
+    "file": "Resurrect/07.png",
+    "w": 48,
+    "h": 48,
+    "pivotX": 0.0104,
+    "pivotY": 0.0104,
+    "sprite": "招魂_7"
+   },
+   {
+    "file": "Resurrect/08.png",
+    "w": 48,
+    "h": 48,
+    "pivotX": 0.0104,
+    "pivotY": 0.0104,
+    "sprite": "招魂_8"
+   },
+   {
+    "file": "Resurrect/09.png",
+    "w": 48,
+    "h": 48,
+    "pivotX": 0.0104,
+    "pivotY": 0.0104,
+    "sprite": "招魂_9"
+   },
+   {
+    "file": "Resurrect/10.png",
+    "w": 48,
+    "h": 48,
+    "pivotX": 0.0104,
+    "pivotY": 0.0104,
+    "sprite": "招魂_10"
+   },
+   {
+    "file": "Resurrect/11.png",
+    "w": 48,
+    "h": 48,
+    "pivotX": 0.0104,
+    "pivotY": 0.0104,
+    "sprite": "招魂_11"
+   }
+  ],
+  "order": [
+   {
+    "t": 0.0,
+    "i": 0
+   },
+   {
+    "t": 0.0681,
+    "i": 1
+   },
+   {
+    "t": 0.1361,
+    "i": 2
+   },
+   {
+    "t": 0.2042,
+    "i": 3
+   },
+   {
+    "t": 0.2722,
+    "i": 4
+   },
+   {
+    "t": 0.3403,
+    "i": 5
+   },
+   {
+    "t": 0.4083,
+    "i": 6
+   },
+   {
+    "t": 0.4764,
+    "i": 7
+   },
+   {
+    "t": 0.5444,
+    "i": 8
+   },
+   {
+    "t": 0.6125,
+    "i": 9
+   },
+   {
+    "t": 0.6806,
+    "i": 10
+   },
+   {
+    "t": 0.7486,
+    "i": 11
+   }
+  ]
+ },
+ "石计1": {
+  "clip": "Stone1",
+  "duration": 0.6833,
+  "frames": [
+   {
+    "file": "Stone1/00.png",
+    "w": 42,
+    "h": 43,
+    "pivotX": 0.0119,
+    "pivotY": -0.0012,
+    "sprite": "流木计_0"
+   },
+   {
+    "file": "Stone1/01.png",
+    "w": 42,
+    "h": 38,
+    "pivotX": 0.0119,
+    "pivotY": -0.0013,
+    "sprite": "流木计_1"
+   },
+   {
+    "file": "Stone1/02.png",
+    "w": 42,
+    "h": 43,
+    "pivotX": 0.0119,
+    "pivotY": -0.0012,
+    "sprite": "流木计_2"
+   },
+   {
+    "file": "Stone1/03.png",
+    "w": 42,
+    "h": 38,
+    "pivotX": 0.0119,
+    "pivotY": -0.0013,
+    "sprite": "流木计_3"
+   },
+   {
+    "file": "Stone1/04.png",
+    "w": 24,
+    "h": 8,
+    "pivotX": 0.0208,
+    "pivotY": 0.0,
+    "sprite": "流木计_4"
+   },
+   {
+    "file": "Stone1/05.png",
+    "w": 24,
+    "h": 8,
+    "pivotX": 0.0208,
+    "pivotY": 0.0,
+    "sprite": "流木计_5"
+   },
+   {
+    "file": "Stone1/06.png",
+    "w": 28,
+    "h": 11,
+    "pivotX": 0.0179,
+    "pivotY": 0.0,
+    "sprite": "流木计_6"
+   },
+   {
+    "file": "Stone1/07.png",
+    "w": 28,
+    "h": 11,
+    "pivotX": 0.0179,
+    "pivotY": 0.0,
+    "sprite": "流木计_7"
+   }
+  ],
+  "order": [
+   {
+    "t": 0.0,
+    "i": 0
+   },
+   {
+    "t": 0.0854,
+    "i": 1
+   },
+   {
+    "t": 0.1708,
+    "i": 2
+   },
+   {
+    "t": 0.2563,
+    "i": 3
+   },
+   {
+    "t": 0.3417,
+    "i": 4
+   },
+   {
+    "t": 0.4271,
+    "i": 5
+   },
+   {
+    "t": 0.5125,
+    "i": 6
+   },
+   {
+    "t": 0.5979,
+    "i": 7
+   }
+  ]
+ },
+ "石计2": {
+  "clip": "Stone2",
+  "duration": 0.8167,
+  "frames": [
+   {
+    "file": "Stone2/00.png",
+    "w": 20,
+    "h": 18,
+    "pivotX": 0.025,
+    "pivotY": 0.0,
+    "sprite": "落石_0"
+   },
+   {
+    "file": "Stone2/01.png",
+    "w": 20,
+    "h": 19,
+    "pivotX": 0.025,
+    "pivotY": 0.0,
+    "sprite": "落石_1"
+   },
+   {
+    "file": "Stone2/02.png",
+    "w": 20,
+    "h": 20,
+    "pivotX": 0.025,
+    "pivotY": 0.0,
+    "sprite": "落石_2"
+   },
+   {
+    "file": "Stone2/03.png",
+    "w": 20,
+    "h": 20,
+    "pivotX": 0.025,
+    "pivotY": 0.0,
+    "sprite": "落石_3"
+   },
+   {
+    "file": "Stone2/04.png",
+    "w": 20,
+    "h": 20,
+    "pivotX": 0.025,
+    "pivotY": 0.0,
+    "sprite": "落石_4"
+   },
+   {
+    "file": "Stone2/05.png",
+    "w": 20,
+    "h": 18,
+    "pivotX": 0.025,
+    "pivotY": 0.0,
+    "sprite": "落石_5"
+   },
+   {
+    "file": "Stone2/06.png",
+    "w": 20,
+    "h": 18,
+    "pivotX": 0.025,
+    "pivotY": 0.0,
+    "sprite": "落石_6"
+   },
+   {
+    "file": "Stone2/07.png",
+    "w": 20,
+    "h": 18,
+    "pivotX": 0.025,
+    "pivotY": 0.0,
+    "sprite": "落石_7"
+   },
+   {
+    "file": "Stone2/08.png",
+    "w": 20,
+    "h": 18,
+    "pivotX": 0.025,
+    "pivotY": 0.0,
+    "sprite": "落石_8"
+   },
+   {
+    "file": "Stone2/09.png",
+    "w": 20,
+    "h": 18,
+    "pivotX": 0.025,
+    "pivotY": 0.0,
+    "sprite": "落石_9"
+   },
+   {
+    "file": "Stone2/10.png",
+    "w": 20,
+    "h": 18,
+    "pivotX": 0.025,
+    "pivotY": 0.0,
+    "sprite": "落石_10"
+   },
+   {
+    "file": "Stone2/11.png",
+    "w": 20,
+    "h": 18,
+    "pivotX": 0.025,
+    "pivotY": 0.0,
+    "sprite": "落石_11"
+   }
+  ],
+  "order": [
+   {
+    "t": 0.0,
+    "i": 0
+   },
+   {
+    "t": 0.0681,
+    "i": 1
+   },
+   {
+    "t": 0.1361,
+    "i": 2
+   },
+   {
+    "t": 0.2042,
+    "i": 3
+   },
+   {
+    "t": 0.2722,
+    "i": 4
+   },
+   {
+    "t": 0.3403,
+    "i": 5
+   },
+   {
+    "t": 0.4083,
+    "i": 6
+   },
+   {
+    "t": 0.4764,
+    "i": 7
+   },
+   {
+    "t": 0.5444,
+    "i": 8
+   },
+   {
+    "t": 0.6125,
+    "i": 9
+   },
+   {
+    "t": 0.6806,
+    "i": 10
+   },
+   {
+    "t": 0.7486,
+    "i": 11
+   }
+  ]
+ },
+ "水计1": {
+  "clip": "Water1",
+  "duration": 0.75,
+  "frames": [
+   {
+    "file": "Water1/00.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_0"
+   },
+   {
+    "file": "Water1/01.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_1"
+   },
+   {
+    "file": "Water1/02.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_2"
+   },
+   {
+    "file": "Water1/03.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_3"
+   },
+   {
+    "file": "Water1/04.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_4"
+   },
+   {
+    "file": "Water1/05.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_5"
+   },
+   {
+    "file": "Water1/06.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_6"
+   },
+   {
+    "file": "Water1/07.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_7"
+   },
+   {
+    "file": "Water1/08.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_8"
+   },
+   {
+    "file": "Water1/09.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_9"
+   },
+   {
+    "file": "Water1/10.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_10"
+   },
+   {
+    "file": "Water1/11.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_11"
+   },
+   {
+    "file": "Water1/12.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_12"
+   },
+   {
+    "file": "Water1/13.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_13"
+   },
+   {
+    "file": "Water1/14.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_14"
+   },
+   {
+    "file": "Water1/15.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_15"
+   },
+   {
+    "file": "Water1/16.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_16"
+   },
+   {
+    "file": "Water1/17.png",
+    "w": 48,
+    "h": 16,
+    "pivotX": 0.0104,
+    "pivotY": 0.0,
+    "sprite": "水途_17"
+   }
+  ],
+  "order": [
+   {
+    "t": 0.0,
+    "i": 0
+   },
+   {
+    "t": 0.0417,
+    "i": 1
+   },
+   {
+    "t": 0.0833,
+    "i": 2
+   },
+   {
+    "t": 0.125,
+    "i": 3
+   },
+   {
+    "t": 0.1667,
+    "i": 4
+   },
+   {
+    "t": 0.2083,
+    "i": 5
+   },
+   {
+    "t": 0.25,
+    "i": 6
+   },
+   {
+    "t": 0.2917,
+    "i": 7
+   },
+   {
+    "t": 0.3333,
+    "i": 8
+   },
+   {
+    "t": 0.375,
+    "i": 9
+   },
+   {
+    "t": 0.4167,
+    "i": 10
+   },
+   {
+    "t": 0.4583,
+    "i": 11
+   },
+   {
+    "t": 0.5,
+    "i": 12
+   },
+   {
+    "t": 0.5417,
+    "i": 13
+   },
+   {
+    "t": 0.5833,
+    "i": 14
+   },
+   {
+    "t": 0.625,
+    "i": 15
+   },
+   {
+    "t": 0.6667,
+    "i": 16
+   },
+   {
+    "t": 0.7083,
+    "i": 17
+   }
+  ]
+ },
+ "水计2": {
+  "clip": "Water2",
+  "duration": 0.6833,
+  "frames": [
+   {
+    "file": "Water2/00.png",
+    "w": 12,
+    "h": 15,
+    "pivotX": 0.0417,
+    "pivotY": 0.0,
+    "sprite": "水雷计_0"
+   },
+   {
+    "file": "Water2/01.png",
+    "w": 12,
+    "h": 23,
+    "pivotX": 0.0417,
+    "pivotY": 0.0,
+    "sprite": "水雷计_1"
+   },
+   {
+    "file": "Water2/02.png",
+    "w": 29,
+    "h": 26,
+    "pivotX": 0.0172,
+    "pivotY": 0.0,
+    "sprite": "水雷计_2"
+   },
+   {
+    "file": "Water2/03.png",
+    "w": 28,
+    "h": 26,
+    "pivotX": 0.0179,
+    "pivotY": 0.0,
+    "sprite": "水雷计_3"
+   },
+   {
+    "file": "Water2/04.png",
+    "w": 29,
+    "h": 26,
+    "pivotX": 0.0172,
+    "pivotY": 0.0,
+    "sprite": "水雷计_4"
+   },
+   {
+    "file": "Water2/05.png",
+    "w": 28,
+    "h": 26,
+    "pivotX": 0.0179,
+    "pivotY": 0.0,
+    "sprite": "水雷计_5"
+   },
+   {
+    "file": "Water2/06.png",
+    "w": 29,
+    "h": 26,
+    "pivotX": 0.0172,
+    "pivotY": 0.0,
+    "sprite": "水雷计_6"
+   },
+   {
+    "file": "Water2/07.png",
+    "w": 28,
+    "h": 26,
+    "pivotX": 0.0179,
+    "pivotY": 0.0,
+    "sprite": "水雷计_7"
+   },
+   {
+    "file": "Water2/08.png",
+    "w": 29,
+    "h": 26,
+    "pivotX": 0.0172,
+    "pivotY": 0.0,
+    "sprite": "水雷计_8"
+   },
+   {
+    "file": "Water2/09.png",
+    "w": 28,
+    "h": 26,
+    "pivotX": 0.0179,
+    "pivotY": 0.0,
+    "sprite": "水雷计_9"
+   },
+   {
+    "file": "Water2/10.png",
+    "w": 29,
+    "h": 26,
+    "pivotX": 0.0172,
+    "pivotY": 0.0,
+    "sprite": "水雷计_10"
+   },
+   {
+    "file": "Water2/11.png",
+    "w": 28,
+    "h": 21,
+    "pivotX": 0.0179,
+    "pivotY": 0.0,
+    "sprite": "水雷计_11"
+   },
+   {
+    "file": "Water2/12.png",
+    "w": 29,
+    "h": 12,
+    "pivotX": 0.0172,
+    "pivotY": 0.0,
+    "sprite": "水雷计_12"
+   }
+  ],
+  "order": [
+   {
+    "t": 0.0,
+    "i": 0
+   },
+   {
+    "t": 0.0526,
+    "i": 1
+   },
+   {
+    "t": 0.1051,
+    "i": 2
+   },
+   {
+    "t": 0.1577,
+    "i": 3
+   },
+   {
+    "t": 0.2103,
+    "i": 4
+   },
+   {
+    "t": 0.2628,
+    "i": 5
+   },
+   {
+    "t": 0.3154,
+    "i": 6
+   },
+   {
+    "t": 0.3679,
+    "i": 7
+   },
+   {
+    "t": 0.4205,
+    "i": 8
+   },
+   {
+    "t": 0.4731,
+    "i": 9
+   },
+   {
+    "t": 0.5256,
+    "i": 10
+   },
+   {
+    "t": 0.5782,
+    "i": 11
+   },
+   {
+    "t": 0.6308,
+    "i": 12
+   }
+  ]
+ }
+}
