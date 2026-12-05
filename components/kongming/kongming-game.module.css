@@ -1253,8 +1253,8 @@
    帧图按 1 单位 = 1 格、角色 96px@PPU32 = 3 格换算，特效高约 2 格。 */
 .battleSpellFx {
   position: absolute;
-  left: 34.6%;
-  width: 8.6%;
+  left: 33.6%;
+  width: 10.8%;
   top: 50%;
   height: 112%;
   transform: translateY(-50%);
@@ -1262,12 +1262,10 @@
   align-items: flex-end;
   justify-content: center;
   pointer-events: none;
-  /* 压在精灵身后：人物轮廓仍看得见 */
-  z-index: -1;
 }
 
 .battleSpellFx img {
-  height: 5.6cqh;
+  height: 9cqh;
   width: auto;
   max-width: none;
   image-rendering: pixelated;
@@ -1276,7 +1274,7 @@
 /* 敌方行左右镜像，特效也要贴到自己那一侧的人身上 */
 .battleRowEnemy .battleSpellFx {
   left: auto;
-  right: 34.6%;
+  right: 33.6%;
 }
 
 .battleSprite {

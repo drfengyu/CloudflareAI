@@ -385,7 +385,7 @@ interface Snap {
   chapter: number;
   meetStep: number;
   /** 坐船演出：原版 `TeamMove` 的船 NPC（`visible`）与 `IsBoating`（`active`，队伍隐藏）。 */
-  boat: { x: number; y: number; active: boolean; visible: boolean } | null;
+  boat: { x: number; y: number; active: boolean; visible: boolean; dirX?: number; dirY?: number } | null;
   eventPos: Record<string, [number, number]>;
   dialogue: DialogueState | null;
   panel: PanelState | null;
@@ -1328,6 +1328,10 @@ export default function KongmingGame({
     }
     const bytes = decodeMask(scene);
     if (!bytes) return false;
+    // 渡口：原版 when=3 事件正好压在不可通行的水面格上，岸边最后一格在
+    // TilemapCollider 里也常被整片水面标成实心。放行事件格及其四邻，
+    // 玩家才能从岸边走到渡口、触发上船脚本（其它水面不受影响）。
+    if (scene.events.some((e) => e.id && e.when === 3 && Math.abs(e.pos[0] - x) + Math.abs(e.pos[1] - y) <= 1.05)) return false;
     // 徐州宫殿御座前的台阶在原始 TilemapCollider 中被整排标成实心，
     // 但原版可以从中央台阶走下。这里对这段台阶做通行修正。
     if (scene.level === 12 && y >= -2 && y <= -1 && x >= -8 && x <= 0) return false;
@@ -1934,7 +1938,10 @@ export default function KongmingGame({
     const playSpellFx = async (targets: BattleUnit[], sk: SkillData) => {
       if (targets.length === 0) return;
       const speed = Math.max(0.5, snapRef.current.speed);
-      const effect = SPELL_EFFECT_BY_SKILL[sk.name];
+      // 原版按 Skill.animEffect 选特效；名字对不上时退回按属性（火/水/石/回复）兜底，
+      // 保证任何汉化写法下攻击类计策都有演出。
+      const effect = SPELL_EFFECT_BY_SKILL[sk.name]
+        ?? (sk.property === 5 ? "Fire2" : sk.property === 2 ? "Water2" : sk.property === 8 ? "Stone2" : sk.property === 16 ? "Heal1" : undefined);
       const clip = effect ? SPELL_EFFECT_CLIP[effect] : undefined;
       gameAudio.play(sk.heal || sk.resurrect ? "heal" : "cast");
       if (!effect || !clip) {
@@ -2317,14 +2324,30 @@ export default function KongmingGame({
       let from: [number, number] = snapRef.current.boat
         ? [snapRef.current.boat.x, snapRef.current.boat.y]
         : [Number(path[0][0]), Number(path[0][1])];
-      mutate((prev) => ({ ...prev, boat: { x: from[0], y: from[1], active: true, visible: true } }));
+      // 航向按当前这一段算：横向用侧视帧（4/5 朝西、6/7 朝东），纵向用正视帧（0–3）。
+      // 注意 4–7 不是一个方向的连续动画，4/5 与 6/7 分别是两个朝向，循环播 4–7 会左右乱甩。
+      mutate((prev) => ({
+        ...prev,
+        boat: {
+          x: from[0], y: from[1], active: true, visible: true,
+          dirX: path.length > 1 ? (Math.sign(Number(path[1][0]) - Number(path[0][0])) || -1) : -1,
+          dirY: 0,
+        },
+      }));
       for (const target of path) {
         const tx = Number(target[0]);
         const ty = Number(target[1]);
         const span = Math.hypot(tx - from[0], ty - from[1]);
-        const duration = Math.min(900, Math.max(140, span * 90));
+        // 原版 SmoothMoveTo 是匀速飘过去的；按每格约 55ms 折算，跨海 70 多格要 4 秒左右，
+        // 不能像原来那样一律压到 900ms（会变成瞬移，看着就是“显示异常”）。
+        const duration = Math.min(12000, Math.max(260, span * 55));
         const began = performance.now();
         const start = from;
+        const segX = tx - start[0];
+        const segY = ty - start[1];
+        const sideways = Math.abs(segX) >= Math.abs(segY);
+        const dirX = sideways ? (Math.sign(segX) || -1) : 0;
+        const dirY = sideways ? 0 : (Math.sign(segY) || 1);
         await new Promise<void>((resolve) => {
           const tick = (now: number) => {
             const t = Math.min(1, (now - began) / duration);
@@ -2335,7 +2358,7 @@ export default function KongmingGame({
               ...prev,
               x: bx,
               y: by,
-              boat: { x: bx, y: by, active: true, visible: true },
+              boat: { x: bx, y: by, active: true, visible: true, dirX, dirY: 0 },
             }));
             if (t < 1) requestAnimationFrame(tick);
             else resolve();
@@ -2344,11 +2367,25 @@ export default function KongmingGame({
         });
         from = [tx, ty];
       }
+      // 靠岸：航点终点大多仍是水面，把队伍放到最近的可走岸格（优先南侧），
+      // 船留在水里，避免人和船叠在同一格上。
+      const sceneNow = snapRef.current.scene;
+      let landing: [number, number] = [from[0], from[1]];
+      if (sceneNow) {
+        const candidates: Array<[number, number]> = [
+          [from[0], from[1] - 1], [from[0], from[1] + 1],
+          [from[0] - 1, from[1]], [from[0] + 1, from[1]],
+          [from[0] + 1, from[1] - 1], [from[0] - 1, from[1] - 1],
+          [from[0] + 1, from[1] + 1], [from[0] - 1, from[1] + 1],
+        ];
+        const spot = candidates.find(([lx, ly]) => !blockedAt(sceneNow, lx, ly));
+        if (spot) landing = spot;
+      }
       mutate((prev) => ({
         ...prev,
-        x: from[0],
-        y: from[1],
-        boat: { x: from[0], y: from[1], active: false, visible: true },
+        x: landing[0],
+        y: landing[1],
+        boat: { x: from[0], y: from[1], active: false, visible: false },
       }));
     };
     const applySceneByTag = async (type: number, name: string, tag?: string) => {
@@ -3990,6 +4027,11 @@ export default function KongmingGame({
 
   const seenEvents = new Set<string>();
   const currentChapter = chapterName(s.chapter);
+  // 渡口判定：脚本里调用 BoatMoveTo 的 when=3 事件，就是原版水面上的泊位。
+  const ferryEventIds = new Set<string>();
+  for (const [file, src] of Object.entries(data.lua)) {
+    if (typeof src === "string" && src.includes("BoatMoveTo")) ferryEventIds.add(file.replace(/\.lua$/, ""));
+  }
   const fieldEvents = (scene?.events ?? []).filter((e) => {
     if (!e.id || !eventVisible(e, s.flags, currentChapter)) return false;
     // 脚本以 SetActive(true, 0) 开头：进场景时 NPC 不在场上，由事件放出来再走位（徐州张飞就是这样）。
@@ -4211,6 +4253,9 @@ export default function KongmingGame({
                 const motion = npcMotionFor(scene?.level, e.id);
                 const sprite = spriteForModel(e.model ?? ch?.modelTexture);
                 const strip = npcWalkStripFor(motion) ?? walkStripForModel(ch?.modelTexture ?? e.model);
+                // 船是多帧朝向表（0–3 正视、4/5 朝西、6/7 朝东），不能当 8 帧行走动画渲染；
+                // 渡口泊船由下面的码头块单独画，这里跳过，免得同一格叠两条船。
+                if ((sprite && /船/.test(sprite)) || (strip && /船/.test(strip))) return null;
                 const palette: ModelPalette | null =
                   data.palettes.get(name) ?? data.palettes.get(profile ?? "") ?? data.palettes.get(ch?.name ?? "") ?? null;
                 if (!strip && !sprite) return null;
@@ -4238,6 +4283,29 @@ export default function KongmingGame({
                     <rect x={cx - 11} y={cy - 18} width={22} height={18} rx={2} fill="#8a5b26" stroke="#e2b865" strokeWidth={1.5} />
                     <rect x={cx - 2} y={cy - 18} width={4} height={18} fill="#e2b865" />
                   </g>
+                );
+              })}
+              {/* 渡口：原版靠岸的船是场景里的常驻物件，没上船时也停在渡口上。
+                  这里把带 BoatMoveTo 的 when=3 事件格当成泊位，画一只停靠的船，
+                  否则玩家只看到一片水面，不知道哪里是渡口。 */}
+              {!s.boat?.active && (scene?.events ?? []).map((e) => {
+                if (!e.id || e.when !== 3 || !ferryEventIds.has(e.id)) return null;
+                if (s.flags[e.id]) return null;
+                if (e.chapter && e.chapter !== currentChapter) return null;
+                if (Math.hypot(s.x - e.pos[0], s.y - e.pos[1]) < 0.8) return null;
+                // 原版 NPC 默认朝 Down，停靠的船就是正视船头朝岸（帧 0/1 交替）。
+                const dockFrame = npcClock % 2;
+                return (
+                  <image
+                    key={`dock-${e.id}-${e.pos[0]}-${e.pos[1]}`}
+                    href={`/game-assets/kongming/npc_walk/船_${dockFrame}.png`}
+                    x={sx(e.pos[0]) - WALK_CELL}
+                    y={sy(e.pos[1]) - WALK_CELL * 0.45}
+                    width={WALK_CELL * 2}
+                    height={WALK_CELL * 2}
+                    preserveAspectRatio="xMidYMid meet"
+                    className={styles.pixel}
+                  />
                 );
               })}
               {followerEntries.map(({ member: m, pos, frame }, i) => {
@@ -4283,18 +4351,32 @@ export default function KongmingGame({
               ) : (
                 <circle cx={playerSX} cy={playerSY - 12} r={11} fill="#294b63" stroke="#d8c38f" strokeWidth={2} />
               ))}
-              {/* 原版 `TeamMove.IsBoating`：队伍整体隐藏，船精灵（40×40，PPU 32）走航点。 */}
-              {s.boat?.visible && (
-                <image
-                  href="/game-assets/kongming/npc_walk/船.png"
-                  x={sx(s.boat.x) - WALK_CELL * 0.62}
-                  y={sy(s.boat.y) - WALK_CELL * 0.88}
-                  width={WALK_CELL * 1.25}
-                  height={WALK_CELL * 1.25}
-                  preserveAspectRatio="xMidYMid meet"
-                  className={styles.pixel}
-                />
-              )}
+              {/* 原版 `TeamMove.IsBoating`：队伍整体隐藏，船精灵（64×64，PPU 32=2 格）走航点。
+                  船是 4 帧划水动画，行船时循环播放。 */}
+              {s.boat?.visible && (() => {
+                const b = s.boat;
+                // 原版 NPC.MoveSprites 切片：帧序 = 动画帧 j + 2*方向 i，
+                // 方向枚举 Down/Up/Left/Right → 0,1 朝下｜2,3 朝上｜4,5 朝左｜6,7 朝右。
+                // 每个方向只有两帧划水交替，不能把 4–7 当成同一方向的连续动画（船头会来回甩）。
+                const phase = Math.floor((b.active ? performance.now() : Date.now()) / (b.active ? 200 : 600)) % 2;
+                const dirIndex = (b.dirX ?? 0) < 0 ? 2 : (b.dirX ?? 0) > 0 ? 3 : (b.dirY ?? 0) > 0 ? 1 : 0;
+                const frame = dirIndex * 2 + phase;
+                const ax = sx(b.x);
+                const ay = sy(b.y) - WALK_CELL * 0.45;
+                return (
+                  <g transform={`translate(${ax},${ay})`}>
+                    <image
+                      href={`/game-assets/kongming/npc_walk/船_${frame}.png`}
+                      x={-WALK_CELL}
+                      y={-WALK_CELL}
+                      width={WALK_CELL * 2}
+                      height={WALK_CELL * 2}
+                      preserveAspectRatio="xMidYMid meet"
+                      className={styles.pixel}
+                    />
+                  </g>
+                );
+              })()}
               {!playerSprite && !s.boat?.active && (
                 <text x={playerSX} y={playerSY - 8} textAnchor="middle" fill="#fff" fontSize={10}>{leader?.name?.[0] ?? "刘"}</text>
               )}
