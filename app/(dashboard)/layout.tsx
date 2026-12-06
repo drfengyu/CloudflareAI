@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { after } from "next/server";
 import { AppHeader } from "@/components/dashboard/app-header";
 import { ModuleNav } from "@/components/dashboard/module-nav";
 import { MobileNav } from "@/components/dashboard/mobile-nav";
@@ -13,6 +14,7 @@ import {
   type MessagePreview,
 } from "@/lib/message/messages";
 import { getCurrencySnapshot, type CurrencySnapshot } from "@/lib/activity/coupons";
+import { deliverKongmingReleaseToUser } from "@/lib/kongming/release-delivery";
 
 /** 站点名缓存 1 小时，避免每次导航都查 option 表。 */
 const getCachedSiteName = unstable_cache(
@@ -83,6 +85,14 @@ export default async function DashboardLayout({
   async function signOutAction() {
     "use server";
     await signOut({ redirectTo: "/login" });
+  }
+
+  // 本版孔明传补偿：已登录用户访问任意控制台页面时，若还没收到这一版就补一封。
+  // 放在 after() 里，不占首字节；发过之后只是一次 INSERT OR IGNORE 命中旧键，无副作用。
+  if (userId) {
+    after(async () => {
+      await deliverKongmingReleaseToUser(userId).catch(() => undefined);
+    });
   }
 
   return (

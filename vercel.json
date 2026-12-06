@@ -11,6 +11,10 @@
     {
       "path": "/api/cron/purge-messages",
       "schedule": "0 4 * * *"
+    },
+    {
+      "path": "/api/cron/kongming-release",
+      "schedule": "0 5 * * *"
     }
   ]
 }

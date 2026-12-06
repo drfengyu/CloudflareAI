@@ -1,3 +1,12 @@
+## [0.108.13] - 2026-12-06
+
+### 版本更新补偿改为自动发放
+
+- **触发点从按钮改为事件**：此前每版补偿要在后台「发布本版公告与补偿」手动点一次，漏点就没有。现在把发放逻辑抽到 `lib/kongming/release-delivery.ts`，控制台布局 `app/(dashboard)/layout.tsx` 在已登录用户访问任意页面时用 `after()` 给本人补一封（不占首字节），登录即到账。
+- **每日 cron 兜底**：新增 `/api/cron/kongming-release`（`vercel.json` 每天 05:00 UTC），按发放记录找出还缺本版信件的账号批量补齐，长期不登录的用户也不会漏。活动未开启（`kongmingActivityKey` 为空）时安静跳过，返回 `skipped: activity-closed`，不把定时任务打成 500。
+- **幂等按版本号**：发放记录唯一键仍是 `(userId, activity, kongming-release-<version>)`，同版本重复触发只命中旧键、不会重复发券；`KONGMING_RELEASE.version` 一升，键随之变化，新版本自动对所有人重发一次。公告仍按标题里的版本号去重。
+- **全量改批量写入**：后台按钮与 cron 共用 `deliverKongmingReleaseToAll()`，先一次捞出已发过的 `userId` 只处理缺口，再按 D1 的 100 个绑定参数上限（`batchRows`）分片插入发放记录与站内信，几百个账号不再逐封打 HTTP；并发下被抢占的发放记录会回查真实 `id`，附件不会指向不存在的记录。
+
 ## [0.108.12] - 2026-12-06
 
 ### 白马坡坐船、关卡幽灵 NPC、传送断链与各城券房

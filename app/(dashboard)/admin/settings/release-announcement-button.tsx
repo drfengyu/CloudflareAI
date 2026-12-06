@@ -28,8 +28,9 @@ export function ReleaseAnnouncementButton() {
   return (
     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border/70 bg-secondary/30 px-3 py-2">
       <p className="text-[11px] leading-relaxed text-muted-foreground">
-        发布 v{KONGMING_RELEASE.version} 系统公告；按公告 {KONGMING_RELEASE.items.length} 条更新，
-        给每位注册用户发 {KONGMING_RELEASE.items.length} 张当期活动券。重复点击不会重复发券。
+        本版 v{KONGMING_RELEASE.version} 已自动发放：用户登录即收到，每日任务再补齐漏发账号。
+        按公告 {KONGMING_RELEASE.items.length} 条更新发 {KONGMING_RELEASE.items.length} 张当期活动券；
+        此按钮用于立即全量补齐，重复点击不会重复发券。
       </p>
       <button
         type="button"
