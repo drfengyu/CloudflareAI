@@ -252,6 +252,15 @@ class GameAudioEngine {
     }
   }
 
+  /** 原版 `AudioClip` 音频（public/game-assets/kongming/se/*.wav），用于计策/战斗音效。 */
+  playSe(src: string): void {
+    this.load();
+    if (!this.enabled || typeof window === "undefined") return;
+    const el = new Audio(src);
+    el.volume = 0.85;
+    void el.play().catch(() => undefined);
+  }
+
   private load(): void {
     if (this.loaded || typeof window === "undefined") return;
     this.loaded = true;

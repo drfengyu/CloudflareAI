@@ -35,7 +35,7 @@ import {
   type SkillData,
 } from "@/lib/kongming/data";
 import { LuaRuntime } from "@/lib/kongming/lua";
-import { COUPON_EVENT_ID } from "@/lib/kongming/coupon-room";
+import { isCouponEventId } from "@/lib/kongming/coupon-room";
 import type {
   KongmingCouponGoldOffer,
   KongmingGoldTcrOffer,
@@ -596,7 +596,12 @@ function seedTeamTrail(x: number, y: number, dir: [number, number], count: numbe
   }));
 }
 
-/** Desktop QuestEvent show/hide conditions: single ids combined with & / | and T / F suffixes. */
+/**
+ * Desktop QuestEvent show/hide conditions: `Parser` + `WordNode` 只做字面 key 求值，
+ * `HasFinishEvent(word)` = `GetEventValue("Event." + word) == 1`。
+ * 因此 `12002T` / `12002F` / `16010SO` 都是**独立的旗标名**，不是「12002 的真/假」，
+ * 原版 Lua 用 `SetEvent("12002T", 0)` 这种写法分别开关它们。
+ */
 function evalEventCondition(expr: string, flags: Record<string, true>) {
   const text = expr.trim();
   if (!text) return true;
@@ -606,9 +611,6 @@ function evalEventCondition(expr: string, flags: Record<string, true>) {
       if (!word) return true;
       const negate = word.startsWith("!");
       const key = negate ? word.slice(1) : word;
-      if (key.endsWith("T")) return !negate && !!flags[key.slice(0, -1)];
-      if (key.endsWith("F")) return negate ? false : !flags[key.slice(0, -1)];
-      if (key.endsWith("SO")) return !!flags[key.slice(0, -2)];
       return negate ? !flags[key] : !!flags[key];
     }),
   );
@@ -635,11 +637,7 @@ function pruneInvalidEventFlags(flags: Record<string, true>, scenes: Scene[]) {
           if (!raw) return true;
           const negate = raw.startsWith("!");
           const word = negate ? raw.slice(1) : raw;
-          let ok: boolean;
-          if (word.endsWith("T")) ok = valid(word.slice(0, -1));
-          else if (word.endsWith("F")) ok = !valid(word.slice(0, -1));
-          else if (word.endsWith("SO")) ok = valid(word.slice(0, -2));
-          else ok = valid(word);
+          const ok = valid(word);
           return negate ? !ok : ok;
         }),
       );
@@ -696,10 +694,8 @@ function showChainReached(expr: string, flags: Record<string, true>, seen = new 
     .some((part) =>
       part.split("&").every((token) => {
         const raw = token.trim().replace(/^\(+|\)+$/g, "");
-        if (!raw || raw.startsWith("!")) return true;
-        if (raw.endsWith("T") || raw.endsWith("SO")) return valid(raw.slice(0, raw.endsWith("SO") ? -2 : -1));
-        if (raw.endsWith("F")) return !valid(raw.slice(0, -1));
-        return valid(raw);
+        if (!raw) return true;
+        return raw.startsWith("!") ? !valid(raw.slice(1)) : valid(raw);
       }),
     );
 }
@@ -1331,7 +1327,11 @@ export default function KongmingGame({
     // 渡口：原版 when=3 事件正好压在不可通行的水面格上，岸边最后一格在
     // TilemapCollider 里也常被整片水面标成实心。放行事件格及其四邻，
     // 玩家才能从岸边走到渡口、触发上船脚本（其它水面不受影响）。
-    if (scene.events.some((e) => e.id && e.when === 3 && Math.abs(e.pos[0] - x) + Math.abs(e.pos[1] - y) <= 1.05)) return false;
+    // 事件 `Refresh()` 关掉（章节不符 / hide / show 条件未满足）后 GameObject 不激活，
+    // 原版那里仍是纯水面；放行也必须跟着可见性走，否则会出现「能站上去却没有船」。
+    if (scene.events.some((e) => e.id && e.when === 3
+      && eventVisible(e, snapRef.current.flags, chapterName(snapRef.current.chapter))
+      && Math.abs(e.pos[0] - x) + Math.abs(e.pos[1] - y) <= 1.05)) return false;
     // 徐州宫殿御座前的台阶在原始 TilemapCollider 中被整排标成实心，
     // 但原版可以从中央台阶走下。这里对这段台阶做通行修正。
     if (scene.level === 12 && y >= -2 && y <= -1 && x >= -8 && x <= 0) return false;
@@ -1365,9 +1365,14 @@ export default function KongmingGame({
       if (!event.id) continue;
       const motion = npcMotionFor(scene.level, event.id);
       if (!motion) continue;
+      // NPC.Move 的漫步以 GameObject 自己的 transform 为起点（`_border` 也按它算），
+      // `QuestEvent.pos` 是脚本让 NPC 走过去的格子，不能拿来当出生点。
+      const born = npcStartPos(scene.level, event.id)
+        ?? (Math.abs(motion.base[0]) + Math.abs(motion.base[1]) > 0 ? motion.base as [number, number] : null)
+        ?? event.pos;
       initial[event.id] = {
-        x: event.pos[0],
-        y: event.pos[1],
+        x: born[0],
+        y: born[1],
         dir: DIR_VECTORS[motion.dirs[0]] ?? [0, -1],
         wait: Math.max(0.2, motion.wait + (Math.random() * 1.6 - 0.8)),
       };
@@ -1943,7 +1948,18 @@ export default function KongmingGame({
       const effect = SPELL_EFFECT_BY_SKILL[sk.name]
         ?? (sk.property === 5 ? "Fire2" : sk.property === 2 ? "Water2" : sk.property === 8 ? "Stone2" : sk.property === 16 ? "Heal1" : undefined);
       const clip = effect ? SPELL_EFFECT_CLIP[effect] : undefined;
-      gameAudio.play(sk.heal || sk.resurrect ? "heal" : "cast");
+      // 原版 AnimEffect 的音效按法术属性走：火=Fire、水=Water、石=Stone，
+      // 恢复/复活分别是 Heal / Resurrect，其它（嘲骂、策反）用 Skill。
+      const se = sk.resurrect ? "Resurrect"
+        : sk.heal ? "Heal"
+          : effect?.startsWith("Fire") ? "Fire"
+            : effect?.startsWith("Water") ? "Water"
+              : effect?.startsWith("Stone") ? "Stone"
+                : sk.property === 5 ? "Fire"
+                  : sk.property === 2 ? "Water"
+                    : sk.property === 8 ? "Stone"
+                      : "Skill";
+      gameAudio.playSe(`/game-assets/kongming/se/${se}.wav`);
       if (!effect || !clip) {
         await sleep(SPELL_ANIM_TIME / speed);
         return;
@@ -2276,7 +2292,7 @@ export default function KongmingGame({
   const executeLua = useCallback(async (ev: SceneEvent | null) => {
     const d = currentData();
     if (!ev?.id) return false;
-    if (ev.id === COUPON_EVENT_ID) {
+    if (isCouponEventId(ev.id)) {
       await talk("券商", "券商", "欢迎光临券房。孔明券、军资换 tcr，都在这里办。");
       openCouponRef.current?.();
       return true;
@@ -2559,8 +2575,15 @@ export default function KongmingGame({
           case "TeamDirection":
             return s.dir[0] < 0 ? 2 : s.dir[0] > 0 ? 3 : s.dir[1] > 0 ? 0 : 1;
           case "SetEvent": {
+            // 原版 `TeamManager.SetEventKey(key, value)` 存的是 int，`HasFinishEvent` 只认 ==1；
+            // Lua 里 `SetEvent("12002T", 0)` 就是把这个旗标关掉（船换到白马坡一侧）。
             const key = String(args[0] ?? "");
-            if (key) mutate((prev) => ({ ...prev, flags: { ...prev.flags, [key]: true } }));
+            const value = args.length > 1 ? Number(args[1]) : 1;
+            if (key) mutate((prev) => {
+              const flags = { ...prev.flags };
+              if (value === 0) delete flags[key]; else flags[key] = true;
+              return { ...prev, flags };
+            });
             return undefined;
           }
           case "HasItem": {
@@ -2756,6 +2779,44 @@ export default function KongmingGame({
     }
   }, [executeLua, talk]);
   runEventRef.current = runEvent;
+
+  /**
+   * 原版 `QuestEvent.Refresh` 末尾：GameObject 一激活就 `Execute(When.Auto)`。
+   * 所以 when=0 的过场（江夏宫殿 15001、冀州刘备居 12151 关平投书、新野 14001）
+   * 是进场景自动播放的，不是站在场上等玩家按 J。网页以前没跑这条分支，
+   * 结果这些 NPC 成了「不动、不能对话、能穿过去」的幽灵。
+   */
+  const autoEventDone = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (snap.screen !== "field") return;
+    const level = snap.scene?.level;
+    if (level == null) return;
+    let cancelled = false;
+    const runOne = () => {
+      if (cancelled) return;
+      const cur = snapRef.current;
+      const scene = cur.scene;
+      if (cur.screen !== "field" || !scene || scene.level !== level) return;
+      if (locked.current || luaBusy.current || cur.dialogue || cur.battle || cur.panel) {
+        window.setTimeout(runOne, 300);
+        return;
+      }
+      const chapter = chapterName(cur.chapter);
+      const auto = scene.events.find((e) => e.when === 0 && e.id
+        && !autoEventDone.current.has(`${level}:${e.id}`)
+        && !cur.flags[e.id]
+        && eventVisible(e, cur.flags, chapter)
+        && !(e.hideAfter && e.names.some((n) => n.name && cur.party.some((m) => m.name === n.name))));
+      if (!auto) return;
+      autoEventDone.current.add(`${level}:${auto.id}`);
+      void runEvent(auto).finally(() => window.setTimeout(runOne, 350));
+    };
+    const timer = window.setTimeout(runOne, 500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [snap.screen, snap.scene?.level, runEvent]);
 
   const triggerOnEnter = useCallback(async (scene: Scene, x: number, y: number) => {
     if (locked.current) return;
@@ -5072,7 +5133,7 @@ export default function KongmingGame({
           <div className={styles.panelLayer}>
             <div className={`${styles.shopBox} ${styles.couponBox}`}>
               <div className={styles.panelHead}>
-                <h2>徐州券房</h2>
+                <h2>{sceneLabel(s.scene) || "徐州券房"}</h2>
                 <span>所持 {s.money} 金{activity ? ` · ${activity.couponName} ${couponTickets} 张` : ""}</span>
               </div>
               <div className={`${styles.panelBody} ${styles.couponColumns}`}>

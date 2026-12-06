@@ -5,6 +5,7 @@ import npcMotionData from "./npc-motion.json";
 import npcPositionData from "./npc-positions.json";
 import shopNpcData from "./shop-npcs.json";
 import { installCouponRoom } from "./coupon-room";
+import { patchSceneLinks } from "./scene-links";
 
 export interface CharacterData {
   id: number;
@@ -258,7 +259,7 @@ export function loadGameData(): Promise<GameData> {
       fetch("/game-assets/kongming/lua.json").then((r) => r.json() as Promise<Record<string, string>>),
       fetch("/game-assets/kongming/palettes.json").then((r) => r.json() as Promise<Record<string, ModelPalette>>),
     ]);
-    const scenes = installCouponRoom(sceneList);
+    const scenes = patchSceneLinks(installCouponRoom(sceneList));
     const palettes = new Map(Object.entries(palettesRaw));
     const characters = new Map<string, CharacterData>();
     for (const s of scenes) {

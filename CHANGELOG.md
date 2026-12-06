@@ -1,3 +1,16 @@
+## [0.108.12] - 2026-12-06
+
+### 白马坡坐船、关卡幽灵 NPC、传送断链与各城券房
+
+- **白马坡上不了船**：原版 `Parser` / `WordNode` 的条件求值只认字面 key（`HasFinishEvent(word)` = `GetEventValue("Event." + word) == 1`），`12002T` / `12002F` / `16010SO` 都是**独立旗标名**；网页版却把它们当成「12002 的真 / 假」，于是 `12002`（去白马坡的船，`show = 10050 & 12002T`）永远判不可见，站在 `(66,87)` 也上不了船。改为字面求值后，`11050.lua` 结尾 `FinishEvents("10050","12000","12002T")` 置位的旗标能正确放出渡船，`SetEvent("12002T", 0)` / `SetEvent("12002F", 1)` 也能把船换到白马坡一侧、放出回程的 `12003`。
+- **`SetEvent(key, 0)` 被忽略**：原版 `TeamManager.SetEventKey(key, value)` 存 int、`HasFinishEvent` 只认 `== 1`；网页版一律写 `true`，船位开关永远关不掉。现按值写入，`0` 即清掉该旗标。
+- **渡口放行跟着可见性走**：此前 `blockedAt` 只要看到 `when=3` 事件就放行水面，事件不可见时玩家能站到水面上却没有船。现在改成 `eventVisible` 通过才放行，与 `QuestEvent.Refresh` 关掉 GameObject 的口径一致。
+- **关卡幽灵 NPC**：原版 `QuestEvent.Refresh` 末尾对已激活的 GameObject 直接 `Execute(When.Auto)`，`when=0` 的过场是进场景自动播的。网页版漏了这条分支，`15001`（江夏宫殿）、`14001`（新野）、`15042`（马良居）这些 Auto 事件就变成「站着不动、按 J 不能对话、还能穿过去」的 NPC。现进场景后自动执行第一个可见的 `when=0` 事件，脚本自身 `FinishCurrentEvent` 收尾。
+- **NPC 出生点**：有漫步数据的 NPC 改从原版 `SpriteRenderer` / `NPC` 组件的 transform（`npcStartPos` → `motion.base`）出生，不再拿 `QuestEvent.pos`（脚本让 NPC 走过去的格子）当站位。
+- **关平家出去异常**：室内换层（楼上 / 楼下）在原版 `m_SceneName` 常为空，导出后落到 `Title`——关定家走楼梯会被送去标题场景。新增 `patchSceneLinks`：目标场景名不存在但本场景 `destinations` 有同名 tag 的，判定为同场景换层并改回本场景；目标确实不存在的测试点（`Test`）直接停用。
+- **新城镇补券店**：券房从「只改徐州一间民房」扩到全部 43 座有民房的城镇 / 村落 / 关寨，每城一间「券」字柜台房（level 172 起），回城落回该城门口；券房标题按所在城显示。
+- **谋略专属音效**：从原版 `resources.assets` 导出 33 个 `AudioClip`（`Fire` / `Water` / `Stone` / `Heal` / `Resurrect` / `Skill` / `Attack_*` / `Block` / `Dead` 等）到 `public/game-assets/kongming/se/`，计策演出按属性播对应 SE，不再一律用合成的 `cast`。
+
 ## [0.108.11] - 2026-12-06
 
 ### 谋略特效被角色贴图挡住

@@ -1,27 +1,30 @@
 import type { Scene } from "./data";
 
 /**
- * 徐州“券房”是活动期自建场景，不改原版 scene 数据：
- * - 徐州城内 (7,-2) 的民居改为券房入口；
- * - 房间直接借用原版「武」武器店的 18×17 柜台地图与碰撞，外观、
- *   门口与柜台都和武器店一致；
+ * 活动期自建的「券房」不进原版 scene 数据，而是按城镇复制出来：
+ * - 每个有「城镇民房」门的城镇，把第一间民房改成该城的券房入口；
+ * - 房间全部借用原版「武」武器店的 18×17 柜台地图与碰撞，外观、
+ *   门口与柜台都和武器店一致，牌匾换成「券」；
  * - 房内券商事件由 `executeLua` 专门处理，不写进 Lua 包。
+ *
+ * 徐州仍是 level 172，其余城镇依次排到 173 之后，避免和原版 169 个场景撞号。
  */
 export const COUPON_ROOM_LEVEL = 172;
 export const COUPON_EVENT_ID = "99001";
 export const COUPON_ENTER_TAG = "徐州券房";
+/** 券商事件 id 前缀：99001、99002……，`executeLua` 只按这个前缀识别。 */
+export const COUPON_EVENT_PREFIX = "9900";
 
-export function installCouponRoom(scenes: Scene[]): Scene[] {
-  const base = scenes.find((s) => s.level === 5);
-  if (!base) return scenes;
-  const city = scenes.find((s) => s.level === 11);
-  if (!city) return scenes;
+export function isCouponEventId(id: string | null | undefined): boolean {
+  return Boolean(id && id.startsWith(COUPON_EVENT_PREFIX));
+}
 
-  const room: Scene = {
+function buildRoom(level: number, name: string, cityName: string, eventId: string, returnTag: string, base: Scene): Scene {
+  return {
     ...base,
-    level: COUPON_ROOM_LEVEL,
-    id: "level172",
-    name: "徐州券房",
+    level,
+    id: `level${level}`,
+    name,
     legacyName: undefined,
     // 券房使用自绘的「券」字底图，不能沿用武器店的 Foreground 牌匾覆盖层。
     map: { ...base.map!, src: "/game-assets/kongming/maps/level172.png", fg: undefined },
@@ -30,7 +33,7 @@ export function installCouponRoom(scenes: Scene[]): Scene[] {
     boxes: [[6.5, 3.5, 3.4, 1.1]],
     events: [
       {
-        id: COUPON_EVENT_ID,
+        id: eventId,
         when: 2,
         pos: [5, 2],
         go: 0,
@@ -47,26 +50,42 @@ export function installCouponRoom(scenes: Scene[]): Scene[] {
     ],
     npcs: [],
     transitions: [
-      { pos: [4.43, -7.04], type: 3, scene: "大地图", tag: "徐州", destTag: 0, when: 1 },
+      { pos: [4.43, -7.04], type: 3, scene: cityName, tag: returnTag, destTag: 0, when: 1 },
     ],
-    destinations: [{ pos: [4, -5], tag: COUPON_ENTER_TAG, destTag: 0 }],
+    destinations: [{ pos: [4, -5], tag: `${cityName}券房`, destTag: 0 }],
     chests: [],
     start: [4, 0],
-    previous: "徐州",
+    previous: cityName,
     isWorld: false,
     isCave: false,
     terrain: base.terrain,
     hasBoat: false,
   };
+}
 
-  // 只改“役”正上方那一间：level11 原 tag 民房1，坐标 (7,-2)。
-  const door = city.transitions.find((t) => t.pos[0] === 7 && t.pos[1] === -2);
-  if (door) {
-    door.scene = "徐州券房";
-    door.tag = COUPON_ENTER_TAG;
+export function installCouponRoom(scenes: Scene[]): Scene[] {
+  const base = scenes.find((s) => s.level === 5);
+  if (!base) return scenes;
+  const out = [...scenes];
+  const added: Scene[] = [];
+  let index = 0;
+
+  for (const city of scenes) {
+    // 只有「城镇民房」这种纯民居门才让出来；点和其它场景共用的门不动。
+    const doors = city.transitions.filter((t) => t.scene === "城镇民房" && t.when === 1);
+    if (!doors.length) continue;
+    index += 1;
+    const level = COUPON_ROOM_LEVEL + index - 1;
+    if (scenes.some((s) => s.level === level)) continue;
+    const door = doors[0];
+    const roomName = `${city.name}券房`;
+    const eventId = String(99000 + index);
+    const dest = city.destinations.find((d) => d.pos[0] === door.pos[0] && d.pos[1] === door.pos[1]);
+    if (dest) dest.tag = roomName;
+    door.scene = roomName;
+    door.tag = roomName;
+    added.push(buildRoom(level, roomName, city.name, eventId, roomName, base));
   }
-  const dest = city.destinations.find((d) => d.pos[0] === 7 && d.pos[1] === -2);
-  if (dest) dest.tag = COUPON_ENTER_TAG;
 
-  return [...scenes, room];
+  return [...out, ...added];
 }
