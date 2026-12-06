@@ -2213,7 +2213,8 @@ export default function KongmingGame({
       screen: escaped || won ? "field" : "gameover",
       battle: null,
       gameoverReason: escaped || won ? "" : "全军覆没",
-      toast: won ? `战斗胜利　获得 ${rewardMoney} 金、${rewardExp} 经验` : escaped ? "全军撤退" : "",
+      // 结算卡的奖励已经写明，回城不再叠一条 toast，免得「战斗胜利 获得…」在行军画面停 2 秒。
+      toast: "",
     }));
     await sleep(300);
     locked.current = false;
@@ -2289,6 +2290,18 @@ export default function KongmingGame({
 
   const luaBusy = useRef(false);
 
+  // 仅本地调试：Playwright 里 `window.__kmBattle(["兵士","兵士"])` 直接拉一场战斗，
+  // 用来核对战斗布局、战报与结算画面。
+  useEffect(() => {
+    if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return;
+    const w = window as unknown as {
+      __kmBattle?: (names: string[]) => void;
+      __kmTalk?: (name: string, profile: string | null, text: string) => void;
+    };
+    w.__kmBattle = (names) => { void runBattle(names); };
+    w.__kmTalk = (name, profile, text) => { void talk(name, profile, text); };
+  }, [runBattle, talk]);
+
   const executeLua = useCallback(async (ev: SceneEvent | null) => {
     const d = currentData();
     if (!ev?.id) return false;
@@ -2337,8 +2350,12 @@ export default function KongmingGame({
     const moveBoat = async (positions: number[][]) => {
       const path = positions.filter((p) => Array.isArray(p) && p.length >= 2);
       if (path.length === 0) return;
-      let from: [number, number] = snapRef.current.boat
-        ? [snapRef.current.boat.x, snapRef.current.boat.y]
+      // 起航点用第一个航点；只有在确实停靠在附近时，才沿用船当前坐标。
+      // 否则脚本里任何一次误设的泊船坐标都会让船从地图另一头飞来。
+      const docked = snapRef.current.boat;
+      const nearDock = docked && Math.hypot(docked.x - Number(path[0][0]), docked.y - Number(path[0][1])) <= 2;
+      let from: [number, number] = nearDock
+        ? [docked.x, docked.y]
         : [Number(path[0][0]), Number(path[0][1])];
       // 航向按当前这一段算：横向用侧视帧（4/5 朝西、6/7 朝东），纵向用正视帧（0–3）。
       // 注意 4–7 不是一个方向的连续动画，4/5 与 6/7 分别是两个朝向，循环播 4–7 会左右乱甩。
@@ -2383,18 +2400,27 @@ export default function KongmingGame({
         });
         from = [tx, ty];
       }
-      // 靠岸：航点终点大多仍是水面，把队伍放到最近的可走岸格（优先南侧），
-      // 船留在水里，避免人和船叠在同一格上。
+      // 靠岸：航点终点大多仍是水面，从船位向外螺旋找最近的可走岸格，
+      // 同距离时优先南侧（原版下船朝南），避免队伍被丢在海上走不动。
       const sceneNow = snapRef.current.scene;
       let landing: [number, number] = [from[0], from[1]];
       if (sceneNow) {
-        const candidates: Array<[number, number]> = [
-          [from[0], from[1] - 1], [from[0], from[1] + 1],
-          [from[0] - 1, from[1]], [from[0] + 1, from[1]],
-          [from[0] + 1, from[1] - 1], [from[0] - 1, from[1] - 1],
-          [from[0] + 1, from[1] + 1], [from[0] - 1, from[1] + 1],
-        ];
-        const spot = candidates.find(([lx, ly]) => !blockedAt(sceneNow, lx, ly));
+        const spots: Array<[number, number]> = [];
+        for (let r = 1; r <= 5; r++) {
+          for (let dy = -r; dy <= r; dy++) {
+            for (let dx = -r; dx <= r; dx++) {
+              if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+              spots.push([from[0] + dx, from[1] + dy]);
+            }
+          }
+        }
+        spots.sort((a, b) => {
+          const da = Math.hypot(a[0] - from[0], a[1] - from[1]);
+          const db = Math.hypot(b[0] - from[0], b[1] - from[1]);
+          if (Math.abs(da - db) > 0.001) return da - db;
+          return b[1] - a[1];
+        });
+        const spot = spots.find(([lx, ly]) => !blockedAt(sceneNow, lx, ly));
         if (spot) landing = spot;
       }
       mutate((prev) => ({
@@ -2514,13 +2540,10 @@ export default function KongmingGame({
           case "SetCameraFreeMode":
           case "SetCameraFollowNPC":
           case "SetSpeed":
-          case "ChangeDirection":
-          case "TeamChangeDirection":
-          case "SetNPCModel":
-          case "SwitchAudio":
-          case "PlayAudio":
-          case "SetCamera":
-          case "ShakeCamera":
+          // 原版 `SetTeamBoatPosition` 是唯一的泊船坐标命令。以前它和下面这些无参/单参命令
+          // 串在同一个 case 里，脚本里一次 ChangeDirection(2)、SetCamera(x,y) 就会把
+          // `snap.boat` 改写成那个坐标，渡口起航点随之漂到别处（船从地图另一头飞过来，
+          // 玩家看到的却是「人站在水上，坐不上船」）。
           case "SetTeamBoatPosition": {
             const flat = flattenArgs(args).map(Number);
             if (flat.length >= 2 && Number.isFinite(flat[0]) && Number.isFinite(flat[1])) {
@@ -2528,6 +2551,14 @@ export default function KongmingGame({
             }
             return undefined;
           }
+          // 这几个是演出/音频指令，网页版没有对应表现，直接吞掉，绝不能落到泊船赋值上。
+          case "ChangeDirection":
+          case "TeamChangeDirection":
+          case "SetNPCModel":
+          case "SwitchAudio":
+          case "PlayAudio":
+          case "SetCamera":
+            return undefined;
           case "AddAlternateRole":
           case "AddNPCRole":
           case "ClearTempCharacters":
@@ -4130,7 +4161,9 @@ export default function KongmingGame({
   const dialogueFace = s.dialogue
     ? activeShopFace ?? shopDialogueFace ?? faceForProfile(s.dialogue.profile) ?? faceForProfile(s.dialogue.name)
     : null;
-  const showDialoguePortrait = Boolean(s.dialogue && (s.dialogue.name || dialogueFace));
+  // 原版 DialogueUI 只有角色带 Profile（有头像资源）才画左侧头像框，文本区随之内缩；
+  // 旁白 / 无名 NPC（profile 为空）不画空框，文本铺满整行。
+  const showDialoguePortrait = Boolean(s.dialogue?.profile && dialogueFace);
   const titleLabels = ["解甲归田", "厉兵秣马", "匡扶汉室", "初出茅庐"];
   const titleHints = ["退出游戏", "设置", "读取存档", "开始新游戏"];
   const rootLabels = ["部将", "队列", "装备", "物品", "谋略", "阵形", "剧情", "保存", "设置", "返回"];
@@ -4683,6 +4716,19 @@ export default function KongmingGame({
                 <div className={styles.battleEnemyPortrait}>
                   {face ? <img src={face} alt="" /> : <span>{boss?.name?.[0] ?? "敌"}</span>}
                   {boss && <strong>{boss.name}</strong>}
+                </div>
+              );
+            })()}
+
+            {/* 原版战斗对话框的战报：普攻 / 计策 / 暴击 / 防御逐条报出，2.8 秒淡出。 */}
+            {!battle.outcome && !battle.intro && (() => {
+              const lines = battle.log
+                .filter((line) => !line.endsWith("待命") && !line.includes("出现了"))
+                .slice(0, 2);
+              if (lines.length === 0) return null;
+              return (
+                <div className={styles.battleActionLog} key={lines[0]}>
+                  {lines.map((line, i) => <p key={`${i}-${line}`}>{line}</p>)}
                 </div>
               );
             })()}
