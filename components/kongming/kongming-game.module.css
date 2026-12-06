@@ -1262,10 +1262,14 @@
   align-items: flex-end;
   justify-content: center;
   pointer-events: none;
+  /* 原版 AnimEffect 画在受术者 SpriteRenderer 之前，会被角色贴图整块挡住，只剩边缘。 */
+  z-index: 2;
 }
 
 .battleSpellFx img {
-  height: 9cqh;
+  /* 原版 AnimEffect 精灵按 PPU 32 换算约 1 格高（16×32 的火苗即半格宽），
+     与战斗角色同高才会盖在受术者身上，太矮就只剩一条亮边。 */
+  height: 12cqh;
   width: auto;
   max-width: none;
   image-rendering: pixelated;
