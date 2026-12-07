@@ -21,6 +21,7 @@ export default async function KongmingPage() {
 
   return (
     <KongmingGame
+      userId={userId ?? null}
       activity={activity}
       couponGoldOffers={config.couponGoldOffers}
       goldPerTcr={config.goldPerTcr}

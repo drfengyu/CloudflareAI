@@ -1219,22 +1219,22 @@
   filter: none;
 }
 
+/* 原版战斗左侧兵力栏：名字与兵力一行小字压在血条上方，
+   血条从最左端起、满血可占半个画幅，武将站在血条正下方。 */
 .battleStats {
   position: absolute;
   left: 2%;
-  width: 8%;
-  top: 50%;
-  transform: translateY(-58%);
+  top: 1%;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.02em;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 0.55em;
   white-space: nowrap;
   z-index: 3;
 }
 
 .battleStats strong {
-  font-size: 5cqh;
+  font-size: 3.6cqh;
   font-weight: 500;
   letter-spacing: 0.04em;
   line-height: 1;
@@ -1242,7 +1242,7 @@
 }
 
 .battleStats span {
-  font-size: 4.1cqh;
+  font-size: 3.2cqh;
   line-height: 1;
   letter-spacing: 0.02em;
   text-shadow: 1px 1px 0 #000, -1px 0 0 #000;
@@ -1251,17 +1251,18 @@
 .battleStatsEnemy {
   left: auto;
   right: 2%;
-  align-items: flex-end;
+  justify-content: flex-end;
   text-align: right;
 }
 
+/* 血条是固定的 UI 列（原版左侧兵力栏），武将站在它正下方；
+   只有武将按阵形 OriginPos 前后错位（`--km-pos`），血条本身不跟着晃。 */
 .battleHpBar {
   position: absolute;
-  left: 9.5%;
-  width: 19.5%;
-  top: 50%;
-  transform: translateY(-50%);
-  height: 2.05cqh;
+  left: 2%;
+  width: 50%;
+  top: 33%;
+  height: 2.0cqh;
   background: transparent;
   border: 0;
   box-sizing: border-box;
@@ -1279,7 +1280,7 @@
 
 .battleHpBarEnemy {
   left: auto;
-  right: 9.5%;
+  right: 2%;
 }
 
 .battleHpBarEnemy i {
@@ -1293,10 +1294,10 @@
    帧图按 1 单位 = 1 格、角色 96px@PPU32 = 3 格换算，特效高约 2 格。 */
 .battleSpellFx {
   position: absolute;
-  left: 29.4%;
+  left: calc(4.6% + var(--km-pos, 0%));
   width: 9.2%;
-  top: 53%;
-  height: 112%;
+  top: 76%;
+  height: 60%;
   transform: translateY(-50%);
   display: flex;
   align-items: flex-end;
@@ -1318,15 +1319,15 @@
 /* 敌方行左右镜像，特效也要贴到自己那一侧的人身上 */
 .battleRowEnemy .battleSpellFx {
   left: auto;
-  right: 29.4%;
+  right: calc(4.6% + var(--km-pos, 0%));
 }
 
 .battleSprite {
   position: absolute;
-  left: 30.2%;
+  left: calc(5.6% + var(--km-pos, 0%));
   width: 7.2%;
-  height: 92%;
-  top: 56%;
+  height: 46%;
+  top: 76%;
   transform: translateY(-50%);
   display: flex;
   align-items: flex-end;
@@ -1348,17 +1349,18 @@
   background: transparent;
 }
 
-/* `MoveSprites` 为 32×32，原版 PPU=32；在 64 像素槽位里显示为半尺寸。 */
+/* `MoveSprites` 为 32×32，原版 PPU=32；现在行内给武将的高度约一格，
+   待机帧按一格宽（容器 7.2% × 38% ≈ 32px）显示，不再顶到血条。 */
 .battleReadySprite {
-  width: 56% !important;
+  width: 38% !important;
   height: auto !important;
   max-width: none !important;
   max-height: none !important;
 }
 
-/* 攻击帧 / DeadSprite 为 64×64，原版 PPU=32，显示为两倍宽度并底对齐。 */
+/* 攻击帧 / DeadSprite 为 64×64，原版 PPU=32，按两倍宽度并底对齐。 */
 .battleFrameTall {
-  width: 125% !important;
+  width: 76% !important;
   height: auto !important;
   max-width: none !important;
   max-height: none !important;
@@ -1366,14 +1368,14 @@
 
 .battleRowEnemy .battleSprite {
   left: auto;
-  right: 30.2%;
+  right: calc(5.6% + var(--km-pos, 0%));
 }
 
 /* 原版选择敌人时不在下方列名单，而是把闪烁箭头压在敌军武将身上。 */
 .battleTargetMark {
   position: absolute;
-  right: 27.9%;
-  top: 52%;
+  right: calc(13% + var(--km-pos, 0%));
+  top: 76%;
   width: 2.6%;
   height: 4.8%;
   transform: translateY(-50%);

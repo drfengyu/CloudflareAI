@@ -1,3 +1,15 @@
+## [0.108.16] - 2026-12-08
+
+### 战斗界面重排、室内去阴影与账号存档隔离
+
+- **武将移到血条正下方**：原先把「名字 — 血条 — 武将」并排在一行、武将紧贴血条外侧，武将看着像挂在血条右边。现在 `.battleStats` 只剩一行小字（`strong` 3.6cqh 名字 + 3.2cqh 兵力，`flex-direction: row`）压在血条上方 1%，`.battleSprite` 落到血条下方 76%、高 46%，待机帧按原版 `MoveSprites` 32×32 / PPU 32 的一格宽显示，不会再顶到血条。
+- **血条加长到半个屏幕**：`.battleHpBar` 由 19.5% 改为 `left: 2% / width: 50%`，敌方 `right: 2%` 镜像；26 格照旧按全场最高兵力均分，满血条正好占画面一半。实机量到 1173 px 宽的战场里血条 587 px（我方 x=77、敌方右端 1204）。
+- **阵形决定站位**：新增 `BATTLE_POS_SHIFT`（0 → +11.3%、1 → +5.6%、2 → 0、3 → −5.6%）与 `battleSlotShift()`，按 `content.formations` 里 `BattlePosition` 的世界 x 值给每个站位算 `--km-pos`，`.battleSprite` / `.battleSpellFx` / `.battleTargetMark` 都跟着偏移。散开阵（2,2,2,2,2）全员同列贴住最左 / 最右，冲方阵（1,3,1,3,1）前后交错；基准点留出 5.6% 余量，负偏移时精灵正好贴到画面边缘不再被裁掉半张。
+- **场景阴影全部去掉**：`render_layers.py` 加 `--no-shadow`，新增 `rebuild_maps_shadowless.py` 按 `scenes.json` 的 `map` 元数据、`sorting layer/order` 重排后跳过 `Shadow` 层渲染，`apply_shadowless.py` 用 `rebuild_maps_sprites.is_full_art` 排除 layer0 大图场景。73 个含阴影的场景里替换 64 张（`git status` 实际差异 62 张），9 个室外大图跳过；`Background Decorate` 的货架、瓶子等实体装饰与 `Foreground` 前景层全部保留。
+- **1 级打完仗不升级**：`content.exp.levels[0]` 是 `{ exp: 0, next: 0 }` 的占位行，原版 `ExpData.Level(lv) = deltas[lv]`（1 级取第 1 行 `next: 20`），网页 `addExp` 却按 `rows[lv - 1]` 取到占位行的 `next: 0`，`while (exp >= next)` 立刻退出，经验永远涨不上去。改为 `rows[Math.min(lv, rows.length - 1)]`，学技能、学阵形与 `learnedAtLevel` 同步改成 `slice(0, Math.min(level, len - 1) + 1)`（与原版 `Character.LevelUp` 从 `Level(0)` 累加一致）。实机 1 级 19 点经验打赢一场黄巾贼，结算显示「经验 12　等级 Lv 2　习得 赤心计」。
+- **战斗显示 sprite 而不是头像**：旧档 / 测试档 `Member.model` 为空，`makeBattleUnits` 与 `loadSave` 都照着 `model` 建单位，于是退回头像占位。现按原版 `Character.modelTexture` 兜底补 `model`，同时在读档时补 `profile`。
+- **各用户存档不互通**：`SAVE_PREFIX` 从固定 `kongming.save.` 改为 `kongming.save.<userId>.`（未登录走 `guest`），页面把 `session.user.id` 传给 `KongmingGame`；旧版共用键在第一次被某个账号读到时就迁移到该账号前缀并删除旧键，之后的账号只认自己的槽位。
+
 ## [0.108.15] - 2026-12-07
 
 ### 渡口只保留原版那一条船

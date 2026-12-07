@@ -366,10 +366,13 @@ export function deathSpriteForModel(model: string | null | undefined) {
 
 /**
  * 按等级累计原版升级表里已习得的计策/阵形。
- * `exp.levels` 第 N 行是升到 N 级时习得的内容；1 级行通常为空。
+ * 原版 `Character.LevelUp(lv)` 从 `ExpData.Level(0)` 累加到 `Level(lv)`，
+ * 而 `ExpData.Level(lv)` 取的是 `deltas[lv]`（第 0 行是占位），所以
+ * Lv 级要取到第 `lv` 行，1 级就带上 `deltas[1]` 的内容。
  */
 export function learnedAtLevel(content: Content, level: number) {
-  const rows = content.exp.levels.slice(0, Math.max(0, Math.min(level, content.exp.levels.length)));
+  const upto = Math.min(Math.max(0, level), content.exp.levels.length - 1);
+  const rows = content.exp.levels.slice(0, upto + 1);
   const skills: string[] = [];
   const formations: string[] = [];
   for (const row of rows) {

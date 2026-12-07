@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import {
   CHAPTER_NAMES,
   attackFrameForModel,
@@ -315,6 +315,18 @@ function battleTerrainAsset(value: number | undefined | null): string {
 /** 桌面 Battle Character 的五行固定纵坐标：3.6 / 2.45 / 1.3 / 0.15 / -1.0（相机正交 5） */
 const BATTLE_ROW_TOP = [18, 28.5, 39, 49.5, 60];
 
+/** 原版 `BattlePosition.TypeToPosDic`：Offensive 1.2 / Front 0.1 / Normal -1 / Back -2.1。
+ *  战斗行距 = 1.15 世界单位（3.6 / 2.45 / 1.3 / 0.15 / -1.0），换算成行内水平百分比：
+ *  1 单位 ≈ 5.1%，即 Front 前移 1.1 单位（≈1 格）、Back 后移 1.1 单位。
+ *  原版血条是固定 UI，只有武将在战场前后错位。 */
+const BATTLE_POS_SHIFT: Record<number, number> = { 0: 11.3, 1: 5.6, 2: 0, 3: -5.6 };
+
+/** 取阵形里第 index 个位置的 OriginPos（0 进攻 / 1 前 / 2 普通 / 3 后）。 */
+function battleSlotShift(formation: FormationData | undefined | null, index: number) {
+  const pos = formation?.positions?.[index]?.OriginPos ?? 2;
+  return BATTLE_POS_SHIFT[pos] ?? 0;
+}
+
 interface ShopState {
   title: string;
   items: { name: string; price: number; kind: "equipment" | "item" }[];
@@ -405,7 +417,8 @@ interface Saves {
   [slot: number]: SavePayload | null;
 }
 
-const SAVE_PREFIX = "kongming.save.";
+/** 旧版所有账号共用的存档键；现在按登录用户分前缀，读到旧档时顺手迁移一次。 */
+const LEGACY_SAVE_PREFIX = "kongming.save.";
 /** 原版编成上限 5 人。 */
 const PARTY_LIMIT = 5;
 /** 剧情临时客将：朱灵、路昭，袁术战后即回城缴令，不应占住后续入队名额。 */
@@ -475,12 +488,22 @@ function sleep(ms: number) {
   return new Promise<void>((r) => setTimeout(r, ms));
 }
 
-function readSaves(): Saves {
+function readSaves(prefix: string): Saves {
   const out: Saves = { 0: null, 1: null, 2: null };
   if (typeof window === "undefined") return out;
   for (let i = 0; i < 3; i++) {
     try {
-      const raw = localStorage.getItem(SAVE_PREFIX + i);
+      let raw = localStorage.getItem(prefix + i);
+      if (!raw && prefix !== LEGACY_SAVE_PREFIX) {
+        // 旧版只有一个共用键，同浏览器换账号会读到别人的档。迁移给第一个
+        // 打开游戏的账号，随后删掉旧键，之后各账号只认自己的前缀。
+        const legacy = localStorage.getItem(LEGACY_SAVE_PREFIX + i);
+        if (legacy) {
+          raw = legacy;
+          localStorage.setItem(prefix + i, legacy);
+          localStorage.removeItem(LEGACY_SAVE_PREFIX + i);
+        }
+      }
       if (raw) out[i] = JSON.parse(raw) as SavePayload;
     } catch {
       out[i] = null;
@@ -786,6 +809,7 @@ const EMPTY_SNAP: Snap = {  ready: false,
 };
 
 export default function KongmingGame({
+  userId = null,
   activity = null,
   couponGoldOffers = [
     { tickets: 1, gold: 100 },
@@ -801,6 +825,8 @@ export default function KongmingGame({
   maxGoldPerTcrDaily = 2500,
   tcrValidDays = 30,
 }: {
+  /** 登录用户 id；存档键按它隔离，未登录落到 guest 前缀。 */
+  userId?: string | null;
   /** 已登录时的孔明券视图；未登录 / 活动关闭时为 null，不显示兑换面板。 */
   activity?: ActivityCouponView | null;
   couponGoldOffers?: KongmingCouponGoldOffer[];
@@ -809,6 +835,8 @@ export default function KongmingGame({
   maxGoldPerTcrDaily?: number;
   tcrValidDays?: number;
 } = {}) {
+  /** 存档键前缀：按登录用户隔离，保证各账号存档互不覆盖。 */
+  const savePrefix = `${LEGACY_SAVE_PREFIX}${userId ?? "guest"}.`;
   const [snap, setSnap] = useState<Snap>(EMPTY_SNAP);
   const frameWrapRef = useRef<HTMLDivElement | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
@@ -1095,14 +1123,14 @@ export default function KongmingGame({
         dataRef.current = d;
         setData(d);
         indexEventChain(d.scenes);
-        savesRef.current = readSaves();
+        savesRef.current = readSaves(savePrefix);
         mutate((s) => ({ ...s, ready: true, screen: "title", titleCursor: 2 }));
       })
       .catch((e) => {
         console.error(e);
         toast("游戏数据加载失败，请刷新重试");
       });
-  }, [mutate, toast]);
+  }, [mutate, toast, savePrefix]);
 
   const currentData = useCallback(() => {
     const d = dataRef.current;
@@ -1270,13 +1298,17 @@ export default function KongmingGame({
     // 桌面版 `TeamManager.AddExp` 在 `ExpData.Level(lv)` 取不到更高级行时
     // 仍返回最后一行的 next，因此 52 级以后每级继续按最后一行经验升级；
     // 角色等级上限 99。这里同样不把 0 当停止条件，只有真正没有经验表才停。
+    // 桌面版 `TeamManager.AddExp`：`NextExp = ExpData.Level(Lv).next`，
+    // 而 `ExpData.Level(lv)` 取的是 `deltas[lv]` —— 第 0 行是占位，
+    // 1 级升 2 级用的是第 1 行的 20 经验。此前按 `lv - 1` 取，1 级拿到
+    // 占位行的 `next = 0` 就 break，导致初始等级永远刷不上去。
     for (let guard = 0; guard < 120; guard++) {
-      const row = rows[Math.min(lv - 1, rows.length - 1)];
+      const row = rows[Math.min(lv, rows.length - 1)];
       const next = row?.next ?? 0;
       if (!next || lv >= 99 || cur < next) break;
       cur -= next;
       lv++;
-      const newRow = rows[lv - 1];
+      const newRow = rows[Math.min(lv, rows.length - 1)];
       if (newRow) {
         learnedSkills.push(...newRow.skills);
         learnedFormations.push(...newRow.formations);
@@ -1707,7 +1739,8 @@ export default function KongmingGame({
         side: "player",
         name: m.name,
         profile: m.profile,
-        model: m.model,
+        // 原版战斗角色贴图取 `Character.modelTexture`；队伍项没带时按名字回填。
+        model: m.model ?? d.characters.get(m.name)?.modelTexture ?? null,
         hp: m.hp,
         maxHp: m.maxHp,
         str: st.str,
@@ -3047,10 +3080,10 @@ export default function KongmingGame({
       formation: s.formation,
       chapter: s.chapter,
     };
-    localStorage.setItem(SAVE_PREFIX + slot, JSON.stringify(payload));
+    localStorage.setItem(savePrefix + slot, JSON.stringify(payload));
     savesRef.current = { ...savesRef.current, [slot]: payload };
     toast(`已保存到存档 ${slot + 1}`);
-  }, [mutate, toast]);
+  }, [mutate, toast, savePrefix]);
 
   const loadSave = useCallback((save: SavePayload, slot?: number) => {
     const d = currentData();
@@ -3058,13 +3091,22 @@ export default function KongmingGame({
     if (!scene) return;
     const repaired = { ...save, flags: pruneInvalidEventFlags(save.flags, d.scenes) };
     if (slot !== undefined && Object.keys(repaired.flags).length !== Object.keys(save.flags).length) {
-      localStorage.setItem(SAVE_PREFIX + slot, JSON.stringify(repaired));
+      localStorage.setItem(savePrefix + slot, JSON.stringify(repaired));
       savesRef.current = { ...savesRef.current, [slot]: repaired };
     }
     save = repaired;
     trailRef.current = seedTeamTrail(save.x, save.y, save.dir, Math.max(0, save.party.length - 1));
     followPosRef.current = trailRef.current.map((p) => ({ ...p }));
-    const party = repairStoryParty(save.party, repaired.flags, save.level, d);
+    const party = repairStoryParty(save.party, repaired.flags, save.level, d).map((m) => {
+      // 旧档 / 手写存档可能没写 `model`，按原版 Character.modelTexture 补回，
+      // 否则场景里的队伍和战斗站位都会退化成头像占位。
+      const c = d.characters.get(m.name);
+      return {
+        ...m,
+        profile: m.profile || c?.profile || m.name,
+        model: m.model ?? c?.modelTexture ?? null,
+      };
+    });
     const levelMaxMp = maxMpForLevel(save.level);
     const loadAdviser = save.adviser ?? null;
     const spMax = adviserMaxMpOf(party, loadAdviser, levelMaxMp);
@@ -4517,11 +4559,15 @@ export default function KongmingGame({
               const hurt = battle.fx?.target === u.key && battle.fx?.hurt;
               const palette: ModelPalette | null =
                 data.palettes.get(u.name) ?? data.palettes.get(u.profile ?? "") ?? null;
+              const posShift = battleSlotShift(
+                data.formations.get(s.formation) ?? data.formations.get(`${s.formation}阵`),
+                i,
+              );
               return (
               <div
                 key={u.key}
                 className={`${styles.battleRow} ${styles.battleRowPlayer} ${u.hp <= 0 && !deadSprite ? styles.unitDown : ""} ${battle.pending === u.key ? styles.battleRowActive : ""} ${hurt ? styles.battleRowHurt : ""}`}
-                style={{ top: `${BATTLE_ROW_TOP[i]}%` }}
+                style={{ top: `${BATTLE_ROW_TOP[i]}%`, "--km-pos": `${posShift}%` } as CSSProperties}
               >
                 <div className={styles.battleStats}>
                   <strong>{u.name}</strong>

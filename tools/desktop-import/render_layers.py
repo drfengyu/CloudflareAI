@@ -17,6 +17,7 @@ def main():
     level = int(sys.argv[1])
     out = sys.argv[2]
     skip_decorate = "--no-decorate" in sys.argv
+    skip_shadow = "--no-shadow" in sys.argv
     mode = "sorted" if "--order" in sys.argv and sys.argv[sys.argv.index("--order") + 1] == "sorted" else "export"
 
     e = R.env_for(f"level{level}")
@@ -37,6 +38,8 @@ def main():
     for tm in tms:
         name, order, layer, enabled = R.tilemap_info(tm)
         if skip_decorate and name == "Background Decorate":
+            continue
+        if skip_shadow and name == "Shadow":
             continue
         layers.append((name, order, layer, tm))
     if mode == "sorted":
