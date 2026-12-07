@@ -2344,35 +2344,26 @@ export default function KongmingGame({
       }
     };
     /**
-     * 原版 `LuaBridge.BoatMoveTo`：隐藏整支队伍，镜头改跟船，船按航点平滑移动，
-     * 靠岸后在终点放出队伍。网页版把船画在 `snap.boat` 上，队伍精灵暂时不画。
+     * 原版 `LuaBridge.BoatMoveTo`：隐藏整支队伍，镜头改跟 CurrentNPC（渡口那条船），
+     * 船自己按航点 SmoothMoveTo，结束后 `TeamMove.MoveTo(最后一个航点)` 再放出队伍。
+     *
+     * 船的位置直接写在事件 NPC 上（渲染时就是场景里那条 `strip: "船"` 的 NPC），
+     * `snap.boat` 只承担 `IsBoating` 的职责：隐藏队伍、镜头跟船，不再额外画一只精灵。
      */
     const moveBoat = async (positions: number[][]) => {
       const path = positions.filter((p) => Array.isArray(p) && p.length >= 2);
-      if (path.length === 0) return;
-      // 起航点用第一个航点；只有在确实停靠在附近时，才沿用船当前坐标。
-      // 否则脚本里任何一次误设的泊船坐标都会让船从地图另一头飞来。
-      const docked = snapRef.current.boat;
-      const nearDock = docked && Math.hypot(docked.x - Number(path[0][0]), docked.y - Number(path[0][1])) <= 2;
-      let from: [number, number] = nearDock
-        ? [docked.x, docked.y]
-        : [Number(path[0][0]), Number(path[0][1])];
-      // 航向按当前这一段算：横向用侧视帧（4/5 朝西、6/7 朝东），纵向用正视帧（0–3）。
-      // 注意 4–7 不是一个方向的连续动画，4/5 与 6/7 分别是两个朝向，循环播 4–7 会左右乱甩。
-      mutate((prev) => ({
-        ...prev,
-        boat: {
-          x: from[0], y: from[1], active: true, visible: true,
-          dirX: path.length > 1 ? (Math.sign(Number(path[1][0]) - Number(path[0][0])) || -1) : -1,
-          dirY: 0,
-        },
-      }));
+      if (path.length === 0 || !ev?.id) return;
+      let from: [number, number] =
+        snapRef.current.eventPos[ev.id] ?? npcStartPos(snapRef.current.scene?.level, ev.id) ?? [ev.pos[0], ev.pos[1]];
+      const boatState = (x: number, y: number, dirX: number, dirY: number) => ({
+        x, y, active: true, visible: false, dirX, dirY,
+      });
+      mutate((prev) => ({ ...prev, boat: boatState(from[0], from[1], 0, 0) }));
       for (const target of path) {
         const tx = Number(target[0]);
         const ty = Number(target[1]);
         const span = Math.hypot(tx - from[0], ty - from[1]);
-        // 原版 SmoothMoveTo 是匀速飘过去的；按每格约 55ms 折算，跨海 70 多格要 4 秒左右，
-        // 不能像原来那样一律压到 900ms（会变成瞬移，看着就是“显示异常”）。
+        // 原版 SmoothMoveTo 是匀速飘过去的；按每格约 55ms 折算，跨海 70 多格要 4 秒左右。
         const duration = Math.min(12000, Math.max(260, span * 55));
         const began = performance.now();
         const start = from;
@@ -2384,15 +2375,11 @@ export default function KongmingGame({
         await new Promise<void>((resolve) => {
           const tick = (now: number) => {
             const t = Math.min(1, (now - began) / duration);
-            // 原版 BoatMoveTo 期间镜头跟船，所以队伍坐标也同步到船上（队伍精灵已隐藏）。
-            const bx = start[0] + (tx - start[0]) * t;
-            const by = start[1] + (ty - start[1]) * t;
-            mutate((prev) => ({
-              ...prev,
-              x: bx,
-              y: by,
-              boat: { x: bx, y: by, active: true, visible: true, dirX, dirY: 0 },
-            }));
+            const bx = start[0] + segX * t;
+            const by = start[1] + segY * t;
+            // 原版 BoatMoveTo 期间镜头跟船，队伍坐标也同步到船上（队伍精灵已隐藏）。
+            setEventPosition(Number(bx.toFixed(2)), Number(by.toFixed(2)));
+            mutate((prev) => ({ ...prev, x: bx, y: by, boat: boatState(bx, by, dirX, dirY) }));
             if (t < 1) requestAnimationFrame(tick);
             else resolve();
           };
@@ -2400,34 +2387,14 @@ export default function KongmingGame({
         });
         from = [tx, ty];
       }
-      // 靠岸：航点终点大多仍是水面，从船位向外螺旋找最近的可走岸格，
-      // 同距离时优先南侧（原版下船朝南），避免队伍被丢在海上走不动。
-      const sceneNow = snapRef.current.scene;
-      let landing: [number, number] = [from[0], from[1]];
-      if (sceneNow) {
-        const spots: Array<[number, number]> = [];
-        for (let r = 1; r <= 5; r++) {
-          for (let dy = -r; dy <= r; dy++) {
-            for (let dx = -r; dx <= r; dx++) {
-              if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-              spots.push([from[0] + dx, from[1] + dy]);
-            }
-          }
-        }
-        spots.sort((a, b) => {
-          const da = Math.hypot(a[0] - from[0], a[1] - from[1]);
-          const db = Math.hypot(b[0] - from[0], b[1] - from[1]);
-          if (Math.abs(da - db) > 0.001) return da - db;
-          return b[1] - a[1];
-        });
-        const spot = spots.find(([lx, ly]) => !blockedAt(sceneNow, lx, ly));
-        if (spot) landing = spot;
-      }
+      setEventPosition(from[0], from[1]);
+      // 原版 `TeamMove.MoveTo(posList.Last())`：队伍落在最后一个航点，船停在同一格。
+      const hasBoat = Boolean(snapRef.current.scene?.hasBoat);
       mutate((prev) => ({
         ...prev,
-        x: landing[0],
-        y: landing[1],
-        boat: { x: from[0], y: from[1], active: false, visible: false },
+        x: from[0],
+        y: from[1],
+        boat: hasBoat ? { x: from[0], y: from[1], active: false, visible: true } : null,
       }));
     };
     const applySceneByTag = async (type: number, name: string, tag?: string) => {
@@ -4119,11 +4086,6 @@ export default function KongmingGame({
 
   const seenEvents = new Set<string>();
   const currentChapter = chapterName(s.chapter);
-  // 渡口判定：脚本里调用 BoatMoveTo 的 when=3 事件，就是原版水面上的泊位。
-  const ferryEventIds = new Set<string>();
-  for (const [file, src] of Object.entries(data.lua)) {
-    if (typeof src === "string" && src.includes("BoatMoveTo")) ferryEventIds.add(file.replace(/\.lua$/, ""));
-  }
   const fieldEvents = (scene?.events ?? []).filter((e) => {
     if (!e.id || !eventVisible(e, s.flags, currentChapter)) return false;
     // 脚本以 SetActive(true, 0) 开头：进场景时 NPC 不在场上，由事件放出来再走位（徐州张飞就是这样）。
@@ -4347,15 +4309,30 @@ export default function KongmingGame({
                 const motion = npcMotionFor(scene?.level, e.id);
                 const sprite = spriteForModel(e.model ?? ch?.modelTexture);
                 const strip = npcWalkStripFor(motion) ?? walkStripForModel(ch?.modelTexture ?? e.model);
-                // 船是多帧朝向表（0–3 正视、4/5 朝西、6/7 朝东），不能当 8 帧行走动画渲染；
-                // 渡口泊船由下面的码头块单独画，这里跳过，免得同一格叠两条船。
-                if ((sprite && /船/.test(sprite)) || (strip && /船/.test(strip))) return null;
+                // 船和人物共用 8 帧朝向表（0/1 下、2/3 上、4/5 左、6/7 右），但船是
+                // 2×2 格的 64px 帧，不能塞进 1 格的人物裁剪框，单独走下面的分支。
+                const isBoatNpc = Boolean((strip ?? sprite) && /船/.test(strip ?? sprite ?? ""));
                 const palette: ModelPalette | null =
                   data.palettes.get(name) ?? data.palettes.get(profile ?? "") ?? data.palettes.get(ch?.name ?? "") ?? null;
                 if (!strip && !sprite) return null;
-                const dir = walk?.dir ?? (motion ? DIR_VECTORS[motion.dirs[0]] ?? [0, -1] : [0, -1] as [number, number]);
-                const moving = Boolean(walk?.move);
+                // 坐船演出：正在航行的那条船换航向帧并持续划水（横向 4/5、6/7，纵向 0–3）。
+                const boating = Boolean(s.boat?.active && s.boat && Math.hypot(p[0] - s.boat.x, p[1] - s.boat.y) < 0.8);
+                const dir: [number, number] = boating && s.boat
+                  ? (s.boat.dirX ? [Math.sign(s.boat.dirX), 0] : [0, Math.sign(s.boat.dirY ?? 0) || 1])
+                  : walk?.dir ?? (motion ? DIR_VECTORS[motion.dirs[0]] ?? [0, -1] : [0, -1] as [number, number]);
+                const moving = Boolean(walk?.move) || boating;
                 const animFrame = frameForDir(dir, moving ? npcClock % 2 : Math.floor(npcClock / 4) % 2);
+                if (isBoatNpc && strip) {
+                  // 渡口的船就是原版场景里那个 64×64 的船 NPC（`strip: "船"`），
+                  // 停靠、起航、靠岸都画同一个对象，不再额外叠一只「码头船」。
+                  return (
+                    <g key={`${e.id}-${i}`}>
+                      <svg x={ex - WALK_CELL} y={ey - WALK_CELL * 0.45} width={WALK_CELL * 2} height={WALK_CELL * 2} viewBox={`0 0 ${WALK_CELL * 2} ${WALK_CELL * 2}`} preserveAspectRatio="xMidYMid meet" overflow="hidden">
+                        <TintedSvgSprite src={strip} palette={palette} x={-animFrame * WALK_CELL * 2} y={0} width={WALK_CELL * 16} height={WALK_CELL * 2} className={styles.pixel} />
+                      </svg>
+                    </g>
+                  );
+                }
                 return (
                   <g key={`${e.id}-${i}`}>
                     <svg x={ex - WALK_CELL / 2} y={ey - WALK_FOOT} width={WALK_CELL} height={WALK_CELL} viewBox={`0 0 ${WALK_CELL} ${WALK_CELL}`} preserveAspectRatio="xMidYMid meet" overflow="hidden">
@@ -4377,29 +4354,6 @@ export default function KongmingGame({
                     <rect x={cx - 11} y={cy - 18} width={22} height={18} rx={2} fill="#8a5b26" stroke="#e2b865" strokeWidth={1.5} />
                     <rect x={cx - 2} y={cy - 18} width={4} height={18} fill="#e2b865" />
                   </g>
-                );
-              })}
-              {/* 渡口：原版靠岸的船是场景里的常驻物件，没上船时也停在渡口上。
-                  这里把带 BoatMoveTo 的 when=3 事件格当成泊位，画一只停靠的船，
-                  否则玩家只看到一片水面，不知道哪里是渡口。 */}
-              {!s.boat?.active && (scene?.events ?? []).map((e) => {
-                if (!e.id || e.when !== 3 || !ferryEventIds.has(e.id)) return null;
-                if (s.flags[e.id]) return null;
-                if (e.chapter && e.chapter !== currentChapter) return null;
-                if (Math.hypot(s.x - e.pos[0], s.y - e.pos[1]) < 0.8) return null;
-                // 原版 NPC 默认朝 Down，停靠的船就是正视船头朝岸（帧 0/1 交替）。
-                const dockFrame = npcClock % 2;
-                return (
-                  <image
-                    key={`dock-${e.id}-${e.pos[0]}-${e.pos[1]}`}
-                    href={`/game-assets/kongming/npc_walk/船_${dockFrame}.png`}
-                    x={sx(e.pos[0]) - WALK_CELL}
-                    y={sy(e.pos[1]) - WALK_CELL * 0.45}
-                    width={WALK_CELL * 2}
-                    height={WALK_CELL * 2}
-                    preserveAspectRatio="xMidYMid meet"
-                    className={styles.pixel}
-                  />
                 );
               })}
               {followerEntries.map(({ member: m, pos, frame }, i) => {
@@ -4446,8 +4400,9 @@ export default function KongmingGame({
                 <circle cx={playerSX} cy={playerSY - 12} r={11} fill="#294b63" stroke="#d8c38f" strokeWidth={2} />
               ))}
               {/* 原版 `TeamMove.IsBoating`：队伍整体隐藏，船精灵（64×64，PPU 32=2 格）走航点。
-                  船是 4 帧划水动画，行船时循环播放。 */}
-              {s.boat?.visible && (() => {
+                  只有场景本身带船（柴桑水路 `hasBoat`）时才有这条船，坐船演出移动的是
+                  场上的船 NPC，不走这里。 */}
+              {s.boat?.visible && scene?.hasBoat && (() => {
                 const b = s.boat;
                 // 原版 NPC.MoveSprites 切片：帧序 = 动画帧 j + 2*方向 i，
                 // 方向枚举 Down/Up/Left/Right → 0,1 朝下｜2,3 朝上｜4,5 朝左｜6,7 朝右。
