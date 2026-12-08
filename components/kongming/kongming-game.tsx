@@ -202,6 +202,8 @@ interface BattleState {
   menuTitle: string;
   intro?: boolean;
   terrain?: string;
+  /** 敌方阵形（原版 `BattleData.formation`）；野外遭遇与未配置时用默认阵形。 */
+  enemyFormation?: string;
   bgm?: string;
   fx?: BattleFx | null;
   result?: "win" | "lose";
@@ -315,10 +317,12 @@ function battleTerrainAsset(value: number | undefined | null): string {
 /** 桌面 Battle Character 的五行固定纵坐标：3.6 / 2.45 / 1.3 / 0.15 / -1.0（相机正交 5） */
 const BATTLE_ROW_TOP = [18, 28.5, 39, 49.5, 60];
 
-/** 原版 `BattlePosition.TypeToPosDic`：Offensive 1.2 / Front 0.1 / Normal -1 / Back -2.1。
- *  战斗行距 = 1.15 世界单位（3.6 / 2.45 / 1.3 / 0.15 / -1.0），换算成行内水平百分比：
- *  1 单位 ≈ 5.1%，即 Front 前移 1.1 单位（≈1 格）、Back 后移 1.1 单位。
- *  原版血条是固定 UI，只有武将在战场前后错位。 */
+/** 原版 `BattlePosition.Type`：0 Offensive 1.2 / 1 Front 0.1 / 2 Normal -1 / 3 Back -2.1（世界 x）。
+ *  `content.formations[].positions[i].OriginPos` 就是这个枚举值，`InitPosition` 原样写进
+ *  `Character.Position.OriginPos`，再由 `BattlePosition[Dir.Origin]` 取 `TypeToPosDic`。
+ *  以 Normal（散开阵全员所在的那一列）为基准归一：Front +1.1、Back -1.1、Offensive +2.2 格；
+ *  战场行距 69px ≈ 1 格，1.1 格换成行宽 1173px 的 5.6%。基准点留出同样幅度，
+ *  负向（Back）时精灵正好贴住画面边缘不被裁切。原版血条是固定 UI，只有武将在战场前后错位。 */
 const BATTLE_POS_SHIFT: Record<number, number> = { 0: 11.3, 1: 5.6, 2: 0, 3: -5.6 };
 
 /** 取阵形里第 index 个位置的 OriginPos（0 进攻 / 1 前 / 2 普通 / 3 后）。 */
@@ -1851,7 +1855,9 @@ export default function KongmingGame({
     const { players, enemies } = makeBattleUnits(battleNames, s.formation, config?.name);
     const units = [...players, ...enemies];
     const battleDef = config?.name
-      ? (dataRef.current?.content.battles.find((b) => b.name === config.name) as { terrain?: number } | undefined)
+      ? (dataRef.current?.content.battles.find((b) => b.name === config.name) as
+          | { terrain?: number; formation?: string }
+          | undefined)
       : undefined;
     locked.current = true;
     gameAudio.play("encounter");
@@ -1869,6 +1875,7 @@ export default function KongmingGame({
         menuTitle: "",
         intro: true,
         terrain: battleTerrainAsset(battleDef?.terrain),
+        enemyFormation: battleDef?.formation ?? dataRef.current?.content.start.defaultFormation ?? "散开阵",
         bgm: kongmingBattleBgm(config?.name),
         fx: null,
       },
@@ -4619,11 +4626,17 @@ export default function KongmingGame({
               const hurt = battle.fx?.target === u.key && battle.fx?.hurt;
               const palette: ModelPalette | null =
                 data.palettes.get(u.name) ?? data.palettes.get(u.profile ?? "") ?? null;
+              // 敌方阵形同样走原版 OriginPos：镜像到右侧后，Front 反向朝中间（更靠近我军）。
+              const enemyFormationName = battle.enemyFormation ?? data.content.start.defaultFormation;
+              const enemyShift = battleSlotShift(
+                data.formations.get(enemyFormationName) ?? data.formations.get(`${enemyFormationName}阵`),
+                i,
+              );
               return (
                 <div
                   key={u.key}
                   className={`${styles.battleRow} ${styles.battleRowEnemy} ${u.hp <= 0 && !deadSprite ? styles.unitDown : ""} ${lit ? styles.battleRowActive : ""} ${hurt ? styles.battleRowHurt : ""}`}
-                  style={{ top: `${BATTLE_ROW_TOP[i]}%` }}
+                  style={{ top: `${BATTLE_ROW_TOP[i]}%`, "--km-pos": `${enemyShift}%` } as CSSProperties}
                 >
                   {lit && <span className={styles.battleTargetMark} aria-hidden />}
                   <div className={`${styles.battleSprite} ${!battle.outcome ? styles.battleFlip : ""}`}>

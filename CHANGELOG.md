@@ -1,3 +1,12 @@
+## [0.108.17] - 2026-12-08
+
+### 敌方阵形也按原版错位
+
+- **敌方阵形接入**：`runBattle` 以前只从 `content.battles` 取 `terrain`，敌方五个站位一律同一列。现在把 `BattleData.formation` 一起读进战斗状态（`battle.enemyFormation`，缺省回落到 `content.start.defaultFormation`），敌方行按同一套 `--km-pos` 错位，`right` 方向镜像——`Front` 朝中间、`Back` 贴最右，与我方左右对称。
+- **数据现状**：121 场战斗里 118 场是「散开阵」（同列），1 场「8-司马懿终战-洛阳」是「八卦阵」（2,1,3,1,2），2 场未配置（`8-长安英杰之地-训练`、`战斗测试`）走默认阵形；野外随机遭遇没有 battle 配置，同样走默认散开阵。
+- **阵形语义对回枚举**：`BATTLE_POS_SHIFT` 现在直接对应 `BattlePosition.Type`（0 Offensive 1.2 / 1 Front 0.1 / 2 Normal −1 / 3 Back −2.1 世界 x），`content.formations[].positions[i].OriginPos` 原样就是这个值，以 Normal 为基准归一后 Front +1.1 格、Back −1.1 格、Offensive +2.2 格。
+- 实机把默认阵形临时改成八卦阵跑一场野外遭遇复核：我方 4 人 `--km-pos` 依次 0 / +5.6 / −5.6 / +5.6，敌方 5 人同样 0 / +5.6 / −5.6 / +5.6 / 0，`x` 坐标 119/185/53/185 与镜像后的 1077/1011/1142/1011/1077 完全对称，两侧都不再被画面边缘裁切。
+
 ## [0.108.16] - 2026-12-08
 
 ### 战斗界面重排、室内去阴影与账号存档隔离
