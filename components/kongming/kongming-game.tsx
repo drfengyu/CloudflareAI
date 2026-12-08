@@ -16,6 +16,7 @@ import {
   learnedFormationsAtLevel,
   loadGameData,
   npcMotionFor,
+  npcNameFor,
   npcStartPos,
   npcWalkStripFor,
   shopFaceForProfile,
@@ -954,6 +955,12 @@ export default function KongmingGame({
     }
   }, [pseudoFullscreen]);
   const [couponTickets, setCouponTickets] = useState(activity?.tickets ?? 0);
+  /**
+   * `npcWalk` 的键。同一个 eventId 在场景里可能有多份实例（镇国寺 6 个 50001
+   * 兵士、冀州 4 个 12153），只按 id 存会互相覆盖、全部叠在同一个点上；
+   * 用事件自己的原始格区分实例，位置仍可各自取 `event.pos`。
+   */
+  const npcWalkKey = (e: { id: string; pos: number[] }) => `${e.id}@${e.pos[0]},${e.pos[1]}`;
   const [npcWalk, setNpcWalk] = useState<Record<string, NpcWalkState>>({});
   const npcWalkRef = useRef<Record<string, NpcWalkState>>({});
   const [npcClock, setNpcClock] = useState(0);
@@ -961,6 +968,13 @@ export default function KongmingGame({
   const snapRef = useRef<Snap>(EMPTY_SNAP);
   /** 进室内 / 洞窟前在场景中的落脚点；type 3 出口按原版回到这扇门口。 */
   const returnPosRef = useRef<{ level: number; x: number; y: number; dir: [number, number] } | null>(null);
+  /**
+   * 原版 `SceneManager.PreviousSceneName / PreviousSceneTag`：每次转场前把
+   * 「离开的场景名 + 本次用的入口门 tag」记下来，`transitionType=3`（原版
+   * `TransitionType.PreviousScene`）就靠这两个值回门，而不是靠场景资产里
+   * 那个占位用的 `newSceneName`/`tag`（宿、武器店都写「大地图」「宿」）。
+   */
+  const prevSceneRef = useRef<{ level: number; name: string; tag: string } | null>(null);
   /** 刚进入场景时落在门口，先压住这道门的回程触发，离开范围后再恢复。 */
   const arrivalGuardRef = useRef<{ level: number; x: number; y: number; radius: number } | null>(null);
   const [data, setData] = useState<GameData | null>(null);
@@ -1433,12 +1447,15 @@ export default function KongmingGame({
       if (!event.id) continue;
       const motion = npcMotionFor(scene.level, event.id);
       if (!motion) continue;
+      // 同一个 id 在场景里有多份时，Transform 只有一条，只能各自站在
+      // QuestEvent 给的格子上，否则会全部叠到一个点（镇国寺 6 兵士）。
+      const multi = scene.events.filter((e) => e.id === event.id && e.when === 2).length > 1;
       // NPC.Move 的漫步以 GameObject 自己的 transform 为起点（`_border` 也按它算），
       // `QuestEvent.pos` 是脚本让 NPC 走过去的格子，不能拿来当出生点。
-      const born = npcStartPos(scene.level, event.id)
-        ?? (Math.abs(motion.base[0]) + Math.abs(motion.base[1]) > 0 ? motion.base as [number, number] : null)
+      const born = (multi ? null : npcStartPos(scene.level, event.id))
+        ?? (multi ? null : (Math.abs(motion.base[0]) + Math.abs(motion.base[1]) > 0 ? motion.base as [number, number] : null))
         ?? event.pos;
-      initial[event.id] = {
+      initial[npcWalkKey(event)] = {
         x: born[0],
         y: born[1],
         dir: DIR_VECTORS[motion.dirs[0]] ?? [0, -1],
@@ -1463,14 +1480,15 @@ export default function KongmingGame({
           if (!event.id) continue;
           const motion = npcMotionFor(scene.level, event.id);
           if (!motion || motion.speed <= 0 || movementAreaEmpty(motion.area)) continue;
-          const state = prev[event.id];
+          const key = npcWalkKey(event);
+          const state = prev[key];
           if (!state) continue;
 
           if (state.move) {
             const duration = Math.max(150, 1000 / motion.speed);
             const progress = Math.min(1, state.move.progress + 100 / duration);
             if (progress >= 1) {
-              next[event.id] = {
+              next[key] = {
                 ...state,
                 x: state.move.tx,
                 y: state.move.ty,
@@ -1478,7 +1496,7 @@ export default function KongmingGame({
                 wait: Math.max(0.2, motion.wait + (Math.random() * 1.6 - 0.8)),
               };
             } else {
-              next[event.id] = {
+              next[key] = {
                 ...state,
                 x: state.x + (state.move.tx - state.x) * progress,
                 y: state.y + (state.move.ty - state.y) * progress,
@@ -1490,7 +1508,7 @@ export default function KongmingGame({
           }
 
           if (state.wait > 0) {
-            next[event.id] = { ...state, wait: state.wait - 0.1 };
+            next[key] = { ...state, wait: state.wait - 0.1 };
             changed = true;
             continue;
           }
@@ -1499,22 +1517,30 @@ export default function KongmingGame({
           const [dx, dy] = DIR_VECTORS[dirIndex] ?? [0, -1];
           const tx = state.x + dx;
           const ty = state.y + dy;
+          // 同 id 多实例时 `motion.base` 只记了其中一个实例，活动范围按各自
+          // 的初始格算，否则第二个兵士会被限制在第一个兵士的范围里。
+          const multi = scene.events.filter((e) => e.id === event.id && e.when === 2).length > 1;
+          const bx = multi ? event.pos[0] : motion.base[0];
+          const by = multi ? event.pos[1] : motion.base[1];
           const inside =
-            Math.abs(tx - motion.base[0]) <= motion.area[0] &&
-            Math.abs(ty - motion.base[1]) <= motion.area[1];
-          const occupied = Object.entries(prev).some(([id, other]) =>
-            id !== event.id && Math.abs(other.x - tx) < 0.7 && Math.abs(other.y - ty) < 0.7,
+            Math.abs(tx - bx) <= motion.area[0] &&
+            Math.abs(ty - by) <= motion.area[1];
+          const occupied = Object.entries(prev).some(([otherKey, other]) =>
+            otherKey !== key && Math.abs(other.x - tx) < 0.7 && Math.abs(other.y - ty) < 0.7,
           );
-          const nearPlayer = Math.abs(current.x - tx) < 0.7 && Math.abs(current.y - ty) < 0.7;
-          if (inside && !blockedAt(scene, tx, ty) && !occupied && !nearPlayer) {
-            next[event.id] = {
+          // 原版 NPC 没有“玩家在旁边就停下”的分支，它是撞到玩家碰撞体后
+          // 当场重选方向（NPC.cs 里被挡时不更新 _moveData，下一帧继续随机）。
+          // 这里把玩家格当成碰撞格，被挡就只转向、很快再试。
+          const playerHere = Math.abs(current.x - tx) < 0.7 && Math.abs(current.y - ty) < 0.7;
+          if (inside && !blockedAt(scene, tx, ty) && !occupied && !playerHere) {
+            next[key] = {
               ...state,
               dir: [dx, dy],
               move: { tx, ty, progress: 0 },
               wait: 0,
             };
           } else {
-            next[event.id] = { ...state, dir: [dx, dy], wait: 0.5 };
+            next[key] = { ...state, dir: [dx, dy], wait: 0.1 };
           }
           changed = true;
         }
@@ -1652,6 +1678,13 @@ export default function KongmingGame({
     const prev = snapRef.current;
     if (prev.scene && prev.scene.level !== level) {
       returnPosRef.current = { level: prev.scene.level, x: prev.x, y: prev.y, dir: prev.dir };
+      // 原版 SceneManager.Transition 在 LoadSceneAsync 之前写：
+      // PreviousSceneName = 当前场景名，PreviousSceneTag = 本次目标门 tag。
+      prevSceneRef.current = {
+        level: prev.scene.level,
+        name: prev.scene.name.split("#")[0],
+        tag: (tag ?? "").trim(),
+      };
     }
     const spawn = at ? { x: at.x, y: at.y } : spawnFor(scene, tag);
     const backDir: [number, number] = at && (at.dir[0] !== 0 || at.dir[1] !== 0)
@@ -1705,15 +1738,30 @@ export default function KongmingGame({
 
   const loadSceneByName = useCallback((name: string, tag: string | undefined, type: number) => {
     const current = snapRef.current;
-    if (type === 3 && current.previousLevel) {
+    if (type === 3) {
+      // 原版 `TransitionPoint.TransitionType.PreviousScene`（=3）：
+      //   sceneName = SceneManager.PreviousSceneName（离开的那个场景）
+      //   tag       = SceneManager.PreviousSceneTag（进本场景时踩的那道门）
+      // 场景资产里的 `newSceneName`（宿/武写「大地图」）和 `tag`（写「宿」「徐州」）
+      // 都是占位，原版根本不读；按资产 tag 找门会落到城里「徐州」那道大地图出口，
+      // 看起来就是「武店出门跑到宿/大地图」。
+      const prev = prevSceneRef.current;
+      const prevName = (prev?.name || current.scene?.previous || "").trim();
+      const prevTag = (prev?.tag ?? "").trim();
+      const target = prevName ? chooseScene(prevName, prevTag || undefined, undefined, prev?.level ?? current.previousLevel) : null;
       const back = returnPosRef.current;
+      const level = target?.level ?? back?.level ?? current.previousLevel;
+      if (!level) {
+        toast(`找不到场景：${prevName || "上一场景"}`);
+        return;
+      }
+      // 有对应入口门就用门格（原版 GetDestination(tag)），没有才退回离开时的坐标。
+      const hasGate = !!prevTag && !!target?.destinations.some((d) => d.tag === prevTag);
       loadScene(
-        current.previousLevel,
-        tag,
+        level,
+        prevTag || undefined,
         true,
-        back && back.level === current.previousLevel
-          ? { x: back.x, y: back.y, dir: back.dir }
-          : null,
+        !hasGate && back && back.level === level ? { x: back.x, y: back.y, dir: back.dir } : null,
       );
       returnPosRef.current = null;
       return;
@@ -1750,9 +1798,17 @@ export default function KongmingGame({
     const leader = snapRef.current.party[0];
     if (roleId === -1) return { name: leader?.name ?? "刘备", profile: leader?.profile ?? "刘备" };
     if (roleId === -100) return { name: "话外音", profile: null };
-    if (ev && roleId >= 0 && roleId < ev.names.length) return ev.names[roleId];
-    if (ev && ev.names.length > 0) return ev.names[0];
-    return { name: leader?.name ?? "刘备", profile: leader?.profile ?? null };
+    // 空名 NPC（路人/兵士）用 NPC GameObject 上的名字，避免对话框标题空白。
+    const fallbackName = npcNameFor(snapRef.current.scene?.level, ev?.id) ?? null;
+    if (ev && roleId >= 0 && roleId < ev.names.length) {
+      const role = ev.names[roleId];
+      return { name: role.name?.trim() || fallbackName || (leader?.name ?? "刘备"), profile: role.profile ?? null };
+    }
+    if (ev && ev.names.length > 0) {
+      const role = ev.names[0];
+      return { name: role.name?.trim() || fallbackName || (leader?.name ?? "刘备"), profile: role.profile ?? null };
+    }
+    return { name: fallbackName ?? leader?.name ?? "刘备", profile: leader?.profile ?? null };
   }, []);
 
   /* ------------------------------------------------------------------ */
@@ -2374,7 +2430,7 @@ export default function KongmingGame({
     mutate((prev) => ({ ...prev, meetStep: step }));
     const special =
       scene.events.some((e) => {
-        const walk = npcWalkRef.current[e.id];
+        const walk = npcWalkRef.current[npcWalkKey(e)];
         const p = walk ? [walk.x, walk.y] : s.eventPos[e.id] ?? e.pos;
         return dist(p[0], p[1], x, y) < 0.8;
       }) ||
@@ -2438,18 +2494,98 @@ export default function KongmingGame({
       __kmBattle?: (names: string[], battleName?: string) => void;
       __kmTalk?: (name: string, profile: string | null, text: string) => void;
       __kmState?: () => unknown;
+      __kmWalkTo?: (x: number, y: number) => Promise<string>;
+      __kmNpcs?: () => unknown;
     };
     // battleName 用来拉一场带 `enemyStats` 的剧情战（含敌方谋略点与可摆阵形）。
     w.__kmBattle = (names, battleName) => {
       void runBattle(names, battleName ? { name: battleName } : undefined);
     };
     w.__kmTalk = (name, profile, text) => { void talk(name, profile, text); };
+    // 场景 NPC 体检：一次列出每个 when=2 事件是否可见、画在哪一格、离玩家多远。
+    w.__kmNpcs = () => {
+      const s = snapRef.current;
+      const scene = s.scene;
+      if (!scene) return [];
+      const shop = shopNpcFor(scene.level);
+      return scene.events
+        .filter((e) => e.when === 2)
+        .map((e) => {
+          const walk = npcWalkRef.current[npcWalkKey(e)];
+          const isShop = shop?.event === String(e.id);
+          const p = isShop && shop
+            ? shop.pos
+            : walk
+              ? [walk.x, walk.y] as [number, number]
+              : s.eventPos[e.id] ?? npcStartPos(scene.level, e.id) ?? e.pos;
+          const dx = Math.abs(p[0] - s.x);
+          const dy = Math.abs(p[1] - s.y);
+          const d = Math.hypot(dx, dy);
+          return {
+            id: e.id,
+            name: e.names[0]?.name ?? "",
+            visible: eventVisible(e, s.flags, chapterName(s.chapter)),
+            pos: p,
+            walk: walk ? [walk.x, walk.y] : null,
+            motion: Boolean(npcMotionFor(scene.level, e.id)),
+            dist: Math.round(d * 100) / 100,
+            adjacent: (dx <= 1.05 && dy <= 1.05) || d < 1.1,
+            shop: isShop,
+          };
+        });
+    };
+    // 渡口排查用：按 blockedAt 做四向 BFS 再逐格走，复现玩家真实走位。
+    w.__kmWalkTo = async (tx: number, ty: number) => {
+      const s = snapRef.current;
+      const scene = s.scene;
+      if (!scene) return "no-scene";
+      const sx = Math.round(s.x);
+      const sy = Math.round(s.y);
+      const k = (x: number, y: number) => `${x},${y}`;
+      const queue: [number, number][] = [[sx, sy]];
+      const prev = new Map<string, [number, number]>();
+      const seen = new Set([k(sx, sy)]);
+      let found = sx === tx && sy === ty;
+      while (queue.length && !found) {
+        const [x, y] = queue.shift()!;
+        for (const [dx, dy] of [[0, 1], [0, -1], [1, 0], [-1, 0]] as [number, number][]) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (seen.has(k(nx, ny)) || blockedAt(scene, nx, ny)) continue;
+          seen.add(k(nx, ny));
+          prev.set(k(nx, ny), [dx, dy]);
+          if (nx === tx && ny === ty) { found = true; break; }
+          queue.push([nx, ny]);
+        }
+      }
+      if (!found) return "unreachable";
+      const steps: [number, number][] = [];
+      let cx = tx;
+      let cy = ty;
+      while (!(cx === sx && cy === sy)) {
+        const step = prev.get(k(cx, cy));
+        if (!step) break;
+        steps.push(step);
+        cx -= step[0];
+        cy -= step[1];
+      }
+      steps.reverse();
+      for (const [dx, dy] of steps) {
+        if (snapRef.current.screen !== "field" || locked.current) break;
+        await moveRef.current?.(dx, dy);
+        await new Promise((r) => setTimeout(r, 240));
+      }
+      return `${snapRef.current.x},${snapRef.current.y} steps=${steps.length}`;
+    };
     // 渡口/事件排查用：导出当前章节、坐标与旗标，避免靠截图猜状态。
     w.__kmState = () => {
       const s = snapRef.current;
       const scene = s.scene;
       return {
         screen: s.screen,
+        sceneLevel: scene?.level ?? null,
+        sceneName: scene?.name ?? null,
+        previousLevel: s.previousLevel,
         chapter: s.chapter,
         chapterName: chapterName(s.chapter),
         x: s.x,
@@ -2489,7 +2625,10 @@ export default function KongmingGame({
     }
     const source = d.lua[`${ev.id}.lua`];
     if (!source) {
-      if (ev.names.length) await talk(ev.names[0].name, ev.names[0].profile, "……");
+      if (ev.names.length) {
+        const fallbackName = npcNameFor(snapRef.current.scene?.level, ev.id);
+        await talk(ev.names[0].name?.trim() || fallbackName || "村民", ev.names[0].profile, "……");
+      }
       return false;
     }
     const leader = () => snapRef.current.party[0];
@@ -2530,7 +2669,7 @@ export default function KongmingGame({
     const moveBoat = async (positions: number[][]) => {
       const path = positions.filter((p) => Array.isArray(p) && p.length >= 2);
       if (path.length === 0 || !ev?.id) return;
-      const boatId = String(ev.id);
+      const boatId = npcWalkKey(ev);
       let from: [number, number] =
         snapRef.current.eventPos[ev.id] ?? npcStartPos(snapRef.current.scene?.level, ev.id) ?? [ev.pos[0], ev.pos[1]];
       const boatState = (x: number, y: number, dirX: number, dirY: number) => ({
@@ -3499,7 +3638,7 @@ export default function KongmingGame({
         if (!e.id || e.when !== 1) return false;
         if (!eventVisible(e, s.flags, chapterName(s.chapter))) return false;
         if (e.hideAfter && e.names.some((n) => n.name && s.party.some((m) => m.name === n.name))) return false;
-        const walk = npcWalkRef.current[e.id];
+        const walk = npcWalkRef.current[npcWalkKey(e)];
         const p = walk ? [walk.x, walk.y] as [number, number] : s.eventPos[e.id] ?? e.pos;
         return dist(p[0], p[1], nx, ny) < 0.8;
       })
@@ -3514,7 +3653,7 @@ export default function KongmingGame({
     const moveEvent = s.scene.events.find((e) => {
       if (!e.id || e.when !== 3) return false;
       if (!eventVisible(e, s.flags, chapterName(s.chapter))) return false;
-      const walk = npcWalkRef.current[e.id];
+      const walk = npcWalkRef.current[npcWalkKey(e)];
       const p = walk ? [walk.x, walk.y] as [number, number] : s.eventPos[e.id] ?? e.pos;
       return dist(p[0], p[1], nx, ny) < 0.8;
     });
@@ -3534,7 +3673,7 @@ export default function KongmingGame({
       // 店铺店主是独立 GameObject，身体和阴影在 shop.pos（柜台后），事件格则
       // 落在柜台前沿。阻挡用柜台后实体位置，对话锚点用事件格，两者分开。
       const shop = shopNpcFor(s.scene?.level);
-      const walk = npcWalkRef.current[e.id];
+      const walk = npcWalkRef.current[npcWalkKey(e)];
       const p = shop?.event === String(e.id)
         ? shop.pos
         : walk ? [walk.x, walk.y] as [number, number] : s.eventPos[e.id] ?? npcStartPos(s.scene?.level, e.id) ?? e.pos;
@@ -3599,7 +3738,7 @@ export default function KongmingGame({
     const scene = s.scene;
     const shop = shopNpcFor(scene.level);
     const at = (e: SceneEvent) => {
-      const walk = npcWalkRef.current[e.id];
+      const walk = npcWalkRef.current[npcWalkKey(e)];
       return walk ? [walk.x, walk.y] as [number, number] : s.eventPos[e.id] ?? npcStartPos(scene.level, e.id) ?? e.pos;
     };
 
@@ -3659,7 +3798,7 @@ export default function KongmingGame({
       if (!eventVisible(e, st.flags, chapterName(st.chapter))) return false;
       if (e.hideAfter && e.names.some((n) => n.name && st.party.some((m) => m.name === n.name))) return false;
       const shop = shopNpcFor(scene.level);
-      const walk = npcWalkRef.current[e.id];
+      const walk = npcWalkRef.current[npcWalkKey(e)];
       const p = shop?.event === String(e.id)
         ? shop.pos
         : walk ? [walk.x, walk.y] as [number, number] : st.eventPos[e.id] ?? npcStartPos(scene.level, e.id) ?? e.pos;
@@ -4487,7 +4626,7 @@ export default function KongmingGame({
               />
               <WaterOverlay src={map.src} x={-camX} y={-camY} width={mapW} height={mapH} />
               {fieldEvents.map((e, i) => {
-                const walk = npcWalk[e.id];
+                const walk = npcWalk[npcWalkKey(e)];
                 const shop = shopNpcFor(scene?.level);
                 const isShopNpc = Boolean(shop && String(e.id) === shop.event);
                 const p = isShopNpc && shop ? shop.pos : walk ? [walk.x, walk.y] as [number, number] : s.eventPos[e.id] ?? npcStartPos(scene?.level, e.id) ?? e.pos;
@@ -4510,7 +4649,9 @@ export default function KongmingGame({
                   );
                 }
                 const profile = e.names[0]?.profile ?? null;
-                const name = e.names[0]?.name?.trim() ?? "";
+                // 第二章大量 NPC 在原版 QuestEvent 里是空名，名字写在 NPC
+                // GameObject 上（`NPC(1,-6) 妇女1`），这里补回显示名。
+                const name = e.names[0]?.name?.trim() || npcNameFor(scene?.level, e.id) || "";
                 const ch = data.characters.get(name) ?? data.characters.get(profile ?? "");
                 const motion = npcMotionFor(scene?.level, e.id);
                 const sprite = spriteForModel(e.model ?? ch?.modelTexture);

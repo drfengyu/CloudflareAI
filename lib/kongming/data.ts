@@ -2,6 +2,7 @@ import attackFrameCounts from "./attack-frames.json";
 import battleSpriteData from "./battle-sprites.json";
 import eventSpawnData from "./event-spawn.json";
 import npcMotionData from "./npc-motion.json";
+import npcNameData from "./npc-names.json";
 import npcPositionData from "./npc-positions.json";
 import shopNpcData from "./shop-npcs.json";
 import { installCouponRoom } from "./coupon-room";
@@ -419,6 +420,16 @@ export function npcMotionFor(
 ): NpcMotion | null {
   if (level == null || !eventId) return null;
   const table = npcMotionData as unknown as Record<string, Record<string, NpcMotion>>;
+  return table[String(level)]?.[eventId] ?? null;
+}
+
+/** 原版 NPC GameObject 名尾部的显示名（`NPC(1,-6) 妇女1` → `妇女1`）。 */
+export function npcNameFor(
+  level: number | null | undefined,
+  eventId: string | null | undefined,
+): string | null {
+  if (level == null || !eventId) return null;
+  const table = npcNameData as unknown as Record<string, Record<string, string>>;
   return table[String(level)]?.[eventId] ?? null;
 }
 

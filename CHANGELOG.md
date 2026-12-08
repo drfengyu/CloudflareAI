@@ -1,3 +1,13 @@
+## [0.108.20] - 2026-12-09
+
+### 第二章 NPC 可画可动可挡与店铺回门
+
+- **第二章 NPC 全部能画出来了**：`npc-positions.json` 只有 level 11 一个场景有数据，导出脚本按 `^(\d{4,5})\b` 匹配 GameObject 名，而第二章 NPC 的名字是坐标前缀格式（`NPC(1,-6) 妇女1`），全部匹配失败；`npc-motion.json` 同因 id 取不到而大面积缺 `strip`/`speed`，渲染时 `if (!strip && !sprite) return null` 直接不画——玩家看到的是地图底图里烘焙的低分辨率小人，走上去无人挡、按 J 无人应、当然也不会动。新写 `tools/desktop-import/export_npc_all.py` 合并位置 / 漫步 / 名字 / 条带导出：按 MonoBehaviour 类名 `NPC` 识别实例，`speed`/`wait`/`area`/`dirs` 从 raw 字节偏移取（84/88/92/96/104），位置取 GameObject 的 Transform，sprite 从 `SpriteRenderer.m_Sprite.m_Name` 去尾号兜底，实例与事件按「名字数字前缀 → 名字里的 `NPC(x,y)` 坐标 → Transform 位置」三级配对；`--levels=19-39` 跑完第二章 54 个 `when=2` 事件 **画不出 0 个**（修复前 26 个），并补齐 `和尚 / 女子2 / 妇女2 / 小孩1 / 青年2` 等 6 张条带。
+- **同 id 多实例不再叠成一堆**：`npcWalk` 的键原本就是 `event.id`，镇国寺 6 个 `50001` 兵士、冀州 4 个 `12153`、宛城 4 个 `12052` 共用一份行走状态、初始化时互相覆盖，`__kmNpcs` 读到 6 个兵士全在 `(8,-3)`。新增 `npcWalkKey = id@pos` 并按实例键初始化、漫步、阻挡、对话、船位全部改用它；同 id 多实例的出生点与活动范围改按各自 `QuestEvent.pos` 算，实机镇国寺 6 个兵士分别站在 `(8,-5) (-1,-3) (8,-1) (-1,-1) (-1,-5) (8,-3)` 并各自漫步。
+- **NPC 漫步贴回 `NPC.Move`**：原版没有「玩家在旁边就冻住」的分支，它是撞到玩家碰撞体后当场重选方向（被挡时不更新 `_moveData`，下一帧继续随机）。网页此前 `nearPlayer` 命中就停 0.5 秒，玩家一贴近 NPC 就集体不动；现在把玩家格与相邻 NPC 格都当碰撞格，被挡只转向、很快再试。
+- **对话标题取原版 NPC 名**：原版 `QuestEvent.names` 对路人/兵士就是 `[{"name":""}]`，真实显示名写在 NPC GameObject 名尾部。新导 `lib/kongming/npc-names.json` 并接 `npcNameFor(level, eventId)`，渲染名、`dialogueRole`、`executeLua` 空名分支都走这个名字兜底，洛阳「小孩1 / 这里是汉都洛阳。」不再是无名对白。
+- **店铺出门回原门**：原版 `TransitionType.PreviousScene`（=3）取的是全局 `SceneManager.PreviousSceneName / PreviousSceneTag`（进店时踩的那道门），场景资产里的 `newSceneName`（宿/武都写「大地图」）与 `tag`（写「宿」「徐州」）都是占位。网页此前按资产 `tag` 找门，「武」店出门落到城里 `tag="徐州"` 的大地图出口，看起来就是「武器店出门跑到宿」。现在按原版记 `previousSceneName + previousSceneTag`，出门用该 tag 回门格；实机城内 `(-6,-9)` → 武店 → 店内走开再踩门 → 回徐州 `(-5,-11)`，不再串店。
+
 ## [0.108.19] - 2026-12-08
 
 ### 渡口行船跟随镜头与敌方随机变阵
