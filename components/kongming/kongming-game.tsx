@@ -4713,7 +4713,14 @@ export default function KongmingGame({
             })()}
 
             {!battle.outcome && (() => {
-              const faceUnit = pendingUnit ?? battle.units.find((u) => u.side === "player" && u.hp > 0);
+              // 原版 ExecuteCommand.ShowProfile(Character.IsPlayer, Profile)：谁行动就显示谁的头像，
+              // 我方走左侧 playerProfile、敌方走右侧 enemyProfile；攻击演出优先取正在出手的那一位。
+              const actorKey = battle.fx?.actor ?? battle.pending;
+              const actor = actorKey ? battle.units.find((u) => u.key === actorKey) ?? null : null;
+              const faceUnit =
+                actor && actor.side === "player" && actor.hp > 0
+                  ? actor
+                  : battle.units.find((u) => u.side === "player" && u.hp > 0) ?? null;
               const face = faceUnit ? faceForProfile(faceUnit.profile) : null;
               return face ? (
                 <div className={styles.battlePortrait}>
@@ -4722,9 +4729,15 @@ export default function KongmingGame({
               ) : null;
             })()}
 
-            {/* 原版 BattleUI.enemyProfile：右侧常驻敌军主将头像，镜像我方左侧头像位。 */}
+            {/* 原版 BattleUI.enemyProfile：右侧敌将头像，与我方头像位左右镜像，
+                敌方出手时换成出手的那名敌将，平时常驻敌军主将。 */}
             {!battle.outcome && (() => {
-              const boss = enemies[0];
+              const actorKey = battle.fx?.actor ?? battle.pending;
+              const actor = actorKey ? battle.units.find((u) => u.key === actorKey) ?? null : null;
+              const boss =
+                actor && actor.side === "enemy" && actor.hp > 0
+                  ? actor
+                  : enemies.find((e) => e.hp > 0) ?? enemies[0];
               const face = boss ? faceForProfile(boss.profile) : null;
               return (
                 <div className={styles.battleEnemyPortrait}>

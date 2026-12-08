@@ -1,3 +1,11 @@
+## [0.108.18] - 2026-12-08
+
+### 战斗头像按原版分侧并镜像
+
+- **谁行动显示谁的头像**：原版 `ExecuteCommand` 每条指令开头都调 `UI.ShowProfile(Character.IsPlayer, Character.Character.Profile)`，`StartCommand` / `DefenseExecuteCommand` / `FormationExecuteCommand` / `DialogueExecuteCommand` 同理，`EndCommand` 与 `OffensiveExecuteCommand` 收尾时两个都关掉——我方行动走左侧 `playerProfile`、敌方行动走右侧 `enemyProfile`。网页此前把 `battle.pending`（可能是敌方）无脑塞进左侧头像框，敌方出手时头像跑到我方一侧。现在按 `battle.fx.actor ?? battle.pending` 取当前出手者，我方进左框、敌方进右框，攻击演出优先认正在出手那一位（实测左框随行动者从刘备换成张飞）。
+- **右侧头像水平镜像**：原版敌我头像分列画面两端、人物朝中间，右侧 `enemyProfile` 是镜像的。网页右侧常驻敌将头像仍是原图朝右，与左侧同向。现在 `.battleEnemyPortrait img` 加 `transform: scaleX(-1)`，实测计算值 `matrix(-1, 0, 0, 1, 0, 0)`；敌方出手时右框换成出手的那名敌将，平时常驻敌军主将。
+- **原作敌方阵形口径**（顺带核对清楚，未改数值）：`BattleInfo.formation` 只有在战斗配置里指定时才生效——`BattleSystem.BattleStart` 播完「××出现了」后，若 `_info.formation != null && _info.formation.id != enemyTeamData.Formation.Id`，就让 `formationIndex` 指定的敌将执行一次 `FormationExecuteCommand` 变阵（`isFlashing` 闪白）。导出数据 121 场里 118 场是散开阵、1 场「8-司马懿终战-洛阳」是八卦阵、2 场未配置，所以除洛阳终战外敌方开局都是散开阵。另外 `AttackAI` 会在战斗中随机变阵（`num2 < array[2]` 且敌方 5 人存活、当前仍是默认阵形时，从该敌将的 `EnemyFormations` 里随机选一个），这批数据来自 `BattleCharacterData.enemySkills.formations`，目前 `content.battleCharacters` 没有导出这个字段，所以网页的敌方中途变阵还接不上。
+
 ## [0.108.17] - 2026-12-08
 
 ### 敌方阵形也按原版错位

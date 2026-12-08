@@ -943,6 +943,8 @@
   height: 100%;
   object-fit: contain;
   image-rendering: pixelated;
+  /* 原版敌我头像分列画面两端、人物朝中间，右侧头像水平镜像。 */
+  transform: scaleX(-1);
 }
 
 .battleEnemyPortrait span {
