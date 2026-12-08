@@ -166,6 +166,8 @@ interface BattleUnit {
   hitRate: number;
   critRate: number;
   critPower: number;
+  /** 原版 `BattleCharacterData.enemySkills.formations` → `BattleCharacter.Formations`：敌方 AI 可摆的阵形。 */
+  formations?: string[];
 }
 
 interface NpcWalkState {
@@ -330,6 +332,36 @@ function battleSlotShift(formation: FormationData | undefined | null, index: num
   const pos = formation?.positions?.[index]?.OriginPos ?? 2;
   return BATTLE_POS_SHIFT[pos] ?? 0;
 }
+
+/**
+ * 原版 `AttackAI.Selects`：行 = 血量档（≥70% 前 3 档 / ≥50% 第 4-5 档 / ≥40% 第 6-7 档 / 其余 4 档），
+ * 列固定 4 个阈值 [攻击计策, 回复计策, 变阵, 增益计策]，判定用 `Random.Range(0, 16)`。
+ */
+const ATTACK_AI_SELECTS: number[][] = [
+  [4, 0, 8, 16],
+  [6, 0, 8, 16],
+  [6, 0, 8, 16],
+  [6, 8, 10, 16],
+  [6, 8, 10, 16],
+  [5, 10, 13, 16],
+  [5, 10, 13, 16],
+  [4, 10, 14, 16],
+  [4, 10, 14, 16],
+  [2, 10, 14, 16],
+  [2, 10, 14, 16],
+  [0, 10, 14, 16],
+];
+
+/** 原版 `AttackAI.Select` 里按血量比例取 Selects 行号。 */
+function attackAiSelectRow(hp: number, maxHp: number) {
+  const ratio = maxHp > 0 ? hp / maxHp : 0;
+  if (ratio >= 0.7) return [0, 1, 2];
+  if (ratio >= 0.5) return [3, 4];
+  if (ratio >= 0.4) return [5, 6];
+  return [7, 8, 9, 10, 11];
+}
+
+const pickOne = <T,>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
 
 interface ShopState {
   title: string;
@@ -1804,6 +1836,10 @@ export default function KongmingGame({
         hitRate: 92,
         critRate: c?.critRate ?? 10,
         critPower: c?.critPower ?? 1.2,
+        // 原版 `BattleCharacterData.cs:66`：EnemyFormations 优先取 enemySkills.formations，
+        // 没有配表才退回 BattleCharacterData.formations。AI 的随机变阵就从这里挑。
+        formations: (enemySkillSet?.formations ?? (real as { formations?: string[] } | null)?.formations ?? [])
+          .filter((f) => d.formations.has(f)),
       };
     });
     return { players, enemies, formation };
@@ -1856,7 +1892,7 @@ export default function KongmingGame({
     const units = [...players, ...enemies];
     const battleDef = config?.name
       ? (dataRef.current?.content.battles.find((b) => b.name === config.name) as
-          | { terrain?: number; formation?: string }
+          | { terrain?: number; formation?: string; property?: number }
           | undefined)
       : undefined;
     locked.current = true;
@@ -1914,8 +1950,13 @@ export default function KongmingGame({
       return Number.isFinite(n) ? n : 0;
     };
     const formationMag = (u: BattleUnit) => {
-      if (u.side !== "player") return { attack: 1, getHurt: 1 };
-      const mag = formation?.flatMags?.[unitIndex(u)];
+      // 原版 `BattleFormation.InitBuffs` 对双方都按 `Formation.Magnifications` 逐个武将加成；
+      // 敌方阵形是 `BattleData.formation`（网页里是 battle.enemyFormation），战斗中途会被 AI 换掉。
+      const name = u.side === "player"
+        ? formation?.name ?? null
+        : snapRef.current.battle?.enemyFormation ?? dataRef.current?.content.start.defaultFormation ?? null;
+      const f = name ? dataRef.current?.formations.get(name) : null;
+      const mag = f?.flatMags?.[unitIndex(u)];
       return { attack: mag?.attack ?? 1, getHurt: mag?.getHurt ?? 1 };
     };
 
@@ -2156,11 +2197,70 @@ export default function KongmingGame({
           const alivePlayers = units.filter((u) => u.side === "player" && u.hp > 0);
           if (alivePlayers.length === 0) break;
           const target = alivePlayers[Math.floor(Math.random() * alivePlayers.length)];
-          // 原版 AttackAI：只在 `skill.cost <= character.Mp` 的计策里挑，
-          // 施放后从该敌将自己的谋略点里扣掉。
-          const skill = current.skills.find((name) => (dataRef.current?.skills.get(name)?.cost ?? 999) <= current.mp && Math.random() < 0.35);
-          if (skill) {
-            const sk = dataRef.current?.skills.get(skill);
+          // 原版 `AttackAI.Select`：谋略点为 0 或「力量决定普攻」命中时直接普攻；否则按血量档
+          // 抽一次 `Random.Range(0, 16)`，落到哪一档就出哪一类行动（攻击计策 / 回复计策 /
+          // 变阵 / 增益计策）。变阵要求全队 5 人存活且当前还是默认阵形。
+          const data = dataRef.current;
+          const aliveEnemyCount = units.filter((u) => u.side === "enemy" && u.hp > 0).length;
+          const defaultFormation = data?.content.start.defaultFormation ?? "散开阵";
+          let chosenSkill: string | null = null;
+          let chosenFormation: string | null = null;
+          if (current.mp > 0 && Math.random() * (current.str + current.ler) >= current.str) {
+            const affordable = (name: string) => (data?.skills.get(name)?.cost ?? 999) <= current.mp;
+            const formations = (current.formations ?? [])
+              .filter((f) => (data?.formations.get(f)?.cost ?? 999) <= current.mp);
+            const attackSkills = current.skills.filter((name) => {
+              const sk = data?.skills.get(name);
+              return Boolean(sk) && affordable(name) && ((sk as SkillData).property & 14) !== 0;
+            });
+            const healSkills = current.skills.filter((name) => {
+              const sk = data?.skills.get(name);
+              return Boolean(sk) && affordable(name) && ((sk as SkillData).property & 16) !== 0;
+            });
+            const buffSkills = current.skills.filter((name) => {
+              const sk = data?.skills.get(name);
+              return Boolean(sk) && affordable(name) && ((sk as SkillData).property & 32) !== 0;
+            });
+            if (formations.length || attackSkills.length || healSkills.length || buffSkills.length) {
+              const odds = ATTACK_AI_SELECTS[pickOne(attackAiSelectRow(current.hp, current.maxHp))]
+                ?? ATTACK_AI_SELECTS[0];
+              const roll = Math.floor(Math.random() * 16);
+              if (roll < odds[0]) {
+                chosenSkill = attackSkills.length ? pickOne(attackSkills) : null;
+              } else if (roll < odds[1]) {
+                chosenSkill = healSkills.length ? pickOne(healSkills) : null;
+              } else if (roll < odds[2]) {
+                const nowFormation = snapRef.current.battle?.enemyFormation ?? defaultFormation;
+                if (formations.length && aliveEnemyCount === 5 && nowFormation === defaultFormation) {
+                  chosenFormation = pickOne(formations);
+                }
+              } else {
+                chosenSkill = buffSkills.length ? pickOne(buffSkills) : null;
+              }
+            }
+          }
+          if (chosenFormation) {
+            // 原版 `FormationExecuteCommand.Execute`：先报「×× 摆起了 ××阵」，
+            // 再让 `BattleFormation.InitPosition` 把全队挪到新阵位（网页按 enemyFormation 换列）。
+            const f = data?.formations.get(chosenFormation);
+            if (f) {
+              // 原版 `FormationExecuteCommand`：`useTerrainProperty` 与战场 `TerrainProperty`
+              // 不相交时摆阵失败，只报一句「该阵型不能在该地方使用」。
+              const terrainOk = !f.useTerrain || ((battleDef?.property ?? 0) & f.useTerrain) !== 0;
+              if (!terrainOk) {
+                addLog(`${current.name} 摆阵失败 该阵型不能在该地方使用`);
+                await sleep(760 / Math.max(0.5, snapRef.current.speed));
+              } else {
+                addLog(`${current.name} 摆起了 ${f.formationName || f.name}`);
+                mutate((prev) => prev.battle
+                  ? { ...prev, battle: { ...prev.battle, enemyFormation: f.name } }
+                  : prev);
+                updateUnits(units);
+                await sleep(760 / Math.max(0.5, snapRef.current.speed));
+              }
+            }
+          } else if (chosenSkill) {
+            const sk = data?.skills.get(chosenSkill);
             if (sk) {
               current.mp = Math.max(0, current.mp - sk.cost);
               updateUnits(units);
@@ -2335,12 +2435,49 @@ export default function KongmingGame({
   useEffect(() => {
     if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return;
     const w = window as unknown as {
-      __kmBattle?: (names: string[]) => void;
+      __kmBattle?: (names: string[], battleName?: string) => void;
       __kmTalk?: (name: string, profile: string | null, text: string) => void;
+      __kmState?: () => unknown;
     };
-    w.__kmBattle = (names) => { void runBattle(names); };
+    // battleName 用来拉一场带 `enemyStats` 的剧情战（含敌方谋略点与可摆阵形）。
+    w.__kmBattle = (names, battleName) => {
+      void runBattle(names, battleName ? { name: battleName } : undefined);
+    };
     w.__kmTalk = (name, profile, text) => { void talk(name, profile, text); };
-  }, [runBattle, talk]);
+    // 渡口/事件排查用：导出当前章节、坐标与旗标，避免靠截图猜状态。
+    w.__kmState = () => {
+      const s = snapRef.current;
+      const scene = s.scene;
+      return {
+        screen: s.screen,
+        chapter: s.chapter,
+        chapterName: chapterName(s.chapter),
+        x: s.x,
+        y: s.y,
+        locked: locked.current,
+        moving: moving.current,
+        panel: s.panel,
+        dialogue: s.dialogue,
+        flags: Object.keys(s.flags).sort(),
+        neighbors: scene
+          ? [[0, 1], [0, -1], [1, 0], [-1, 0]].map(([dx, dy]) => ({
+              at: [s.x + dx, s.y + dy],
+              blocked: blockedAt(scene, Math.round(s.x + dx), Math.round(s.y + dy)),
+            }))
+          : [],
+        boat: (s as { boat?: unknown }).boat ?? null,
+        events: (scene?.events ?? [])
+          .filter((e) => e.when === 3 || e.when === 1)
+          .map((e) => ({
+            id: e.id,
+            when: e.when,
+            pos: e.pos,
+            visible: eventVisible(e, s.flags, chapterName(s.chapter)),
+          }))
+          .filter((e) => Math.abs(e.pos[0] - s.x) <= 3 && Math.abs(e.pos[1] - s.y) <= 3),
+      };
+    };
+  }, [blockedAt, runBattle, talk]);
 
   const executeLua = useCallback(async (ev: SceneEvent | null) => {
     const d = currentData();
@@ -2393,11 +2530,30 @@ export default function KongmingGame({
     const moveBoat = async (positions: number[][]) => {
       const path = positions.filter((p) => Array.isArray(p) && p.length >= 2);
       if (path.length === 0 || !ev?.id) return;
+      const boatId = String(ev.id);
       let from: [number, number] =
         snapRef.current.eventPos[ev.id] ?? npcStartPos(snapRef.current.scene?.level, ev.id) ?? [ev.pos[0], ev.pos[1]];
       const boatState = (x: number, y: number, dirX: number, dirY: number) => ({
         x, y, active: true, visible: false, dirX, dirY,
       });
+      /**
+       * 船本身就是那条 `strip: "船"` 的 NPC，场景里的位置取 `npcWalk[npcId]` 而不是
+       * `eventPos`（`entry` 的坐标是 `npcWalk ?? eventPos ?? pos`）。只写 `eventPos`
+       * 的话镜头跟到海上、船还留在原渡口，画面只剩一片海。
+       */
+      const setBoatPos = (bx: number, by: number, dir: [number, number]) => {
+        const rx = Number(bx.toFixed(2));
+        const ry = Number(by.toFixed(2));
+        setEventPosition(rx, ry);
+        setNpcWalk((prev) => ({
+          ...prev,
+          [boatId]: { ...(prev[boatId] ?? { wait: 0 }), x: rx, y: ry, dir, wait: 0 },
+        }));
+        npcWalkRef.current = {
+          ...npcWalkRef.current,
+          [boatId]: { ...(npcWalkRef.current[boatId] ?? { wait: 0 }), x: rx, y: ry, dir, wait: 0 },
+        };
+      };
       mutate((prev) => ({ ...prev, boat: boatState(from[0], from[1], 0, 0) }));
       for (const target of path) {
         const tx = Number(target[0]);
@@ -2418,7 +2574,7 @@ export default function KongmingGame({
             const bx = start[0] + segX * t;
             const by = start[1] + segY * t;
             // 原版 BoatMoveTo 期间镜头跟船，队伍坐标也同步到船上（队伍精灵已隐藏）。
-            setEventPosition(Number(bx.toFixed(2)), Number(by.toFixed(2)));
+            setBoatPos(bx, by, [dirX, dirY]);
             mutate((prev) => ({ ...prev, x: bx, y: by, boat: boatState(bx, by, dirX, dirY) }));
             if (t < 1) requestAnimationFrame(tick);
             else resolve();
@@ -2427,8 +2583,9 @@ export default function KongmingGame({
         });
         from = [tx, ty];
       }
-      setEventPosition(from[0], from[1]);
       // 原版 `TeamMove.MoveTo(posList.Last())`：队伍落在最后一个航点，船停在同一格。
+      // 船 NPC 的位置同样要写回 `npcWalk`，否则船会瞬移回起航前的渡口。
+      setBoatPos(from[0], from[1], [0, 1]);
       const hasBoat = Boolean(snapRef.current.scene?.hasBoat);
       mutate((prev) => ({
         ...prev,

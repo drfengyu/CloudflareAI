@@ -1,3 +1,11 @@
+## [0.108.19] - 2026-12-08
+
+### 渡口行船跟随镜头与敌方随机变阵
+
+- **坐船时船跟镜头了**：`moveBoat` 每帧只写 `eventPos`（`snap.eventPos`），而场上 NPC 的绘制坐标优先取 `npcWalk`——`11050` 这类渡口船是带 `npcMotion` 的 NPC（`strip:"船"`、`base:(138,82)`），`npcWalk` 一旦存在就永远盖住 `eventPos`，船停在原地不动，镜头却跟着画面上不存在的船开出海心，于是出现「整屏纯海、队伍消失、船也不见」：上船那一下看起来就是坐不上船。现在 `moveBoat` 同时写 `setEventPosition` 与 `setNpcWalk`（并直写 `npcWalkRef`），航行每帧、靠岸落点都走 `setBoatPos`，船与镜头一起走；实机第一章渡口 `(138,82)` 上船后船在画面正中横渡、靠 `(66,87)` 抛锚并弹出「第二章　官渡之战」，Continue 后队伍站在渡口格，四邻可走（`__kmState` 读四邻 `blocked:false`），走回渡口格即触发 `12002` 第二段船开往白马坡 `(87,74)`。
+- **敌方随机变阵接上**：按 `AttackAI.Select` 原样落地——12 行 × 4 列的 `Selects` 档位表、按 HP 比例（≥70% / ≥50% / ≥40% / 其余）取行、`Random.Range(0,16)` 分四档（攻击计策 / 回复计策 / 变阵 / 增益计策），`str` 与 `ler` 决定要不要走计策分支，变阵还要满足 `AliveCharacters == 5` 且当前仍是默认阵形，候选来自该敌将 `enemySkills.formations` 里 `cost <= Mp` 的阵。数据本就在 `content.enemySkills[].formations`（32 组、93 名敌将带阵形），网页此前只读 `battleCharacters`，判成「没有这个字段」。
+- **变阵执行按 `FormationExecuteCommand`**：地形不符报「×× 摆阵失败 该阵型不能在该地方使用」，成功报「×× 摆起了 ××阵」并把 `battle.enemyFormation` 换掉（站位与阵形倍率随之重算），变阵不扣敌方谋略点（cost 只作 AI 门槛）。`formationMag` 由「只给我方」改成敌我双方，八卦阵减伤、冲方阵增攻对敌人生效。实机在「8-司马师终战-洛阳」（散开阵起手、司马师 ler 240 / 谋 300）跑出「司马师 摆起了 静寂阵」。
+
 ## [0.108.18] - 2026-12-08
 
 ### 战斗头像按原版分侧并镜像
