@@ -1,3 +1,14 @@
+## [0.108.22] - 2026-12-10
+
+### 战斗剧情脚本调度与白马坡斩颜良诛文丑
+
+- **战斗内剧情接上原版调度**：原版 `BattleSystem` 在 `BattleStart` 里先 `ExecuteEvents(Start, -1)` 再显示「××出现了」，`Executing` 每回合开头 `ExecuteEvents(TurnStart, Turn)`、结尾 `ExecuteEvents(TurnEnd, Turn)`，`BattleEnd` 先 `ExecuteEvents(End, result)` 再走 `TransitionFromBattle`。网页此前完全不读 `BattleInfo.conditionEvents`，这些脚本一条都没演，战斗结束也只看胜负，于是把「剧情约定好的撤退」当成「全灭」。本版导出 99 场的 `conditionEvents`（`when / turn / scriptsIndex → scripts`）落到 `public/game-assets/kongming/battle-events.json`，前端在开场后、每回合首、每回合末、结算四处置入同一套调度；`BattleEndDynamicScript(type=100)` 当场结束战斗并把 100 交回 Lua，不再是 1 / 0 / -2。
+- **导出侧解决 DYNAMIC 脚本读串问题**：`BattleInfo.scripts` 是 `List<DynamicScript>`（纯 C# 抽象类、非 ScriptableObject），真数据在 `serializationData.SerializedBytes` 的 Unity `SerializeReference` 二进制里，字符串是 u32 字符数 + UTF-16LE 而非 UTF-8，部分实例还带 1 字节相位偏移。新写 `tools/desktop-import/export_battle_events.py`：先以宽松四相位扫字符串 token，再用首字段做权威锚点（`dialogueInfos` → talk、`deadIdList` → dead、`type ∈ {-2,0,1,100}` → end）配最近的类名字符串（含去首字节重搜），最后按 `scriptsIndex` 下标索引；99 场全部导出，只剩 9 场含改地形 / 落雷等未实现类型（补 `unknown` 占位保证下标不错位）。
+- **白马坡斩颜良按原版演完**：「2-神秘将军」唯一的条件是 `TurnEnd, turn=1` → `BattleCharactersDeadDynamicScript(空)` + 刘备「此人甚为勇猛，难以抵挡。\n若不撤退，会全军覆没。\n撤！」+ `BattleEndDynamicScript(100)`。实机第 1 回合末弹出三行台词，按 J 后直接回大地图 `(84,45)`，不再「全军继续战斗、全灭、回标题」。
+- **斩文丑两段**：「2-神秘将军诛文丑」是 `Start, -1` → 文丑「没有什么可怕的。\n」+「放马过来，吃我一刀！」；`TurnStart, turn=2` → 刘备「文丑和颜良一样也被斩于马下了。\n守不住了！\n快撤退！」+ end(100)。实机开场即两句话、第 2 回合开始第二段，按 J 撤回场景。
+- **战后回冀州门前与全队复活**：`12006.lua` 是 `ChangeScene(2,"","冀州门前",false)` + `Rest(0,false,true)` + `RemoveRole({132}/{131})` + `SetEvent("12002F",0)` / `SetEvent("12002T",1|0)`。原版 `TransitionType.SameScene`（=2）是在当前场景按 tag 找 `SceneTransitionDestination` 直接挪队伍，不加载新场景；`Rest` 的第三参 `resurrect` 会把阵亡者 `Hp = MaxHp` 并清死。网页补上 `type=2` 分支（按 tag 精确匹配 `destinations`、重置轨迹与朝向）与 `Rest` 复活口径，`BattleEndDynamicScript` 的 100 也照原版 `isFailedNotBackToTitle` 那样留在原场景。实机 `flags=10050,12001` 走到 `(84,45)`：颜良战 → 刘备「撤！」→ 落点 `(99,139)` 冀州门前、关羽从 0 血复满 3000、五项旗标 `12002T` / `12006_1` 写入、`locked:false`、原事件已隐藏。
+- **战斗对话框统一按键**：剧情台词用独立一层 `battle.dialog`，J / K / Enter / Space 与点击都能续，台词期间不出指令、不推进回合。
+
 ## [0.108.21] - 2026-12-09
 
 ### 全章节 NPC 配色、动作与对话判定

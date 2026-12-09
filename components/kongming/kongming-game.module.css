@@ -1444,6 +1444,39 @@
   white-space: nowrap;
 }
 
+/* 原版 BattleDialogueDynamicScript：战斗内剧情对白，J / 点击推进。 */
+.battleStoryLine {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2cqh;
+  cursor: pointer;
+}
+
+.battleStoryLine b {
+  align-self: flex-start;
+  padding: 0.3cqh 1.4cqh;
+  border-radius: 0.6cqh;
+  background: #1c2b3a;
+  color: #f6efdc;
+  font-size: 3.6cqh;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+}
+
+.battleStoryLine p {
+  margin: 0;
+  font-size: 4.2cqh;
+  line-height: 1.45;
+  letter-spacing: 0.06em;
+  white-space: pre-wrap;
+}
+
+.battleStoryLine small {
+  align-self: flex-end;
+  font-size: 2.6cqh;
+  color: #8c7a5b;
+}
+
 .battleCommandGrid {
   display: grid;
   grid-template-columns: 1fr 1fr;

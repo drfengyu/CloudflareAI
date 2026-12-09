@@ -205,6 +205,8 @@ interface BattleState {
   allTargets?: boolean;
   menuTitle: string;
   intro?: boolean;
+  /** 原版 BattleConditionEvent 的剧情对白：显示在战斗对话框，J / 点击 继续。 */
+  dialog?: { name: string; text: string } | null;
   terrain?: string;
   /** 敌方阵形（原版 `BattleData.formation`）；野外遭遇与未配置时用默认阵形。 */
   enemyFormation?: string;
@@ -999,6 +1001,7 @@ export default function KongmingGame({
   const dialogResolve = useRef<((value: boolean) => void) | null>(null);
   const battleResolve = useRef<((value: BattleAction) => void) | null>(null);
   const battleEndResolve = useRef<(() => void) | null>(null);
+  const battleLineResolve = useRef<(() => void) | null>(null);
   const shopResolve = useRef<(() => void) | null>(null);
   const battleLoopResolve = useRef<((result: number) => void) | null>(null);
   const runEventRef = useRef<((ev: SceneEvent) => Promise<void>) | null>(null);
@@ -1739,6 +1742,21 @@ export default function KongmingGame({
 
   const loadSceneByName = useCallback((name: string, tag: string | undefined, type: number) => {
     const current = snapRef.current;
+    if (type === 2) {
+      // 原版 TransitionPoint.TransitionType.SameScene（=2）：不换场景，只在当前场景里按 tag
+      // 找 SceneTransitionDestination 再 `TeamMove.MoveTo` 过去。12006 战败回「冀州门前」
+      // 走的就是这条（大地图 (99,139) 的那个传送点）。
+      const dest = (current.scene?.destinations ?? []).find((x) => (x.tag ?? "").trim() === (tag ?? "").trim());
+      if (!dest) {
+        toast(`找不到传送点：${tag ?? ""}`);
+        return;
+      }
+      const backDir: [number, number] = [0, -1];
+      trailRef.current = seedTeamTrail(dest.pos[0], dest.pos[1], backDir, Math.max(0, current.party.length - 1));
+      followPosRef.current = trailRef.current.map((p) => ({ ...p }));
+      mutate((s) => ({ ...s, x: dest.pos[0], y: dest.pos[1], dir: backDir, meetStep: 0, boat: null, toast: null }));
+      return;
+    }
     if (type === 3) {
       // 原版 `TransitionPoint.TransitionType.PreviousScene`（=3）：
       //   sceneName = SceneManager.PreviousSceneName（离开的那个场景）
@@ -1937,6 +1955,13 @@ export default function KongmingGame({
     resolve?.();
   }, []);
 
+  /** 剧情战对白：原版 BattleDialogueDynamicScript 逐条等玩家按键。 */
+  const continueBattleDialog = useCallback(() => {
+    const resolve = battleLineResolve.current;
+    battleLineResolve.current = null;
+    resolve?.();
+  }, []);
+
   /** 全军覆没卡：回到标题并清掉本场残留，键盘与点击都可离开。 */
   const leaveGameOver = useCallback(() => {
     mutate((prev) => ({ ...prev, screen: "title", scene: null, party: [], battle: null, gameoverReason: "" }));
@@ -1983,6 +2008,8 @@ export default function KongmingGame({
     mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, intro: false } } : prev);
     await sleep(240);
 
+    // 原版 BattleInfo.conditionEvents：Start / TurnStart / TurnEnd 三段剧情脚本。
+    const extra = config?.name ? dataRef.current?.battleEvents.get(config.name) : undefined;
     const resultPromise = new Promise<number>((resolve) => { battleLoopResolve.current = resolve; });
     const formation = dataRef.current?.formations.get(s.formation);
     let round = 1;
@@ -2001,6 +2028,84 @@ export default function KongmingGame({
     const addLog = (line: string) => {
       mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, log: [line, ...prev.battle.log].slice(0, 8) } } : prev);
     };
+
+    /**
+     * 原版 BattleDialogueInfo：index 0 用自定义 name，正数取我方第 N 人，负数取敌方第 |N| 人。
+     * index 0 且 name 为空时用「——」占位（原版是旁白，不显示名字）。
+     */
+    const speakerOf = (line: { index: number; name: string }) => {
+      if (line.index > 0) return units.filter((u) => u.side === "player")[line.index - 1]?.name ?? line.name;
+      if (line.index < 0) return units.filter((u) => u.side === "enemy")[Math.abs(line.index) - 1]?.name ?? line.name;
+      return line.name;
+    };
+
+    const showBattleLine = async (line: { index: number; name: string; text: string }) => {
+      const done = new Promise<void>((resolve) => { battleLineResolve.current = resolve; });
+      mutate((prev) => prev.battle
+        ? { ...prev, battle: { ...prev.battle, dialog: { name: speakerOf(line) || "——", text: line.text } } }
+        : prev);
+      await done;
+      mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, dialog: null } } : prev);
+      await sleep(60);
+    };
+
+    /** 已由 BattleEndDynamicScript 强制给出的结果码；非 null 时不走胜负结算。 */
+    let forced: number | null = null;
+
+    /** 原版 BattleSystem.ExecuteEvents：按 type + turn 取出脚本，逐条执行。 */
+    const runConditionEvents = async (when: string, turn: number) => {
+      if (!extra) return;
+      for (const ev of extra.events) {
+        if (ev.when !== when) continue;
+        if ((when === "turnStart" || when === "turnEnd") && ev.turn !== turn) continue;
+        for (const sc of ev.scripts) {
+          if (forced !== null) return;
+          if (sc.kind === "talk") {
+            for (const line of sc.lines ?? []) if (line.text) await showBattleLine(line);
+          } else if (sc.kind === "dead") {
+            const ids = sc.ids ?? [];
+            if (!ids.length) continue;
+            const d = dataRef.current;
+            let hit = false;
+            for (const u of units) {
+              const cid = d?.characters.get(u.name)?.id;
+              if (cid != null && ids.includes(cid) && u.hp > 0) {
+                Object.assign(u, hpAfter(u, 0));
+                hit = true;
+              }
+            }
+            if (hit) {
+              updateUnits(units);
+              await sleep(300);
+            }
+          } else if (sc.kind === "end") {
+            forced = sc.type ?? 100;
+            return;
+          }
+        }
+      }
+    };
+
+    /**
+     * 原版 SceneManager.TransitionFromBattle：结果码不作 0 时回原场景（Lua 的 Battle() 拿到该值），
+     * 不播胜败结算卡。`failedKeepScene` 的战败还要把阵亡者 HP 置 1（原版 DeadCharacters.Hp = 1）。
+     */
+    const endForcedBattle = async (result: number) => {
+      const keepHp = result === 100 && !!extra?.failedKeepScene;
+      const partyAfter = snapRef.current.party
+        .map((m) => {
+          const u = units.find((x) => x.side === "player" && x.name === m.name);
+          if (!u) return m;
+          return { ...m, hp: u.hp, maxHp: u.maxHp, dead: u.hp <= 0 };
+        })
+        .map((m) => (keepHp && m.dead ? { ...m, hp: 1, dead: false } : m));
+      mutate((prev) => ({ ...prev, party: partyAfter, battle: null, screen: "field", gameoverReason: "", toast: "" }));
+      await sleep(360);
+      locked.current = false;
+      finishBattle(result);
+      return result;
+    };
+
 
     const unitIndex = (u: BattleUnit) => {
       const n = Number(u.key.slice(1));
@@ -2147,8 +2252,15 @@ export default function KongmingGame({
     };
 
 
+    // 原版 BattleStart：打完「××出现了」后跑 Start 脚本；脚本给了 BattleEnd 就直接收场。
+    await runConditionEvents("start", -1);
+    if (forced !== null) return await endForcedBattle(forced);
+
     while (!finished) {
       round;
+      // 原版 BattleSystem.Executing：Turn++ 后先跑 TurnStart 脚本。
+      await runConditionEvents("turnStart", round);
+      if (forced !== null) break;
       const commands = new Map<string, BattleAction>();
       let retreatAttempted = false;
       for (const u of units) u.defending = false;
@@ -2349,15 +2461,23 @@ export default function KongmingGame({
           break;
         }
       }
+      // 原版 TurnEnd 在行动结算之后、下一回合之前执行；即使本回合已全灭也要跑
+      // （2-神秘将军 就是靠第 1 回合的 TurnEnd 让颜良战强制撤退）。
+      await runConditionEvents("turnEnd", round);
+      if (forced !== null) break;
       if (finished) break;
       round++;
       for (const u of units) u.defending = false;
       updateUnits(units);
     }
 
+    if (forced !== null) return await endForcedBattle(forced);
+
     const win = units.some((u) => u.side === "player" && u.hp > 0) && !units.some((u) => u.side === "enemy" && u.hp > 0);
     const won = !fled && win;
     const escaped = fled;
+    // 原版 isFailedNotBackToTitle：剧情战战败不改标题，结果码给 100 并回原场景。
+    if (!won && !escaped && extra?.failedKeepScene) return await endForcedBattle(100);
     gameAudio.play(escaped ? "flee" : won ? "win" : "lose");
     const partyAfter = snapRef.current.party.map((m) => {
       const u = units.find((x) => x.side === "player" && x.name === m.name);
@@ -2589,6 +2709,7 @@ export default function KongmingGame({
         previousLevel: s.previousLevel,
         chapter: s.chapter,
         chapterName: chapterName(s.chapter),
+        party: s.party.map((m) => ({ name: m.name, id: m.id, hp: m.hp, maxHp: m.maxHp, dead: m.dead })),
         x: s.x,
         y: s.y,
         locked: locked.current,
@@ -2603,6 +2724,12 @@ export default function KongmingGame({
             }))
           : [],
         boat: (s as { boat?: unknown }).boat ?? null,
+        battle: s.battle ? {
+          round: s.battle.round,
+          dialog: s.battle.dialog ?? null,
+          outcome: s.battle.outcome?.kind ?? null,
+          log: s.battle.log.slice(0, 3),
+        } : null,
         events: (scene?.events ?? [])
           .filter((e) => e.when === 3 || e.when === 1)
           .map((e) => ({
@@ -3999,6 +4126,11 @@ export default function KongmingGame({
         }
         return;
       }
+      // 原版战斗内剧情对白：只等确认键，不接受方向键/指令。
+      if (b.dialog) {
+        if (key === "KeyJ" || key === "KeyK" || key === "Enter" || key === "Space") continueBattleDialog();
+        return;
+      }
       if (!b.pending) return;
       const enemies = b.units.filter((u) => u.side === "enemy" && u.hp > 0);
       const allies = b.units.filter((u) => u.side === "player" && u.hp > 0);
@@ -4283,7 +4415,7 @@ export default function KongmingGame({
       else if (key === "KeyJ") void interact();
       else if (key === "KeyK") openPanel("root");
     }
-  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, buyShopItem, changeFormation, closeCouponVendor, closePanel, closeShop, continueBattleOutcome, currentData, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, saveGame, startNewGame, toast, useInventoryItem, useSkillInfo, interact]);
+  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, buyShopItem, changeFormation, closeCouponVendor, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, saveGame, startNewGame, toast, useInventoryItem, useSkillInfo, interact]);
 
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
@@ -5103,6 +5235,12 @@ export default function KongmingGame({
               <div className={`${styles.battleDialogBox} ${battle.menu === "skill" ? styles.battleDialogTall : ""}`}>
                 {battle.intro ? (
                   <p className={styles.battleIntroText}>{battle.log[0]}</p>
+                ) : battle.dialog ? (
+                  <div className={styles.battleStoryLine} onPointerDown={continueBattleDialog}>
+                    {battle.dialog.name !== "——" && <b>{battle.dialog.name}</b>}
+                    <p>{battle.dialog.text}</p>
+                    <small>J / 点击 继续</small>
+                  </div>
                 ) : battle.menu === "command" ? (
                   <div className={styles.battleCommandGrid}>
                     {battleCommands.map((label, i) => (

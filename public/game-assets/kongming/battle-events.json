@@ -1,0 +1,3612 @@
+{
+ "1-杀车胄后曹操战": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "车胄是我的亲信，今日我要亲自出马。"
+       },
+       {
+        "index": 0,
+        "name": "陈登",
+        "our": true,
+        "text": "曹操亲自出马，看来徐州是保不住了。我们还是撤退，去投奔袁绍才是上策。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 100
+ },
+ "1-纪灵战": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "杀，杀出条血路！"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "2-乐进战": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "",
+        "our": true,
+        "text": "颜良所过之处，势如破竹、血流成河，曹兵闻风丧胆、溃不成军。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "2-周仓战": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "汉军很少到这里来， 拿出勇气来干吧！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "真，真厉害，肯定是有名的武将。\n敢问将军大名？"
+       },
+       {
+        "index": 0,
+        "name": "关羽",
+        "our": true,
+        "text": "关羽，关云长！"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "是在白马坡杀颜良诛文丑的关羽？"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "久慕将军，今日幸会，愿将军不弃收为步卒。"
+       }
+      ]
+     },
+     {
+      "class": "BattleAddItemsDynamicScript",
+      "kind": "unknown"
+     },
+     {
+      "class": "BattleAddRoleDynamicScript",
+      "kind": "unknown"
+     },
+     {
+      "kind": "end",
+      "type": 1
+     }
+    ],
+    "turn": 1,
+    "when": "turnEnd"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "2-夏侯惇战": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "关羽休走！汝于路杀人，又斩吾部将，无礼太甚！"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "我特来擒你，献与曹丞相发落。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "士兵",
+        "our": true,
+        "text": "这有曹丞相的亲笔公文，令所有关口一律放行。"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "我只活捉他去见丞相，待丞相自放他。"
+       }
+      ]
+     }
+    ],
+    "turn": 2,
+    "when": "turnStart"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "张辽",
+        "our": true,
+        "text": "奉曹丞相旨意，云长所到之处，均须放行！否则，就是违抗曹丞相旨意。"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "夏侯惇退去。"
+       },
+       {
+        "index": 0,
+        "name": "关羽",
+        "our": true,
+        "text": "曹丞相的心意我谢了，杀了他重将，请代我谢罪。"
+       }
+      ]
+     },
+     {
+      "kind": "end",
+      "type": 1
+     }
+    ],
+    "turn": 2,
+    "when": "turnEnd"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "2-孔秀战": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "有曹丞相的公文吗？\n没有就不能通行。"
+       },
+       {
+        "index": 0,
+        "name": "关羽",
+        "our": true,
+        "text": "曹丞相已准我离开。"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "我们并未接到将令。"
+       },
+       {
+        "index": 0,
+        "name": "关羽",
+        "our": true,
+        "text": "若如此，只能动武了。"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "呸！\n休想吓我，等闲之辈，拿命来吧！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "2-张飞战": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "叛徒关羽，你小子投降了曹操，又来骗我。我今日与你拼了！"
+       },
+       {
+        "index": 0,
+        "name": "关羽",
+        "our": true,
+        "text": "三弟，休要鲁莽！"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "我虽鲁莽，你却休想骗我。"
+       },
+       {
+        "index": 0,
+        "name": "",
+        "our": true,
+        "text": "...... ......"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "远处尘埃处，正是曹军人马。\n你若有心，快去斩了来将。"
+       },
+       {
+        "index": 0,
+        "name": "关羽",
+        "our": true,
+        "text": "好！贤弟看我斩此来将，以表真心。"
+       }
+      ]
+     },
+     {
+      "kind": "end",
+      "type": 1
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "2-没杀蔡阳张飞战": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "还不去斩了曹军来将？"
+       }
+      ]
+     },
+     {
+      "kind": "end",
+      "type": 100
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "2-王植战": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "",
+        "our": false,
+        "text": "驿馆周围火起，四周变成火海。"
+       }
+      ]
+     },
+     {
+      "class": "TurnEndSkillDynamicScript",
+      "kind": "unknown"
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "2-神秘将军": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "ids": [],
+      "kind": "dead"
+     },
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "刘备",
+        "our": true,
+        "text": "此人甚为勇猛，难以抵挡。\n若不撤退，会全军覆没。\n撤！"
+       }
+      ]
+     },
+     {
+      "kind": "end",
+      "type": 100
+     }
+    ],
+    "turn": 1,
+    "when": "turnEnd"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "2-神秘将军诛文丑": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "文丑",
+        "our": true,
+        "text": "没有什么可怕的。\n"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "放马过来，吃我一刀！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "ids": [],
+      "kind": "dead"
+     },
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "刘备",
+        "our": true,
+        "text": "文丑和颜良一样也被斩于马下了。\n守不住了！\n快撤退！"
+       }
+      ]
+     },
+     {
+      "kind": "end",
+      "type": 100
+     }
+    ],
+    "turn": 2,
+    "when": "turnStart"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "2-秦琪战": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "吾乃秦琪，你是何人？"
+       },
+       {
+        "index": 0,
+        "name": "关羽",
+        "our": true,
+        "text": "关羽，关云长！汝知吾一路斩杀拦截者乎？"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "你只杀得无名下将，敢杀我吗？"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "2-蔡阳战": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "关羽，还我外甥秦琪的命来！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "2-郭图战": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "你这不讲信用的大耳贼！\n"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "今若放你，倘他日得势，必加害于我袁绍主公。"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "休得溜走！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "2-韩福战": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "休想过我关口！"
+       },
+       {
+        "index": 0,
+        "name": "关羽",
+        "our": true,
+        "text": "不想要你的脑袋了吗？"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "少废话，拿命来吧！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "2-魏续战": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "",
+        "our": true,
+        "text": "颜良所过之处，势如破竹、血流成河，曹兵闻风丧胆、溃不成军。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "4-曹仁战-博望坡": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "class": "TurnEndSkillDynamicScript",
+      "kind": "unknown"
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": []
+     },
+     {
+      "class": "BattleChangeTerrainDynamicScript",
+      "kind": "unknown"
+     },
+     {
+      "class": "BattleAddBattleTeamDynamicScript",
+      "kind": "unknown"
+     }
+    ],
+    "turn": 2,
+    "when": "turnStart"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "张飞",
+        "our": true,
+        "text": "张飞，张翼德在此！"
+       }
+      ]
+     },
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "关平",
+        "our": true,
+        "text": "关平、周仓全力相助！"
+       }
+      ]
+     }
+    ],
+    "turn": 3,
+    "when": "turnStart"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "损失了十万人马，快撤！"
+       }
+      ]
+     }
+    ],
+    "turn": 4,
+    "when": "turnStart"
+   },
+   {
+    "scripts": [],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "4-蔡中战-荆州": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "想要船就来呀！就凭他们的兵力，能打得过我们兄弟吗？"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "不能就这样眼睁睁看着他们用船。把船全都给我烧了！"
+       },
+       {
+        "index": 0,
+        "name": "",
+        "our": true,
+        "text": "荆州的船均被烧毁。然而，刘备军还是找到了一条船。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "4-蔡勋战-荆州": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "什么？寻找东吴的鲁肃！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "跑到这儿来找鲁肃？一群笨蛋！"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "4-蔡瑁战-襄阳": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "孔明，久违了。我现在是曹军的水军大都督，你们快来送死吧！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "呸！混蛋！我在这个时候被杀，真是......"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "4-赤壁之战": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "哼！不过十万，今日我百万曹军要将你踏碎！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "4-赤壁之战-关羽": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 1,
+        "name": "关羽",
+        "our": true,
+        "text": "丞相，久违了。"
+       },
+       {
+        "index": -1,
+        "name": "曹操",
+        "our": false,
+        "text": "既到此处，只得決一死战！"
+       },
+       {
+        "index": 0,
+        "name": "",
+        "our": true,
+        "text": "众将人纵然不怯，马力已乏，安能复战。"
+       },
+       {
+        "index": -2,
+        "name": "",
+        "our": false,
+        "text": "某素知云长傲上而不忍下，欺强而不凌弱。丞相旧日有恩于彼，今只亲自告之，可脱此难。"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "今吾兵败势危，到此无路，望将军以昔日之情为重。"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "昔日关某虽蒙丞相厚恩，然已斩颜良，诛文丑以奉报矣。今日之事，岂敢以私废公。"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "五关斩将之时还能记否？将军深明春秋，岂不知大丈夫当以信义为重乎！"
+       }
+      ]
+     },
+     {
+      "kind": "end",
+      "type": 100
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": true,
+  "thirds": 1,
+  "withDrawnRate": 0
+ },
+ "4-赤壁之战-吴": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "伙计们，活捉曹操！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "快！快逃\r！！！\n将船靠岸！"
+       }
+      ]
+     },
+     {
+      "kind": "end",
+      "type": 100
+     }
+    ],
+    "turn": 1,
+    "when": "turnEnd"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": true,
+  "thirds": 5,
+  "withDrawnRate": 0
+ },
+ "4-赤壁之战-张飞": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "嗨！别跑！！！"
+       },
+       {
+        "index": -2,
+        "name": "",
+        "our": false,
+        "text": "挡住！挡住！"
+       }
+      ]
+     },
+     {
+      "kind": "end",
+      "type": 100
+     }
+    ],
+    "turn": 2,
+    "when": "turnEnd"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": true,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "4-赤壁之战-赵云": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "还是敌不过，全军撤退！"
+       }
+      ]
+     },
+     {
+      "kind": "end",
+      "type": 100
+     }
+    ],
+    "turn": 1,
+    "when": "turnEnd"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": true,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "5-关羽单挑黄忠-长沙": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "关羽且住，太守鸣金不得不撤，下次再战。"
+       }
+      ]
+     },
+     {
+      "kind": "end",
+      "type": 1
+     }
+    ],
+    "turn": 2,
+    "when": "turnEnd"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": true,
+  "thirds": 1,
+  "withDrawnRate": 0
+ },
+ "5-关羽引吕布出来-樊城": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "关羽，哪里逃！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "吕布，你已中了我家军师之计，樊城已被我军攻下了。"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "什么......\n快撤兵，夺回樊城！"
+       }
+      ]
+     },
+     {
+      "kind": "end",
+      "type": 100
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": true,
+  "thirds": 1,
+  "withDrawnRate": 0
+ },
+ "5-刘度-零陵": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "我只为曹丞相效力，把刘备军给我赶走！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "5-吕布-桂阳": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "我吕布焉能久居人下，凭手中方天戟打遍天下无敌手。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "ⴀ",
+        "our": false,
+        "text": "不愧是刘备军，来日再战。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "5-吕布-零陵大寨": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "我等已无退路，与他们拼啦！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "ⴀ",
+        "our": false,
+        "text": "撤向零陵城！"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "5-吕布三战-樊城": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "刘备军果然强大，改日再会。撤退！"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   },
+   {
+    "scripts": [
+     {
+      "class": "BattleBufferDynamicScript",
+      "kind": "unknown"
+     },
+     {
+      "class": "BattleAddPlayerTeamDynamicScript",
+      "kind": "unknown"
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "关羽",
+        "our": true,
+        "text": "关羽，关云长请战。\n吕布，拿命来！"
+       }
+      ]
+     },
+     {
+      "class": "BattleRoleStatusDynamicScript",
+      "kind": "unknown"
+     }
+    ],
+    "turn": 2,
+    "when": "turnStart"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "5-吕布二次-樊城": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "不接受教训，又来啦呀！这次你逃不了啦！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "刘备军果然强大，改日再会。撤退！"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "5-吕布战曹仁-樊城": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "哈哈哈！曹仁，你让樊城空虚，也太疏忽了。从现在起，这座城就是我的啦！\n"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "吕布居然还活着，但你们这些散兵游卒成不了气候。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "啊！吕布如此厉害，伙计们向都城撤！"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": true,
+  "thirds": 5,
+  "withDrawnRate": 0
+ },
+ "5-吕布终战-零陵": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "ⴀ",
+        "our": false,
+        "text": "呀！汝等碍吾取天下，必先杀汝等。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "",
+        "our": true,
+        "text": "号称天下无敌的猛将吕布就这样倒下。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "5-吕布首次-樊城": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "向我吕布挑战，一群不知死活的家伙。死了后悔去吧！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "军师，吕布果然厉害，我们还是暂时撤退。"
+       }
+      ]
+     }
+    ],
+    "turn": 2,
+    "when": "turnStart"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 100
+ },
+ "5-夏侯惇没兵符-襄阳": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "哈哈！就凭你们还能攻下这座城。回去歇着吧！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 100
+ },
+ "5-曹仁-南郡": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "刘备军吗？曹丞相托付的荆州不能落在你们手里。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "嗯，暂时撤退！到樊城再扭转败势。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "5-曹仁-没打败夏侯惇和陈矫": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "汝等随刘备，如孤魂随鬼耳。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "嗯，暂时撤退，到樊城再扭转败势。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 100
+ },
+ "5-曹昂没兵符-夷陵": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "哈哈！就凭你们还能攻下这座城，回去歇着吧！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 100
+ },
+ "5-赵范-桂阳": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "class": "BattleRoleStatusDynamicScript",
+      "kind": "unknown"
+     },
+     {
+      "class": "BattleBufferDynamicScript",
+      "kind": "unknown"
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "",
+        "our": true,
+        "text": "吕布转眼之间砍倒了三人"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": true,
+  "thirds": 2,
+  "withDrawnRate": 0
+ },
+ "5-邢道荣-零陵大寨": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "犯我零陵边界者，決不能饶恕。\n伙计们，沖啊！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "抵挡不住了，先向零陵撤退，再想办法扭转败局。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "5-金旋-武陵": {
+  "events": [
+   {
+    "scripts": [],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "5-陈矫-荆州": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "尔等乌合之众，想夺我荆州。妄想！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "5-韩玄-长沙": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "刘备军果然厉害，但吾不愿束手就擒。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "5-鲍隆-桂阳": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "",
+        "our": true,
+        "text": "陈应、鲍隆逃回城里。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-冷苞-涪水寨": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "什么时候归来途中来看看我。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-刘巴放火-巴关": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "哈哈！中计了，刘备军被火包围了，死路一条了。"
+       }
+      ]
+     },
+     {
+      "class": "TurnEndSkillDynamicScript",
+      "kind": "unknown"
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-刘巴放火失败-巴关": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "我们的计策失败了吗？要是这样就只有決一死战了。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-刘巴首次-巴关": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "汝等插翅难逃！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "刘备军如此厉害，暂时撤退。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-刘璋-成都": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "西蜀是我的決不能给你等！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-张任-涪水": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "晚啦！死了心吧！"
+       }
+      ]
+     },
+     {
+      "class": "TurnEndSkillDynamicScript",
+      "kind": "unknown"
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "class": "BattleAddBattleTeamDynamicScript",
+      "kind": "unknown"
+     },
+     {
+      "class": "BattleChangeTerrainDynamicScript",
+      "kind": "unknown"
+     }
+    ],
+    "turn": 2,
+    "when": "turnStart"
+   },
+   {
+    "scripts": [],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-张任-绵竹关": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "不能败在这里！全军沖锋！"
+       }
+      ]
+     },
+     {
+      "class": "TurnEndSkillDynamicScript",
+      "kind": "unknown"
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-张任-落凤坡": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "",
+        "our": true,
+        "text": "突然出现了刘璋的军队。"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "等你们多时了！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "ids": [],
+      "kind": "dead"
+     },
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "",
+        "our": true,
+        "text": "流箭射中庞统的胸膛"
+       },
+       {
+        "index": 0,
+        "name": "庞统",
+        "our": true,
+        "text": "大丈夫生于乱世，当提三尺利剑，立不朽之功。\r\n"
+       },
+       {
+        "index": 0,
+        "name": "庞统",
+        "our": true,
+        "text": "今壮志未酬身先死，惜哉！恨哉！"
+       },
+       {
+        "index": 0,
+        "name": "张飞",
+        "our": true,
+        "text": "退回涪水城！"
+       }
+      ]
+     },
+     {
+      "kind": "end",
+      "type": 100
+     }
+    ],
+    "turn": 2,
+    "when": "turnStart"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-张任-雒城": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "追上来了吗？要在这里一雪绵竹关之耻辱。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-张任单挑-金雁桥": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "如此......西蜀就要落入刘备手中了\r......"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": true,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-张鲁未进城-汉中": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "休想从吾手中夺走汉中城！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-张鲁进城-汉中": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "汝等进得，出不得！"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-杨昂-阳平关": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "由此开始为汉中之地，你等不能通行。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-杨柏-南郑关": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "汝等決难过此关。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-王伉-建宁军粮库": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "为......为什么这里也有刘备军。\n伙计们，沖过去！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-董和-越隽": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "我越隽城固若金汤，汝等休想攻下。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 100
+ },
+ "6-雷同-建宁": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "呀！休想破我的固守之策。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "6-霍峻-巴城": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "来得正好！等候多时了，再往前去就没命了。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-司马师-街亭前": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "休得逞强，你的性命已捏在我手心里。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 100
+ },
+ "7-司马懿-街亭前": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "你们已经中了我的计，快投降吧！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 100
+ },
+ "7-司马昭-街亭前": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "哪里逃？"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 100
+ },
+ "7-夏侯尚-阳平关": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "快！打垮刘备军，进攻葭萌关。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-夏侯楙 夏侯德": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "反国之贼，安敢来攻我城池。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-夏侯楙 姜维": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "今日乃汝等之死期。"
+       },
+       {
+        "index": 0,
+        "name": "",
+        "our": true,
+        "text": "姜维夏候惇从右袭来。\n左翼又出现了敌将陈嬉和高览。"
+       }
+      ]
+     },
+     {
+      "class": "BattleChangeTerrainDynamicScript",
+      "kind": "unknown"
+     },
+     {
+      "kind": "end",
+      "type": 100
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "class": "TurnEndSkillDynamicScript",
+      "kind": "unknown"
+     }
+    ],
+    "turn": 0,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-夏侯楙-关卡": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "谁敢犯我魏国边境！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "如此厉害，快撤！"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-夏侯渊-汉中": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "汉中城已被吾攻占，汝等休想夺回！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-姜维-安定城前": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "汝等休得伤害我母！"
+       },
+       {
+        "index": 0,
+        "name": "诸葛亮",
+        "our": true,
+        "text": "姜维，吾已请华佗治好令堂之病。\r"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "休得胡言！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "撤！杀出条血路。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-张辽终战-渡口": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "吾朝危矣！"
+       },
+       {
+        "index": 0,
+        "name": "",
+        "our": true,
+        "text": "一代名将张辽终于倒下了。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-张郃-街亭前": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "汉军中了司马军师之计，乘机消灭他们。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 100
+ },
+ "7-张顗-南郑关": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "汝等休得向前一步。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-徐晃-街亭前": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "敌人士气浮动，别错过这个机会！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 100
+ },
+ "7-曹休-南安": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "此城固若金汤，教汝等有来无回。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-曹彰-斜谷关": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "斜谷地处战略要沖，汝等休想得到。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-曹操-鲁城": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "想当年孤曾与汝之主公刘备青梅煮酒论英雄，但人各有志，两雄不可并立。"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "最终能统一天下者，还是我曹操曹孟德！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "撤！撤至葫芦谷。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 100
+ },
+ "7-曹操再战-鲁城": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "来多少次都一样，汝等非吾之对手。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "撤！\r撤至葫芦谷。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-曹操终战-葫芦谷": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "刘备军中了我的火攻计，放箭！\r\n"
+       },
+       {
+        "index": 0,
+        "name": "",
+        "our": true,
+        "text": "随着喊声万箭齐发，转瞬间，葫芦谷成了一片火海。"
+       }
+      ]
+     },
+     {
+      "class": "BattleChangeTerrainDynamicScript",
+      "kind": "unknown"
+     },
+     {
+      "class": "TurnEndSkillDynamicScript",
+      "kind": "unknown"
+     },
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "孤纵横天下三十余年，群雄皆灭。只有刘备成心腹大患，长子曹丕即位后，卿等宜辅佐之。"
+       },
+       {
+        "index": 0,
+        "name": "",
+        "our": true,
+        "text": "\r曹操嘱毕，长叹一声，泪如雨下，气绝而死，寿六十六岁。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-曹真-街亭": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "汝等休想再前进一步。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "奇耻大辱，来日定报。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-曹真二战-街亭": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "此次定要雪耻。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-曹纯-安定": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "此城固若金汤，教汝等有来无回。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-王朗-街亭前": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "留下汝之项上首级！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "唉，撤回城寨！"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-荀彧-祁山关": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "吾要将汝等一网打尽。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "你们等着，前面有好戏看。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "7-郝昭-陈仓": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "来者何人？敢犯吾境！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "8-司马师-最终第三关": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "诸葛孔明，吾弟让汝一阵。吾却要杀得尔等片甲不留。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "险些丧命。撤！撤回到父亲那里再扭转败局。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "8-司马师终战-洛阳": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "我们兄弟二人联手与汝決一死战！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "吾等输掉此阵，只好请父皇亲自出马。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "8-司马懿-五丈原 破落雷": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": 0,
+        "name": "诸葛亮",
+        "our": true,
+        "text": "孔明在此！司马懿，汝中计矣。\r"
+       },
+       {
+        "index": 0,
+        "name": "",
+        "our": true,
+        "text": "四周燃起熊熊大火。\n司马懿的军队刹那间被烈火包围了。"
+       }
+      ]
+     },
+     {
+      "class": "BattleChangeTerrainDynamicScript",
+      "kind": "unknown"
+     },
+     {
+      "class": "TurnEndSkillDynamicScript",
+      "kind": "unknown"
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "8-司马懿-五丈原 落雷": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "败军之将，不知羞耻。此次定教汝有去无回。"
+       }
+      ]
+     },
+     {
+      "class": "PoLuoLeiDynamicScript",
+      "kind": "unknown"
+     },
+     {
+      "kind": "end",
+      "type": 100
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "8-司马懿终战-洛阳": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "诸葛亮",
+        "our": false,
+        "text": "诸葛亮，汝乃朕平定天下之心腹大患。"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "汝不来，朕亦要讨之。"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "今汝自来送死，朕愿成全汝之美意！"
+       }
+      ]
+     },
+     {
+      "class": "BattleBufferDynamicScript",
+      "kind": "unknown"
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "-1",
+        "our": false,
+        "text": "吾统兵数十年，攻无不克，战无不取。然今败于孔明之手，此乃天意，非吾之过也。"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "吾一统天下之雄心如今毁于一旦，惜哉！痛哉！呜乎哀哉！"
+       },
+       {
+        "index": 0,
+        "name": "",
+        "our": true,
+        "text": "司马懿言迄而亡。"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "8-司马昭-最终第二关": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "诸葛孔明，今日吾要煞住汝等嚣张气焰。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "刘备军果真厉害。\n撤！\r向洛阳撤退！"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "8-张辽-长安": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "吾乃征西将军张辽，今定与汝決一死战！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "8-曹丕-五丈原": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "魏国的精锐之师全在此。汝败局已定，全军出击！"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "哎？怎么司马懿为何不受君命？\r"
+       },
+       {
+        "index": -2,
+        "name": "-2",
+        "our": false,
+        "text": "曹丕，如今汝父曹操已死，吾可以大展鸿图了。魏军现已被我掌握，江山易主，此其时矣。"
+       },
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "你......"
+       },
+       {
+        "index": -2,
+        "name": "",
+        "our": false,
+        "text": "司马懿仰天大笑。"
+       }
+      ]
+     },
+     {
+      "class": "BattleThunderDynamicScript",
+      "kind": "unknown"
+     },
+     {
+      "kind": "end",
+      "type": 100
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "8-曹丕-渭水关": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "汝等与孤有杀父之仇。\n来！決一死战！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   },
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "回去重整旗鼓再来。撤！"
+       }
+      ]
+     }
+    ],
+    "turn": 1,
+    "when": "end"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "8-董衡-最终第一关": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "诸葛孔明，汝今必败无疑！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "8-贾诩-葫芦谷": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "等着你们呢，刘备军！去死吧！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "战斗测试": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "class": "BattleBufferDynamicScript",
+      "kind": "unknown"
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ }
+}

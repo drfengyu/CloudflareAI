@@ -102,6 +102,38 @@ export interface BattleData {
   scripts: string[];
 }
 
+/** 原版 BattleDialogueInfo：index 0 用 name，正数我方第 N 人，负数敌方第 |N| 人。 */
+export interface BattleLine {
+  index: number;
+  our: boolean;
+  name: string;
+  text: string;
+}
+
+/** 原版 BattleInfo.conditionEvents -> scripts 里的单个 DynamicScript。 */
+export interface BattleEventScript {
+  kind: "talk" | "dead" | "end" | string;
+  lines?: BattleLine[];
+  ids?: number[];
+  type?: number;
+  class?: string;
+}
+
+export interface BattleEvent {
+  when: "start" | "end" | "turnStart" | "turnEnd" | string;
+  turn: number;
+  scripts: BattleEventScript[];
+}
+
+/** 战斗附加信息（原版 BattleInfo 的 conditionEvents / 战败处理字段）。 */
+export interface BattleExtra {
+  failedKeepScene: boolean;
+  tempTeam: boolean;
+  thirds: number;
+  withDrawnRate: number;
+  events: BattleEvent[];
+}
+
 export interface FormationData {
   id: number;
   name: string;
@@ -245,6 +277,7 @@ export interface GameData {
   skills: Map<string, SkillData>;
   formations: Map<string, FormationData>;
   battles: Map<string, BattleData>;
+  battleEvents: Map<string, BattleExtra>;
   scenesByName: Map<string, Scene[]>;
   hpLevels: Map<string, HpLevelData>;
   enemySkills: Map<string, EnemySkillData>;
@@ -255,11 +288,14 @@ let cached: Promise<GameData> | null = null;
 export function loadGameData(): Promise<GameData> {
   if (cached) return cached;
   cached = (async () => {
-    const [content, sceneList, lua, palettesRaw] = await Promise.all([
+    const [content, sceneList, lua, palettesRaw, battleEventsRaw] = await Promise.all([
       fetch("/game-assets/kongming/content.json").then((r) => r.json() as Promise<Content>),
       fetch("/game-assets/kongming/scenes.json").then((r) => r.json() as Promise<Scene[]>),
       fetch("/game-assets/kongming/lua.json").then((r) => r.json() as Promise<Record<string, string>>),
       fetch("/game-assets/kongming/palettes.json").then((r) => r.json() as Promise<Record<string, ModelPalette>>),
+      fetch("/game-assets/kongming/battle-events.json")
+        .then((r) => (r.ok ? r.json() as Promise<Record<string, BattleExtra>> : {}))
+        .catch(() => ({}) as Record<string, BattleExtra>),
     ]);
     const scenes = patchSceneLinks(installCouponRoom(sceneList));
     const palettes = new Map(Object.entries(palettesRaw));
@@ -280,6 +316,7 @@ export function loadGameData(): Promise<GameData> {
     const skills = new Map(content.skills.map((s) => [s.name, s]));
     const formations = new Map(content.formations.map((f) => [f.name, f]));
     const battles = new Map(content.battles.map((b) => [b.name, b]));
+    const battleEvents = new Map<string, BattleExtra>(Object.entries(battleEventsRaw ?? {}));
     const hpLevels = new Map(content.hpLevels.map((h) => [h.name, h]));
     const enemySkills = new Map((content.enemySkills ?? []).map((e) => [e.name, e]));
     const scenesByName = new Map<string, Scene[]>();
@@ -292,7 +329,7 @@ export function loadGameData(): Promise<GameData> {
         scenesByName.set(base, list);
       }
     }
-    return { content, scenes, lua, palettes, characters, equipment, items, skills, formations, battles, scenesByName, hpLevels, enemySkills };
+    return { content, scenes, lua, palettes, characters, equipment, items, skills, formations, battles, battleEvents, scenesByName, hpLevels, enemySkills };
   })();
   return cached;
 }
