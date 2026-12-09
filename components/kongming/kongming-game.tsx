@@ -17,6 +17,7 @@ import {
   loadGameData,
   npcMotionFor,
   npcNameFor,
+  npcPaletteFor,
   npcStartPos,
   npcWalkStripFor,
   shopFaceForProfile,
@@ -1445,7 +1446,7 @@ export default function KongmingGame({
     const initial: Record<string, NpcWalkState> = {};
     for (const event of scene.events) {
       if (!event.id) continue;
-      const motion = npcMotionFor(scene.level, event.id);
+      const motion = npcMotionFor(scene.level, event.id, event.pos);
       if (!motion) continue;
       // 同一个 id 在场景里有多份时，Transform 只有一条，只能各自站在
       // QuestEvent 给的格子上，否则会全部叠到一个点（镇国寺 6 兵士）。
@@ -1478,7 +1479,7 @@ export default function KongmingGame({
         const next = { ...prev };
         for (const event of scene.events) {
           if (!event.id) continue;
-          const motion = npcMotionFor(scene.level, event.id);
+          const motion = npcMotionFor(scene.level, event.id, event.pos);
           if (!motion || motion.speed <= 0 || movementAreaEmpty(motion.area)) continue;
           const key = npcWalkKey(event);
           const state = prev[key];
@@ -1799,7 +1800,7 @@ export default function KongmingGame({
     if (roleId === -1) return { name: leader?.name ?? "刘备", profile: leader?.profile ?? "刘备" };
     if (roleId === -100) return { name: "话外音", profile: null };
     // 空名 NPC（路人/兵士）用 NPC GameObject 上的名字，避免对话框标题空白。
-    const fallbackName = npcNameFor(snapRef.current.scene?.level, ev?.id) ?? null;
+    const fallbackName = npcNameFor(snapRef.current.scene?.level, ev?.id, ev?.pos) ?? null;
     if (ev && roleId >= 0 && roleId < ev.names.length) {
       const role = ev.names[roleId];
       return { name: role.name?.trim() || fallbackName || (leader?.name ?? "刘备"), profile: role.profile ?? null };
@@ -2527,7 +2528,7 @@ export default function KongmingGame({
             visible: eventVisible(e, s.flags, chapterName(s.chapter)),
             pos: p,
             walk: walk ? [walk.x, walk.y] : null,
-            motion: Boolean(npcMotionFor(scene.level, e.id)),
+            motion: Boolean(npcMotionFor(scene.level, e.id, e.pos)),
             dist: Math.round(d * 100) / 100,
             adjacent: (dx <= 1.05 && dy <= 1.05) || d < 1.1,
             shop: isShop,
@@ -2626,7 +2627,7 @@ export default function KongmingGame({
     const source = d.lua[`${ev.id}.lua`];
     if (!source) {
       if (ev.names.length) {
-        const fallbackName = npcNameFor(snapRef.current.scene?.level, ev.id);
+        const fallbackName = npcNameFor(snapRef.current.scene?.level, ev.id, ev.pos);
         await talk(ev.names[0].name?.trim() || fallbackName || "村民", ev.names[0].profile, "……");
       }
       return false;
@@ -3742,20 +3743,7 @@ export default function KongmingGame({
       return walk ? [walk.x, walk.y] as [number, number] : s.eventPos[e.id] ?? npcStartPos(scene.level, e.id) ?? e.pos;
     };
 
-    // 室内外人物都按原版格子站位：正交四格与斜角四格都算贴身，不能因为
-    // 欧氏距离 1.414 把斜着站在 NPC 影子旁的情况判成“没碰到”。
-    const canTalk = (e: SceneEvent) => {
-      const [ax, ay] = at(e);
-      const dx = Math.abs(ax - s.x);
-      const dy = Math.abs(ay - s.y);
-      if (shop?.event === String(e.id)) return dx <= 1.05 && dist(ax, ay, s.x, s.y) < 2.0;
-      return (dx <= 1.05 && dy <= 1.05) || dist(ax, ay, s.x, s.y) < 1.1;
-    };
-    const ev = scene.events
-      .filter((e) => e.when === 2 && e.id && eventVisible(e, s.flags, chapterName(s.chapter)) && !(e.hideAfter && e.names.some((n) => n.name && s.party.some((m) => m.name === n.name))) && canTalk(e))
-      .sort((a, b) => dist(at(a)[0], at(a)[1], s.x, s.y) - dist(at(b)[0], at(b)[1], s.x, s.y))[0];
-    if (ev) { await runEvent(ev); return; }
-
+    // 原版 `TeamMove.ConfirmHandler` 先看脚下格有没有宝箱，再 `FaceToNPC(前方一格)`。
     const chest = scene.chests.find((c) => !s.openedChests[c.id] && dist(c.pos[0], c.pos[1], s.x, s.y) < 0.8);
     if (chest) {
       mutate((prev) => {
@@ -3777,6 +3765,32 @@ export default function KongmingGame({
       await talk(s.party[0]?.name ?? "刘备", s.party[0]?.profile ?? "刘备", `获得 ${pieces.join("，") || "些许物品"}`);
       return;
     }
+
+    // 室内外人物都按原版格子站位：正交四格与斜角四格都算贴身，不能因为
+    // 欧氏距离 1.414 把斜着站在 NPC 影子旁的情况判成“没碰到”。
+    const canTalk = (e: SceneEvent) => {
+      const [ax, ay] = at(e);
+      const dx = Math.abs(ax - s.x);
+      const dy = Math.abs(ay - s.y);
+      if (shop?.event === String(e.id)) return dx <= 1.05 && dist(ax, ay, s.x, s.y) < 2.0;
+      return (dx <= 1.05 && dy <= 1.05) || dist(ax, ay, s.x, s.y) < 1.1;
+    };
+    // 原版 `TileUtility.FaceToNPC(前方格)`：只认正前方一格，且 NPC 正在走
+    // （`nPC.IsMoving`）时不响应。前面的宽松判定留着做兜底，避免触屏走到
+    // 人物旁边但朝向没转过来时按 J 没有反应。
+    const [fx, fy] = Array.isArray(s.dir) && s.dir.length === 2 ? s.dir : [0, -1];
+    const facing = (e: SceneEvent) => {
+      const [ax, ay] = at(e);
+      if (Math.abs(ax - (s.x + fx)) > 0.7 || Math.abs(ay - (s.y + fy)) > 0.7) return false;
+      const walk = npcWalkRef.current[npcWalkKey(e)];
+      return !walk?.move;
+    };
+    const pick = (test: (e: SceneEvent) => boolean) =>
+      scene.events
+        .filter((e) => e.when === 2 && e.id && eventVisible(e, s.flags, chapterName(s.chapter)) && !(e.hideAfter && e.names.some((n) => n.name && s.party.some((m) => m.name === n.name))) && test(e))
+        .sort((a, b) => dist(at(a)[0], at(a)[1], s.x, s.y) - dist(at(b)[0], at(b)[1], s.x, s.y))[0];
+    const ev = pick(facing) ?? pick(canTalk);
+    if (ev) { await runEvent(ev); return; }
 
     const trans = scene.transitions.find((t) => t.when === 2 && dist(t.pos[0], t.pos[1], s.x, s.y) < 1.2);
     if (trans) {
@@ -4651,24 +4665,28 @@ export default function KongmingGame({
                 const profile = e.names[0]?.profile ?? null;
                 // 第二章大量 NPC 在原版 QuestEvent 里是空名，名字写在 NPC
                 // GameObject 上（`NPC(1,-6) 妇女1`），这里补回显示名。
-                const name = e.names[0]?.name?.trim() || npcNameFor(scene?.level, e.id) || "";
+                const name = e.names[0]?.name?.trim() || npcNameFor(scene?.level, e.id, e.pos) || "";
                 const ch = data.characters.get(name) ?? data.characters.get(profile ?? "");
-                const motion = npcMotionFor(scene?.level, e.id);
+                const motion = npcMotionFor(scene?.level, e.id, e.pos);
                 const sprite = spriteForModel(e.model ?? ch?.modelTexture);
                 const strip = npcWalkStripFor(motion) ?? walkStripForModel(ch?.modelTexture ?? e.model);
                 // 船和人物共用 8 帧朝向表（0/1 下、2/3 上、4/5 左、6/7 右），但船是
                 // 2×2 格的 64px 帧，不能塞进 1 格的人物裁剪框，单独走下面的分支。
                 const isBoatNpc = Boolean((strip ?? sprite) && /船/.test(strip ?? sprite ?? ""));
                 const palette: ModelPalette | null =
-                  data.palettes.get(name) ?? data.palettes.get(profile ?? "") ?? data.palettes.get(ch?.name ?? "") ?? null;
+                  npcPaletteFor(scene?.level, e.id, e.pos)
+                  ?? data.palettes.get(name) ?? data.palettes.get(profile ?? "") ?? data.palettes.get(ch?.name ?? "") ?? null;
                 if (!strip && !sprite) return null;
                 // 坐船演出：正在航行的那条船换航向帧并持续划水（横向 4/5、6/7，纵向 0–3）。
                 const boating = Boolean(s.boat?.active && s.boat && Math.hypot(p[0] - s.boat.x, p[1] - s.boat.y) < 0.8);
                 const dir: [number, number] = boating && s.boat
                   ? (s.boat.dirX ? [Math.sign(s.boat.dirX), 0] : [0, Math.sign(s.boat.dirY ?? 0) || 1])
-                  : walk?.dir ?? (motion ? DIR_VECTORS[motion.dirs[0]] ?? [0, -1] : [0, -1] as [number, number]);
+                  : walk?.dir ?? (motion ? DIR_VECTORS[motion.face ?? motion.dirs[0]] ?? [0, -1] : [0, -1] as [number, number]);
                 const moving = Boolean(walk?.move) || boating;
-                const animFrame = frameForDir(dir, moving ? npcClock % 2 : Math.floor(npcClock / 4) % 2);
+                // 原版只有带 `MoveSprites` 且进了漫步循环的 NPC 才会 `RefreshAnim`
+                // 播两帧待机；纯静态摆设一直是 SpriteRenderer 上那一帧，不能让他们
+                // 原地踏步。
+                const animFrame = frameForDir(dir, moving ? npcClock % 2 : walk ? Math.floor(npcClock / 4) % 2 : 0);
                 if (isBoatNpc && strip) {
                   // 渡口的船就是原版场景里那个 64×64 的船 NPC（`strip: "船"`），
                   // 停靠、起航、靠岸都画同一个对象，不再额外叠一只「码头船」。

@@ -3,6 +3,7 @@ import battleSpriteData from "./battle-sprites.json";
 import eventSpawnData from "./event-spawn.json";
 import npcMotionData from "./npc-motion.json";
 import npcNameData from "./npc-names.json";
+import npcPaletteData from "./npc-palette.json";
 import npcPositionData from "./npc-positions.json";
 import shopNpcData from "./shop-npcs.json";
 import { installCouponRoom } from "./coupon-room";
@@ -412,25 +413,60 @@ export interface NpcMotion {
   model?: string;
   /** 通用 NPC 的 8 帧条带名（`npc_walk/<strip>.png`）。 */
   strip?: string;
+  /** 静态 NPC 的朝向（SpriteRenderer 帧尾号 / 2：0 下 1 上 2 左 3 右）。 */
+  face?: number;
+}
+
+/** 同一个事件 id 在场景里可能有多个实例（镇国寺 6 名兵士），键用 `id@格x,格y`。 */
+function instanceKey(eventId: string, pos?: number[] | null) {
+  return pos ? `${eventId}@${pos[0]},${pos[1]}` : null;
 }
 
 export function npcMotionFor(
   level: number | null | undefined,
   eventId: string | null | undefined,
+  pos?: number[] | null,
 ): NpcMotion | null {
   if (level == null || !eventId) return null;
   const table = npcMotionData as unknown as Record<string, Record<string, NpcMotion>>;
-  return table[String(level)]?.[eventId] ?? null;
+  const rows = table[String(level)];
+  if (!rows) return null;
+  const key = instanceKey(eventId, pos);
+  return (key ? rows[key] : null) ?? rows[eventId] ?? null;
 }
 
 /** 原版 NPC GameObject 名尾部的显示名（`NPC(1,-6) 妇女1` → `妇女1`）。 */
 export function npcNameFor(
   level: number | null | undefined,
   eventId: string | null | undefined,
+  pos?: number[] | null,
 ): string | null {
   if (level == null || !eventId) return null;
   const table = npcNameData as unknown as Record<string, Record<string, string>>;
-  return table[String(level)]?.[eventId] ?? null;
+  const rows = table[String(level)];
+  if (!rows) return null;
+  const key = instanceKey(eventId, pos);
+  return (key ? rows[key] : null) ?? rows[eventId] ?? null;
+}
+
+/**
+ * 原版 `NPC.Palette`（`characterData.modelPalette ?? palette`）的三色配色。
+ *
+ * 贴图是黑白遮罩：纯白写 `_FirstColor`、纯黑写 `_SecondColor`。之前网页只按
+ * 人物名去 `palettes.json` 查，路人 / 兵士没有名字就整块不染色，显示成黑白
+ * 剪影；现在按实例导出的配色优先。
+ */
+export function npcPaletteFor(
+  level: number | null | undefined,
+  eventId: string | null | undefined,
+  pos?: number[] | null,
+): ModelPalette | null {
+  if (level == null || !eventId) return null;
+  const table = npcPaletteData as unknown as Record<string, Record<string, ModelPalette>>;
+  const rows = table[String(level)];
+  if (!rows) return null;
+  const key = instanceKey(eventId, pos);
+  return (key ? rows[key] : null) ?? null;
 }
 
 export function npcWalkStripFor(motion: NpcMotion | null): string | null {

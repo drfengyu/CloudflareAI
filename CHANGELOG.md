@@ -1,3 +1,13 @@
+## [0.108.21] - 2026-12-09
+
+### 全章节 NPC 配色、动作与对话判定
+
+- **NPC 衣着颜色按实例还原**：原版 `NPC.Palette` 是 `characterData.modelPalette ?? palette`，每个 NPC 组件上挂一个 `CharacterModelPalette`（一色 / 二色 / 三色），贴图本身是黑白遮罩，纯白写 `_FirstColor`、纯黑写 `_SecondColor`。网页此前只按人物名去 `palettes.json` 查，路人 / 兵士 / 门卫没有名字就整块不染色，显示成黑白剪影。`export_npc_all.py` 新增从 raw 偏移 36（`characterData`）与 64（`palette`）读调色板并按 `id@格` 落到 `npc-palette.json`，前端 `npcPaletteFor(level, id, pos)` 实例优先、名字兜底；青州三名兵士回到「白粉」，张飞「青灰」、赵云「黄蓝」，洛阳的妇女 / 青年 / 老人各自上了色。
+- **全章节都导了一遍**：`npc-motion / npc-positions / npc-names / npc-palette` 由只覆盖 level 11 与第二章扩到 level 0–171，第一、三、四、五、六、七、八章与 40 以后的关卡 NPC 全部有位置、配色与条带；同时把导出脚本的 GameObject / Texture2D 查找改成 path_id 索引与类名缓存，全量重导从数小时压到十几分钟。
+- **交互判定贴回原版 `TeamMove.ConfirmHandler`**：先看脚下格有没有宝箱（`TileUtility.GetMapChest`），再 `FaceToNPC(前方一格)`，而且 NPC 正在走（`IsMoving`）时不响应。网页此前是八向 1.05 格随便哪个方向按 J 都能开口，且可以先对话再开箱；现在正前方一格 + 静止才交谈，宽松判定只做触屏走到人旁边时的兜底，宝箱也恢复成第一优先。
+- **静态 NPC 不再原地踏步**：原版只有带 `MoveSprites` 并进入漫步循环的 NPC 才会 `RefreshAnim` 播两帧待机，纯摆设一直是 SpriteRenderer 上那一帧。网页对静态 NPC 也在按 `npcClock` 切帧，看起来在原地抖；现在没有 `walk` 状态的一律锁第 0 帧。
+- **静态 NPC 朝向取原版帧**：`袁绍_3` 这类 SpriteRenderer 名的尾号就是朝向（0/1 下、2/3 上、4/5 左、6/7 右），导出成 `face` 字段，静态 NPC 不再一律朝下。
+
 ## [0.108.20] - 2026-12-09
 
 ### 第二章 NPC 可画可动可挡与店铺回门
