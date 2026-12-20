@@ -59,9 +59,12 @@ import {
   GACHA_SINGLE_COST,
   GACHA_STAR_WEIGHTS,
   GACHA_TEN_COST,
+  HP_MULT,
   MAX_STAR,
+  SHOP_SELL_RATIO,
   SOUL_SYNTH_COST,
   STAR_UP_COST,
+  WILD_DROP_CHANCE,
   addToBag,
   bagHasRoom,
   clampStar,
@@ -118,7 +121,7 @@ interface Member {
   equipment: Record<number, string | null>;
   skills: string[];
   dead: boolean;
-  /** 星级 1–5：基础属性 = 原版 × 20% × 星级，初始 1★。 */
+  /** 星级 1–5：基础属性 = 原版 × 50%，每升 1 星在当前基础上 +10%，初始 1★。 */
   star?: number;
   /** 每名武将单独的 8 格随身物品栏，同物品累计数量。 */
   bag?: BagSlot[];
@@ -199,6 +202,8 @@ interface BattleUnit {
   priorityTargets?: number[];
   /** 原版 `BattleCharacter.MoveTo(Front)`：选择指令/执行指令时向前迈一格（总攻不动）。 */
   step?: boolean;
+  /** 星级 1–5（敌我通用）：基础属性按此折算，敌方每次战斗随机。 */
+  star?: number;
 }
 
 interface NpcWalkState {
@@ -249,6 +254,8 @@ interface BattleState {
     exp: number;
     level: number;
     learned: string[];
+    /** 野外遭遇战胜利掉落的物品 / 道具名。 */
+    drops?: string[];
   } | null;
 }
 
@@ -473,11 +480,35 @@ function palaceForDefeat(data: GameData | null, scene: Scene | null, chapter: nu
   return palaces[0] ?? null;
 }
 
+/** 野外遭遇战掉落物品 / 道具的价格上限（按 1→8 章递增）。 */
+const WILD_DROP_PRICE_CAP = [400, 1500, 4000, 8000, 15000, 30000, 60000, 200000];
+
+/** 野外遭遇战胜利时按概率掉一件物品或道具（消耗品权重 3、装备权重 1，按章节限价）。 */
+function rollWildDrop(d: GameData, chapter: number): string | null {
+  if (Math.random() >= WILD_DROP_CHANCE) return null;
+  const cap = WILD_DROP_PRICE_CAP[clamp(Math.round(chapter) - 1, 0, WILD_DROP_PRICE_CAP.length - 1)];
+  const pool: { name: string; weight: number }[] = [];
+  for (const it of d.content.items) {
+    if (it.price > 0 && it.price <= cap) pool.push({ name: it.name, weight: 3 });
+  }
+  for (const eq of d.equipment.values()) {
+    if (eq.price > 0 && eq.price <= cap) pool.push({ name: eq.name, weight: 1 });
+  }
+  if (pool.length === 0) return null;
+  const total = pool.reduce((sum, p) => sum + p.weight, 0);
+  let r = Math.random() * total;
+  for (const p of pool) {
+    r -= p.weight;
+    if (r < 0) return p.name;
+  }
+  return pool[pool.length - 1].name;
+}
+
 interface ShopState {
   title: string;
   items: { name: string; price: number; kind: "equipment" | "item" }[];
   cursor: number;
-  /** 商店分「购买 / 出售」两页，A/D 切换；出售页卖的是武将随身物品（原价 75%）。 */
+  /** 商店分「购买 / 出售」两页，A/D 切换；出售页卖的是武将随身物品（原价 30%）。 */
   mode?: "buy" | "sell";
   sellCursor?: number;
   note?: string | null;
@@ -1349,7 +1380,8 @@ export default function KongmingGame({
     const c = d.characters.get(name);
     if (!c) return null;
     const st = clampStar(star);
-    const maxHp = Math.max(1, scaleByStar(hpFor(c, d.hpLevels, level), st));
+    // 兵力先按全局倍率（原版 ×10），再按星级折算基础属性。
+    const maxHp = Math.max(1, scaleByStar(hpFor(c, d.hpLevels, level) * HP_MULT, st));
     const learned = new Set(learnedAtLevel(d.content, level).skills);
     return {
       key: `c${c.id}-${name}`,
@@ -1390,8 +1422,8 @@ export default function KongmingGame({
     const d = dataRef.current;
     if (!d) return m;
     const c = d.characters.get(m.name);
-    // 兵力同样按星级折算：1★ = 原版 20%，每星 +20%。
-    const max = Math.max(1, scaleByStar(hpFor(c, d.hpLevels, level), m.star ?? 1));
+    // 兵力：原版 ×10 后再按星级折算基础属性（1★ 50%，每星在当前基础上 +10%）。
+    const max = Math.max(1, scaleByStar(hpFor(c, d.hpLevels, level) * HP_MULT, m.star ?? 1));
     // 原版 `Character.LevelUp` 只抬高 `MaxHp`，当前 `Hp` 原样保留；
     // 升级不回血，也不会按百分比把残血放大。
     const hp = Math.min(max, Math.max(0, m.hp));
@@ -1415,14 +1447,14 @@ export default function KongmingGame({
     return out;
   }, []);
 
-  /** 基础属性 = 原版 × 星级（1★ 20% … 5★ 100%），装备加成另算不吃星级折扣。 */
+  /** 基础属性 = 原版 × 星级（1★ 50%，每星在当前基础上 +10%），兵力另乘全局 ×10；装备加成另算不吃星级折扣。 */
   const memberCombatStats = useCallback((m: Member, level = m.level) => {
     const d = dataRef.current;
     const c = d?.characters.get(m.name);
     const eq = equipmentStats(m);
     const st = m.star ?? 1;
     return {
-      maxHp: Math.max(1, scaleByStar(hpFor(c, d?.hpLevels ?? new Map(), level), st)),
+      maxHp: Math.max(1, scaleByStar(hpFor(c, d?.hpLevels ?? new Map(), level) * HP_MULT, st)),
       atk: scaleByStar(c?.stats[2] ?? 0, st) + eq.atk,
       def: scaleByStar(c?.stats[3] ?? 0, st) + eq.def,
       str: scaleByStar(c?.stats[4] ?? 60, st) + eq.str,
@@ -2066,6 +2098,7 @@ export default function KongmingGame({
         hitRate: 92,
         critRate: c?.critRate ?? 10,
         critPower: c?.critPower ?? 1.2,
+        star: clampStar(m.star ?? 1),
       };
     });
     const enemies: BattleUnit[] = configEnemies.map((name, index) => {
@@ -2076,7 +2109,11 @@ export default function KongmingGame({
       const chapterHp = hpList.length > 1
         ? hpList[Math.floor(Math.random() * (hpList.length - 1))]
         : (hpList[0] ?? 180);
-      const maxHp = real && real.maxHp >= 0 ? real.maxHp : (real ? chapterHp : Math.max(chapterHp, hpFor(c, d.hpLevels, s.level)));
+      // 敌方部将同样带星级：每场战斗随机 1–5★，基础属性按与武将相同的星级公式折算；
+      // 兵力先按全局倍率（原版 ×10）再乘星级（1★ 50%，每星在当前基础上 +10%）。
+      const star = 1 + Math.floor(Math.random() * MAX_STAR);
+      const baseHp = real && real.maxHp >= 0 ? real.maxHp : (real ? chapterHp : Math.max(chapterHp, hpFor(c, d.hpLevels, s.level)));
+      const maxHp = Math.max(1, scaleByStar(baseHp * HP_MULT, star));
       // 原版敌方谋略不是从角色可学表里挑的：BattleCharacterData.enemySkills 指向
       // EnemySkills 资产（含该敌将的谋略点与火 / 水 / 木 / 回复计策）。没有配表的
       // 杂兵才退回角色自身可学计策里等级最低的几手。
@@ -2084,22 +2121,23 @@ export default function KongmingGame({
       const skillNames = enemySkillSet
         ? enemySkillSet.skills.filter((sk) => d.skills.has(sk))
         : (c?.skills ?? []).filter((sk) => (d.skills.get(sk)?.lv ?? 99) <= 3).slice(0, 4);
-      const str = c?.stats[4] ?? ch?.str ?? 55;
-      const ler = c?.stats[5] ?? ch?.ler ?? 30;
-      const spd = c?.stats[6] ?? ch?.spd ?? 30;
+      const str = scaleByStar(c?.stats[4] ?? ch?.str ?? 55, star);
+      const ler = scaleByStar(c?.stats[5] ?? ch?.ler ?? 30, star);
+      const spd = scaleByStar(c?.stats[6] ?? ch?.spd ?? 30, star);
       return {
         key: `e${index}`,
         side: "enemy",
         name: real?.name ?? (name || "兵士"),
         profile: c?.profile ?? characterName,
         model: real?.model ?? c?.modelTexture ?? null,
+        star,
         hp: maxHp,
         maxHp,
         str,
         ler,
         spd,
-        atk: real && real.atk >= 0 ? real.atk : (c?.stats[2] || ch?.attack || 15),
-        def: real && real.def >= 0 ? real.def : (c?.stats[3] || ch?.defense || 10),
+        atk: scaleByStar(real && real.atk >= 0 ? real.atk : (c?.stats[2] || ch?.attack || 15), star),
+        def: scaleByStar(real && real.def >= 0 ? real.def : (c?.stats[3] || ch?.defense || 10), star),
         mp: enemySkillSet?.maxMp ?? (c?.stats[1] ?? 0),
         weaponBits: c?.weapon ?? 0,
         terrainBits: c?.terrain ?? 0,
@@ -2181,7 +2219,7 @@ export default function KongmingGame({
     });
   }, [mutate, takeItemFromParty]);
 
-  const runBattle = useCallback(async (enemyNames: string[], config?: { money?: number; exp?: number; name?: string }) => {
+  const runBattle = useCallback(async (enemyNames: string[], config?: { money?: number; exp?: number; name?: string; wild?: boolean }) => {
     const s = snapRef.current;
     const battleNames = enemyNames.length ? enemyNames : ["兵士", "兵士"];
     const { players, enemies } = makeBattleUnits(battleNames, s.formation, config?.name);
@@ -2356,7 +2394,8 @@ export default function KongmingGame({
 
     const skillDamage = (attacker: BattleUnit, defender: BattleUnit, sk: SkillData) => {
       if (sk.damageCoef > 0) {
-        const raw = (sk.damageCoef * attacker.ler) / 3200;
+        // 兵力已整体 ×10；普攻公式随攻击者兵力同比放大，计策伤害也同比放大以保持比例。
+        const raw = (sk.damageCoef * attacker.ler * HP_MULT) / 3200;
         return Math.max(1, Math.round(raw * (0.85 + Math.random() * 0.3) * (1 + attacker.hp / Math.max(1, attacker.maxHp))));
       }
       return damageOf(attacker, defender, { crit: false });
@@ -2554,7 +2593,7 @@ export default function KongmingGame({
                   : [units.find((u) => u.key === action.target)].filter(Boolean) as BattleUnit[];
                 await playSpellFx(targets, sk);
                 if (ourSide) {
-                  const heal = Math.max(40, Math.round((sk.damageCoef || 800) * current.ler / 2400));
+                  const heal = Math.max(40 * HP_MULT, Math.round((sk.damageCoef || 800) * current.ler / 2400) * HP_MULT);
                   for (const t of targets) {
                     const amount = Math.min(heal, t.maxHp - t.hp);
                     Object.assign(t, hpAfter(t, sk.resurrect ? t.maxHp : t.hp + heal));
@@ -2578,7 +2617,7 @@ export default function KongmingGame({
             const itemName = action.item;
             const target = units.find((u) => u.key === action.target) ?? units.find((u) => u.side === "player" && u.hp > 0);
             if (target) {
-              const heal = itemName.includes("招魂") ? target.maxHp : 90 + snapRef.current.level * 12;
+              const heal = itemName.includes("招魂") ? target.maxHp : (90 + snapRef.current.level * 12) * HP_MULT;
               Object.assign(target, hpAfter(target, itemName.includes("招魂") ? target.maxHp : target.hp + heal));
               addLog(`${current.name} 使用 ${itemName}，${target.name} 恢复 ${Math.min(heal, target.maxHp)}`);
               consumeInventory(itemName);
@@ -2671,7 +2710,7 @@ export default function KongmingGame({
                 const enemy = units.filter((u) => u.side === "enemy" && u.hp > 0)[0];
                 if (enemy) {
                   await playSpellFx([enemy], sk);
-                  const heal = Math.max(20, Math.round((sk.damageCoef || 800) * current.ler / 2600));
+                  const heal = Math.max(20 * HP_MULT, Math.round((sk.damageCoef || 800) * current.ler / 2600) * HP_MULT);
                   Object.assign(enemy, hpAfter(enemy, enemy.hp + heal));
                   addLog(`${current.name} 使用 ${sk.name}，${enemy.name} 恢复 ${heal}`);
                 }
@@ -2730,11 +2769,25 @@ export default function KongmingGame({
       const updated = recalcHp(m, leveled.level);
       return { ...updated, level: leveled.level, skills: memberSkillsAtLevel(updated, leveled.level) };
     });
+    // 野外遭遇战胜利有概率掉落一件物品 / 道具，直接放进队伍随身物品栏（全队满格则不掉落）。
+    let partyFinal = partyLevel;
+    const drops: string[] = [];
+    if (won && config?.wild) {
+      const d = dataRef.current;
+      const drop = d ? rollWildDrop(d, snapRef.current.chapter) : null;
+      if (drop) {
+        const res = giveItemToParty(partyLevel, drop, 1);
+        if (res.left === 0) {
+          partyFinal = res.party;
+          drops.push(drop);
+        }
+      }
+    }
     const outcomeTitle = config?.name?.replace(/^\d+-/, "") || "遭遇战";
     const ended = new Promise<void>((resolve) => { battleEndResolve.current = resolve; });
     mutate((prev) => ({
       ...prev,
-      party: partyLevel,
+      party: partyFinal,
       level: leveled.level,
       exp: leveled.exp,
       // 原版 TeamManager.LevelTo：升级重算等级上限，再按 MpRatio 抬当前谋略点，
@@ -2753,7 +2806,7 @@ export default function KongmingGame({
         pending: null,
         menu: "command",
         result: won ? "win" : "lose",
-        outcome: { kind: escaped ? "flee" : won ? "win" : "lose", title: outcomeTitle, money: rewardMoney, exp: rewardExp, level: leveled.level, learned },
+        outcome: { kind: escaped ? "flee" : won ? "win" : "lose", title: outcomeTitle, money: rewardMoney, exp: rewardExp, level: leveled.level, learned, drops },
       } : null,
       log: [...prev.log, `${outcomeTitle}${escaped ? "撤退" : won ? "胜利" : "失败"}`].slice(-30),
     }));
@@ -2799,7 +2852,7 @@ export default function KongmingGame({
     locked.current = false;
     finishBattle(result);
     return result;
-  }, [addExp, adviserMaxMpOf, battlePrompt, consumeInventory, finishBattle, loadScene, makeBattleUnits, memberSkillsAtLevel, mutate, recalcHp]);
+  }, [addExp, adviserMaxMpOf, battlePrompt, consumeInventory, finishBattle, giveItemToParty, loadScene, makeBattleUnits, memberSkillsAtLevel, mutate, recalcHp]);
 
   /**
    * 原版 TeamMove.CheckMeetEnemy：每走一格 MeetStep++；超过 30 格后按
@@ -2847,7 +2900,7 @@ export default function KongmingGame({
       if (generic === "兵士" && ch && Math.random() * 100 < (ch.solidRatio ?? 0)) generic = ch.changeTo ?? generic;
       const enemies = [...picked];
       while (enemies.length < count) enemies.push(generic);
-      void runBattle(enemies);
+      void runBattle(enemies, { wild: true });
       return true;
     }
     return false;
@@ -2864,15 +2917,15 @@ export default function KongmingGame({
   useEffect(() => {
     if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return;
     const w = window as unknown as {
-      __kmBattle?: (names: string[], battleName?: string) => void;
+      __kmBattle?: (names: string[], battleName?: string, wild?: boolean) => void;
       __kmTalk?: (name: string, profile: string | null, text: string) => void;
       __kmState?: () => unknown;
       __kmWalkTo?: (x: number, y: number) => Promise<string>;
       __kmNpcs?: () => unknown;
     };
     // battleName 用来拉一场带 `enemyStats` 的剧情战（含敌方谋略点与可摆阵形）。
-    w.__kmBattle = (names, battleName) => {
-      void runBattle(names, battleName ? { name: battleName } : undefined);
+    w.__kmBattle = (names, battleName, wild) => {
+      void runBattle(names, wild ? { wild: true } : battleName ? { name: battleName } : undefined);
     };
     w.__kmTalk = (name, profile, text) => { void talk(name, profile, text); };
     // 场景 NPC 体检：一次列出每个 when=2 事件是否可见、画在哪一格、离玩家多远。
@@ -2961,7 +3014,7 @@ export default function KongmingGame({
         previousLevel: s.previousLevel,
         chapter: s.chapter,
         chapterName: chapterName(s.chapter),
-        party: s.party.map((m) => ({ name: m.name, id: m.id, hp: m.hp, maxHp: m.maxHp, dead: m.dead })),
+        party: s.party.map((m) => ({ name: m.name, id: m.id, hp: m.hp, maxHp: m.maxHp, dead: m.dead, star: m.star ?? 1 })),
         x: s.x,
         y: s.y,
         locked: locked.current,
@@ -2980,6 +3033,8 @@ export default function KongmingGame({
           round: s.battle.round,
           dialog: s.battle.dialog ?? null,
           outcome: s.battle.outcome?.kind ?? null,
+          drops: s.battle.outcome?.drops ?? [],
+          units: s.battle.units.map((u) => ({ side: u.side, name: u.name, star: u.star, hp: u.hp, maxHp: u.maxHp, str: u.str, atk: u.atk, def: u.def })),
           log: s.battle.log.slice(0, 8),
         } : null,
         events: (scene?.events ?? [])
@@ -3385,7 +3440,7 @@ export default function KongmingGame({
             if (s.level >= targetLv) return undefined;
             const leaderName = s.party[0]?.name ?? "刘备";
             const teamName = `${leaderName}军`;
-            const maxAt = (m: Member, lv: number) => Math.max(1, scaleByStar(hpFor(d.characters.get(m.name), d.hpLevels, lv), m.star ?? 1));
+            const maxAt = (m: Member, lv: number) => Math.max(1, scaleByStar(hpFor(d.characters.get(m.name), d.hpLevels, lv) * HP_MULT, m.star ?? 1));
             const lines: string[] = ["呀.........嘿........."];
             for (let lv = s.level + 1; lv <= targetLv; lv++) {
               lines.push(`${teamName}历练提高了，升至 ${lv}`);
@@ -3618,10 +3673,10 @@ export default function KongmingGame({
   price: number;
 }
 
-/** 原版 `Item.ShopPrice(isSell: true)`：出售价 = 原价 × 0.75 向下取整。 */
+/** 出售随身物品：按原价 × 30% 向下取整（不再沿用原版 75% 回收价）。 */
 function shopSellPrice(d: GameData, name: string): number {
   const price = d.equipment.get(name)?.price ?? d.items.get(name)?.price ?? 0;
-  return Math.max(0, Math.floor(price * 0.75));
+  return Math.max(0, Math.floor(price * SHOP_SELL_RATIO));
 }
 
 /** 商店「出售随身物品」列表：按武将顺序展开每人的 8 格背包，同物品在该将背包里已合并。 */
@@ -3893,11 +3948,22 @@ const openShop = useCallback(async () => {
       if (!slot?.name || !(slot.count > 0)) continue;
       party = giveItemToParty(party, slot.name, slot.count).party;
     }
-    // 星级折算后的最大兵力（旧档没有星级，读入时按 1★ 重算）。
-    party = party.map((m) => recalcHp(m));
+    // 队伍/待命按新规则重算最大兵力；若存档里的旧上限（旧星级倍率 / 兵力未 ×10 前）与新上限不同，
+// 按当前兵力比例换算，避免满血老档读进来变成残血。
+    const rescaleLoadHp = (m: Member): Member => {
+      const c = d.characters.get(m.name);
+      const newMax = Math.max(1, scaleByStar(hpFor(c, d.hpLevels, m.level) * HP_MULT, m.star ?? 1));
+      const oldMax = Number(m.maxHp) || 0;
+      if (oldMax > 0 && oldMax !== newMax && !m.dead && m.hp > 0) {
+        const ratio = Math.min(1, m.hp / oldMax);
+        return recalcHp({ ...m, hp: Math.max(1, Math.round(ratio * newMax)) });
+      }
+      return recalcHp(m);
+    };
+    party = party.map(rescaleLoadHp);
     const loadReserve = (Array.isArray(save.reserve) ? save.reserve : []).map((m) => {
       const c = d.characters.get(m.name);
-      return recalcHp({
+      return rescaleLoadHp({
         ...m,
         profile: m.profile || c?.profile || m.name,
         model: m.model ?? c?.modelTexture ?? null,
@@ -3983,7 +4049,7 @@ const openShop = useCallback(async () => {
       if (target.dead && !revives) { failed = "阵亡的武将需要「招魂」类道具才能复活"; return prev; }
       const res = takeItemFromParty(prev.party, name, 1);
       if (!res.taken) return prev;
-      const heal = revives ? target.maxHp : 120 + prev.level * 10;
+      const heal = revives ? target.maxHp : (120 + prev.level * 10) * HP_MULT;
       const party = res.party.map((m) => m.key === target.key
         ? { ...m, hp: revives ? m.maxHp : clamp(m.hp + heal, 0, m.maxHp), dead: revives ? false : m.dead }
         : m);
@@ -4035,7 +4101,7 @@ const openShop = useCallback(async () => {
 
   /* ---------------------- 武将星级 / 元神 / 招募 ---------------------- */
 
-/** 升星：消耗该武将元神，1→2 20、2→3 50、3→4 120、4→5 250；每星基础属性 +20%。 */
+/** 升星：消耗该武将元神，1→2 20、2→3 50、3→4 120、4→5 250；每星在当前基础属性上 ×1.1（+10%）。 */
 const upgradeMemberStar = useCallback((name: string) => {
   let msg: string | null = null;
   mutate((prev) => {
@@ -4051,7 +4117,7 @@ const upgradeMemberStar = useCallback((name: string) => {
     const up = recalcHp({ ...m, star: star + 1 });
     // 升星后最大兵力变高，当前兵力同步加上增量（满血仍是满血）。
     const next: Member = { ...up, hp: clamp(m.hp + (up.maxHp - m.maxHp), 1, up.maxHp), dead: false };
-    msg = `${m.name} 升至 ${star + 1} 星！基础属性提升 20%`;
+    msg = `${m.name} 升至 ${star + 1} 星！基础属性在当前基础上提升 10%`;
     return {
       ...prev,
       party: inParty >= 0 ? prev.party.map((x, i) => (i === inParty ? next : x)) : prev.party,
@@ -5925,7 +5991,7 @@ const useSkillInfo = useCallback((name: string) => {
                   )}
                   <div className={`${styles.battleStats} ${styles.battleStatsEnemy}`}>
                     <strong>{u.name}</strong>
-                    <span>{u.hp}</span>
+                    <span>{starText(u.star)} · {u.hp}</span>
                   </div>
                 </div>
               );
@@ -5940,7 +6006,7 @@ const useSkillInfo = useCallback((name: string) => {
                 <div className={styles.battleEnemyPage}>
                   <div className={styles.enemyPortrait}>
                     {faceForProfile(e.profile) ? <img src={faceForProfile(e.profile)!} alt="" /> : <span>{e.name[0]}</span>}
-                    <strong>{e.name}</strong>
+                    <strong>{e.name} <small>{starText(e.star)}</small></strong>
                   </div>
                   <div className={styles.enemyStats}>
                     {rows.map(([label, value]) => (
@@ -5953,6 +6019,7 @@ const useSkillInfo = useCallback((name: string) => {
                   </div>
                   <div className={styles.enemyMeta}>
                     <span>兵 <b>{e.hp}</b></span>
+                    <span>星级 <b>{starText(e.star)}</b></span>
                     <span>武器 <b>{weaponTypeNames(e.weaponBits)}</b></span>
                     <span>地形 <b>{terrainTypeNames(e.terrainBits)}</b></span>
                   </div>
@@ -6000,7 +6067,7 @@ const useSkillInfo = useCallback((name: string) => {
               return (
                 <div className={styles.battleEnemyPortrait}>
                   {face ? <img src={face} alt="" /> : <span>{boss?.name?.[0] ?? "敌"}</span>}
-                  {boss && <strong>{boss.name}</strong>}
+                  {boss && <strong>{boss.name} {starText(boss.star)}</strong>}
                 </div>
               );
             })()}
@@ -6029,10 +6096,17 @@ const useSkillInfo = useCallback((name: string) => {
                     {battle.outcome.kind === "win" ? "战斗胜利" : battle.outcome.kind === "flee" ? "撤退成功" : "全军覆没"}
                   </h2>
                   {battle.outcome.kind === "win" && (
-                    <p className={styles.battleOutcomeText}>
-                      获金 <b>{battle.outcome.money}</b>　经验 <b>{battle.outcome.exp}</b>　等级 <b>Lv {battle.outcome.level}</b>
-                      {battle.outcome.learned.length > 0 ? `　习得 ${battle.outcome.learned.join("、")}` : ""}
-                    </p>
+                    <>
+                      <p className={styles.battleOutcomeText}>
+                        获金 <b>{battle.outcome.money}</b>　经验 <b>{battle.outcome.exp}</b>　等级 <b>Lv {battle.outcome.level}</b>
+                        {battle.outcome.learned.length > 0 ? `　习得 ${battle.outcome.learned.join("、")}` : ""}
+                      </p>
+                      {battle.outcome.drops && battle.outcome.drops.length > 0 && (
+                        <p className={styles.battleOutcomeText}>
+                          战利品 <b>{battle.outcome.drops.join("、")}</b>
+                        </p>
+                      )}
+                    </>
                   )}
                   {battle.outcome.kind === "flee" && <p className={styles.battleOutcomeText}>暂且避其锋芒，来日再战。</p>}
                   {battle.outcome.kind === "lose" && <p className={styles.battleOutcomeText}>刘玄德兵败，只得暂避锋芒。</p>}
@@ -6073,7 +6147,7 @@ const useSkillInfo = useCallback((name: string) => {
                       const mu = battle.units.find((u) => u.side === "player" && u.name === m.name);
                       return (
                         <div key={m.key} data-km-cursor={battle.cursor === i ? "1" : undefined} className={battle.cursor === i ? styles.commandOn : undefined}>
-                          <span className={battle.cursor === i ? styles.commandCursor : undefined} />{m.name}
+                          <span className={battle.cursor === i ? styles.commandCursor : undefined} />{m.name} {starText(m.star)}
                           <em>武 {mu?.str ?? "-"}　智 {mu?.ler ?? "-"}　兵 {mu?.hp ?? m.hp}</em>
                         </div>
                       );
@@ -6246,7 +6320,7 @@ const useSkillInfo = useCallback((name: string) => {
                           disabled={clampStar(m.star) >= MAX_STAR}
                         >
                           {clampStar(m.star) >= MAX_STAR ? (
-                            "已满星 5★（100% 原版属性）"
+                            "已满星 5★（原版属性 ×" + Math.round(starScale(MAX_STAR) * 100) + "%）"
                           ) : (
                             <>
                               升星 {clampStar(m.star)}★→{clampStar(m.star) + 1}★
@@ -6574,7 +6648,7 @@ const useSkillInfo = useCallback((name: string) => {
                   {s.shop.note && <p className={styles.vendorNote}>{s.shop.note}</p>}
                 </div>
                 <div className={styles.panelFoot}>
-                  {mode === "buy" ? "J 购买　A/D 出售随身物品　K 离开" : `出售价 = 原价 75%　W/S 选择　J 出售 1 件　K 返回购买`}
+                  {mode === "buy" ? "J 购买　A/D 出售随身物品　K 离开" : "出售价 = 原价 30%　W/S 选择　J 出售 1 件　K 返回购买"}
                 </div>
               </div>
             </div>

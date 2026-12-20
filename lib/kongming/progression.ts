@@ -1,29 +1,40 @@
 /**
  * 武将星级 / 元神升星 / 随身物品栏（每将 8 格）/ 常驻武将招募的纯规则。
  *
- * 星级：初始 1 星，基础属性 = 原版 × 20%，最高 5 星，每升 1 星 +20%
- * （5 星即 100% 原版属性）。升星消耗该武将的元神：
+ * 星级：初始 1 星，基础属性 = 原版 × 50%，最高 5 星，每升 1 星在当前基础上 ×1.1
+ * （1★ 50% → 2★ 55% → 3★ 60.5% → 4★ 66.55% → 5★ 73.205% 原版属性）。
+ * 敌我武将都按同一公式折算（敌方每次战斗随机 1–5★）。
+ * 升星消耗该武将的元神：
  *   1★ 合成 10 元神 / 1→2 需 20 / 2→3 需 50 / 3→4 需 120 / 4→5 需 250。
  * 重复抽到已有（同星或更高星）武将时按星级折算元神：
  *   1★→2 / 2★→5 / 3★→12 / 4★→25 / 5★→50。
  */
 
 export const MAX_STAR = 5;
-export const STAR_RATIO = 0.2;
+/** 1 星基础属性倍率：原版 × 50%。 */
+export const STAR_RATIO = 0.5;
+/** 每升 1 星，"当前基础属性"再乘的倍率（+10%）。 */
+export const STAR_GROWTH = 1.1;
+/** 敌我兵力整体倍率（原版基础上 ×10）。 */
+export const HP_MULT = 10;
 export const SOUL_SYNTH_COST = 10;
 /** 从 n 星升到 n+1 星需要的元神。 */
 export const STAR_UP_COST: Record<number, number> = { 1: 20, 2: 50, 3: 120, 4: 250 };
 /** 重复抽到 n 星武将转化成的元神。 */
 export const DUP_SOUL_GAIN: Record<number, number> = { 1: 2, 2: 5, 3: 12, 4: 25, 5: 50 };
+/** 城镇商店出售随身物品时按原价折算的比例（30%）。 */
+export const SHOP_SELL_RATIO = 0.3;
+/** 野外遭遇战胜利掉落物品 / 道具的概率。 */
+export const WILD_DROP_CHANCE = 0.5;
 
 export function clampStar(star: number | undefined | null): number {
   const n = Math.round(Number(star) || 1);
   return Math.max(1, Math.min(MAX_STAR, n));
 }
 
-/** 1★=0.2、2★=0.4 … 5★=1.0。 */
+/** 1★=0.5、2★=0.55、3★=0.605 … 5★≈0.7321（每星在当前基础上 +10%）。 */
 export function starScale(star: number | undefined | null): number {
-  return clampStar(star) * STAR_RATIO;
+  return STAR_RATIO * Math.pow(STAR_GROWTH, clampStar(star) - 1);
 }
 
 export function starText(star: number | undefined | null): string {
@@ -31,7 +42,7 @@ export function starText(star: number | undefined | null): string {
   return "★".repeat(n);
 }
 
-/** 1 星武将属性 = 原版 20%，每星 +20%（四舍五入，至少为 1 的技能保留原值）。 */
+/** 按星级折算基础属性：1★ = 原版 50%，每升 1 星在当前基础上 +10%（四舍五入）。 */
 export function scaleByStar(value: number, star: number | undefined | null): number {
   return Math.round(value * starScale(star));
 }
