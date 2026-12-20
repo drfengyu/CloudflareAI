@@ -43,9 +43,11 @@ import type {
   KongmingGoldTcrOffer,
 } from "@/lib/kongming/activity-config";
 import {
+  buyKongmingMallOfferAction,
   exchangeKongmingGoldForTcrAction,
   redeemKongmingGoldAction,
 } from "@/app/kongming/actions";
+import { KONGMING_MALL_OFFERS } from "@/lib/kongming/mall";
 import type { ActivityCouponView } from "@/lib/activity/coupons";
 import { KongmingCouponPanel } from "./kongming-coupon-panel";
 import { gameAudio } from "@/lib/game/audio";
@@ -54,6 +56,7 @@ import { TintedSprite, TintedSvgSprite } from "./tinted-sprite";
 import {
   BAG_SIZE,
   DUP_SOUL_GAIN,
+  ENEMY_MAX_STAR,
   GACHA_CHARACTER_RATE,
   GACHA_EXCLUDED,
   GACHA_SINGLE_COST,
@@ -132,11 +135,14 @@ type InventorySlot = BagSlot;
 type PanelKind =
   | "root"
   | "generals"
+  | "roster"
   | "party"
   | "inventory"
   | "equipment"
   | "skills"
   | "formations"
+  | "souls"
+  | "mall"
   | "save"
   | "load"
   | "settings"
@@ -145,21 +151,29 @@ type PanelKind =
 /** 军帐根菜单顺序；末尾“返回”不占 PanelKind。 */
 const ROOT_ITEMS: PanelKind[] = [
   "generals",
+  "roster",
   "party",
   "equipment",
   "inventory",
   "skills",
   "formations",
+  "souls",
+  "mall",
   "story",
   "save",
   "settings",
 ];
+const ROOT_LABELS = ["部将", "武将", "队列", "装备", "物品", "谋略", "阵形", "元神", "商城", "剧情", "保存", "设置"];
 
 interface PanelState {
   kind: PanelKind;
   cursor: number;
   member?: number;
-  stage?: "member" | "item";
+  stage?: "member" | "item" | "target";
+  /** 物品页选目标阶段：正在使用的道具名。 */
+  item?: string | null;
+  /** 面板底部提示（如商城兑换结果）。 */
+  note?: string | null;
   /** 编成里正被拿起的武将下标；不为 null 时 W/S 直接移动该武将。 */
   drag?: number | null;
 }
@@ -235,6 +249,8 @@ interface BattleState {
   menu: "command" | "attack" | "skill" | "item" | "general" | "enemy" | "target";
   cursor: number;
   skill: string | null;
+  /** 道具选目标阶段（menu === "target" 且走了物品菜单）正在使用的道具名。 */
+  item?: string | null;
   /** 计策选目标时是否打全体（右键切换）。 */
   allTargets?: boolean;
   menuTitle: string;
@@ -425,6 +441,59 @@ function gachaPoolOf(d: GameData): string[] {
     out.push(name);
   }
   return out.sort();
+}
+
+/**
+ * 道具效果分类（供军帐与战斗共用）：
+ * - camp：野营帐，全队兵力与 SP 回满
+ * - sp：智复丹（damageType 1），恢复全队谋略点
+ * - revive：招魂丹，复活阵亡武将并回满兵力
+ * - heal：赤心丹 / 铜仙丹 / 银仙丹 / 金仙丹（damageType 0），按 damageCoef 回复兵力
+ * 护身烟等 damageType 2 的辅助类道具不在军帐 / 战斗回复菜单里直接当药使用。
+ */
+function itemEffectKind(item: ItemData | undefined | null): "camp" | "sp" | "revive" | "heal" | null {
+  if (!item || !item.heal) return null;
+  if (item.name === "野营帐") return "camp";
+  if (item.damageType === 2) return null;
+  if (item.damageType === 1) return "sp";
+  if (item.resurrect || item.name.includes("招魂")) return "revive";
+  return "heal";
+}
+
+/** 原版 targetScope 带 Single(2) 的道具需要先选择对应武将。 */
+function itemNeedsSingleTarget(item: ItemData): boolean {
+  return (item.targetScope & 2) !== 0 && itemEffectKind(item) !== null;
+}
+
+/** 可行目标：招魂丹只列阵亡武将；回复药只列存活武将。 */
+function itemTargetsOf(party: Member[], item: ItemData): number[] {
+  const kind = itemEffectKind(item);
+  const out: number[] = [];
+  party.forEach((m, i) => {
+    if (kind === "revive" ? m.dead : !m.dead) out.push(i);
+  });
+  return out;
+}
+
+/** 元神殿列表：持有元神 > 0 的优先，同时列出已拥有但元神为 0 的武将，便于查看升星需求。 */
+function soulEntriesOf(
+  party: Member[],
+  reserve: Member[],
+  souls: Record<string, number>,
+): Array<{ name: string; count: number; owned?: Member; star: number }> {
+  const ownedMap = new Map<string, Member>();
+  for (const m of [...party, ...reserve]) if (!ownedMap.has(m.name)) ownedMap.set(m.name, m);
+  const entries: Array<{ name: string; count: number; owned?: Member; star: number }> = [];
+  for (const [name, count] of Object.entries(souls)) {
+    if (count <= 0) continue;
+    const owned = ownedMap.get(name);
+    entries.push({ name, count, owned, star: owned ? clampStar(owned.star ?? 1) : 0 });
+  }
+  for (const [name, owned] of ownedMap) {
+    if ((souls[name] ?? 0) > 0) continue;
+    entries.push({ name, count: 0, owned, star: clampStar(owned.star ?? 1) });
+  }
+  return entries.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "zh"));
 }
 
 function rollGachaStar(): number {
@@ -2109,9 +2178,9 @@ export default function KongmingGame({
       const chapterHp = hpList.length > 1
         ? hpList[Math.floor(Math.random() * (hpList.length - 1))]
         : (hpList[0] ?? 180);
-      // 敌方部将同样带星级：每场战斗随机 1–5★，基础属性按与武将相同的星级公式折算；
+      // 敌方部将同样带星级：每场战斗随机 1–10★，基础属性按同一星级公式折算（不截断到 5★）；
       // 兵力先按全局倍率（原版 ×10）再乘星级（1★ 50%，每星在当前基础上 +10%）。
-      const star = 1 + Math.floor(Math.random() * MAX_STAR);
+      const star = 1 + Math.floor(Math.random() * ENEMY_MAX_STAR);
       const baseHp = real && real.maxHp >= 0 ? real.maxHp : (real ? chapterHp : Math.max(chapterHp, hpFor(c, d.hpLevels, s.level)));
       const maxHp = Math.max(1, scaleByStar(baseHp * HP_MULT, star));
       // 原版敌方谋略不是从角色可学表里挑的：BattleCharacterData.enemySkills 指向
@@ -2179,7 +2248,7 @@ export default function KongmingGame({
           : s.battle.units;
         return {
           ...s,
-          battle: { ...s.battle, units, pending: unit.key, menu, cursor: 0, skill, menuTitle: title, log: [`${unit.name} 待命`, ...s.battle.log].slice(0, 8) },
+          battle: { ...s.battle, units, pending: unit.key, menu, cursor: 0, skill, item: null, menuTitle: title, log: [`${unit.name} 待命`, ...s.battle.log].slice(0, 8) },
         };
       });
     });
@@ -2615,13 +2684,49 @@ export default function KongmingGame({
             }
           } else if (action.type === "item" && action.item) {
             const itemName = action.item;
-            const target = units.find((u) => u.key === action.target) ?? units.find((u) => u.side === "player" && u.hp > 0);
-            if (target) {
-              const heal = itemName.includes("招魂") ? target.maxHp : (90 + snapRef.current.level * 12) * HP_MULT;
-              Object.assign(target, hpAfter(target, itemName.includes("招魂") ? target.maxHp : target.hp + heal));
-              addLog(`${current.name} 使用 ${itemName}，${target.name} 恢复 ${Math.min(heal, target.maxHp)}`);
+            const it = dataRef.current?.items.get(itemName);
+            const kind = itemEffectKind(it);
+            const players = units.filter((u) => u.side === "player");
+            if (kind === "camp") {
+              // 野营帐：全队存活武将兵力回满，并把共享 SP 回满。
+              for (const p of players) {
+                if (p.hp > 0) Object.assign(p, hpAfter(p, p.maxHp));
+              }
+              const maxMp = adviserMaxMpOf(snapRef.current.party, snapRef.current.adviser, snapRef.current.maxMp);
+              mutate((prev) => ({ ...prev, mp: Math.max(maxMp, prev.maxMp) }));
+              addLog(`${current.name} 使用 ${itemName}，全队兵力与 SP 已恢复`);
               consumeInventory(itemName);
+            } else if (kind === "sp") {
+              const maxMp = adviserMaxMpOf(snapRef.current.party, snapRef.current.adviser, snapRef.current.maxMp);
+              const gain = Math.max(1, it?.damageCoef || 30);
+              const before = snapRef.current.mp;
+              const after = Math.min(Math.max(maxMp, snapRef.current.maxMp), before + gain);
+              mutate((prev) => ({ ...prev, mp: Math.max(prev.mp, after) }));
+              addLog(`${current.name} 使用 ${itemName}，全队恢复 ${Math.max(0, after - before)} 谋略点`);
+              consumeInventory(itemName);
+            } else {
+              const target = units.find((u) => u.key === action.target && u.side === "player")
+                ?? players.find((u) => (kind === "revive" ? u.hp <= 0 : u.hp > 0));
+              if (target) {
+                const revives = kind === "revive";
+                const before = target.hp;
+                if (revives && target.hp > 0) {
+                  addLog(`${target.name} 尚未阵亡，无需招魂`);
+                } else if (!revives && target.hp >= target.maxHp) {
+                  addLog(`${target.name} 兵力已满，无需使用`);
+                } else {
+                  const heal = revives
+                    ? target.maxHp
+                    : Math.max(1, it && it.damageCoef > 0 ? it.damageCoef : 90 + snapRef.current.level * 12) * HP_MULT;
+                  Object.assign(target, hpAfter(target, revives ? target.maxHp : target.hp + heal));
+                  addLog(revives
+                    ? `${current.name} 使用 ${itemName}，${target.name} 复归！兵力 ${target.maxHp}`
+                    : `${current.name} 使用 ${itemName}，${target.name} 恢复 ${Math.max(0, target.hp - before)} 士兵`);
+                  consumeInventory(itemName);
+                }
+              }
             }
+            updateUnits(units);
           }
         } else {
           // 敌方行动同样先前进一格（原版 StartCommand / MoveToFront 对所有角色生效）。
@@ -4020,44 +4125,97 @@ const openShop = useCallback(async () => {
     setTimeout(() => runAutoEvents(scene, spawn, currentSceneToken.current), 520);
   }, [adviserMaxMpOf, currentData, giveItemToParty, mutate, recalcHp, repairStoryParty, runAutoEvents, toast]);
 
-  const useInventoryItem = useCallback((name: string, memberIndex?: number) => {
+  /**
+   * 军帐 · 物品使用：单体道具（赤心丹 / 铜仙丹 / 银仙丹 / 金仙丹 / 招魂丹）需要先选目标，
+   * 全队道具（野营帐 / 智复丹）直接生效；使用后按原版弹出对话框显示效果。
+   */
+  const useInventoryItem = useCallback((name: string, memberIndex?: number, targetIndex?: number): boolean => {
     const d = currentData();
     const item = d.items.get(name);
-    if (!item || !item.heal) {
-      toast("该物品不能在这里使用");
-      return;
+    const kind = itemEffectKind(item);
+    if (!item || !kind) {
+      toast("该物品不能在军帐中使用");
+      return false;
     }
     const s = snapRef.current;
-    if (partyItemCount(s.party, name) <= 0) { toast(`没有 ${name}`); return; }
-    let failed: string | null = null;
+    if (partyItemCount(s.party, name) <= 0) { toast(`没有 ${name}`); return false; }
+    let problem: string | null = null;
+    let effectText: string | null = null;
     mutate((prev) => {
       // 野营帐是原版 501.lua 的全队 Rest：兵力与 SP 一起回满，不是单体药。
-      if (name === "野营帐") {
+      if (kind === "camp") {
         const res = takeItemFromParty(prev.party, name, 1);
-        if (!res.taken) return prev;
-        toast("野营帐：全队兵力与 SP 已恢复");
+        if (!res.taken) { problem = `没有 ${name}`; return prev; }
+        effectText = "全队兵力与 SP 已恢复";
         return {
           ...prev,
           mp: adviserMaxMpOf(prev.party, prev.adviser, prev.maxMp),
           party: res.party.map((m) => (m.dead ? m : { ...m, hp: m.maxHp })),
         };
       }
-      const idxWanted = memberIndex ?? prev.panel?.member ?? 0;
-      const target = prev.party[idxWanted] ?? prev.party.find((m) => m.dead) ?? prev.party[0];
-      if (!target) return prev;
-      const revives = name.includes("招魂");
-      if (target.dead && !revives) { failed = "阵亡的武将需要「招魂」类道具才能复活"; return prev; }
+      if (kind === "sp") {
+        const maxMp = adviserMaxMpOf(prev.party, prev.adviser, prev.maxMp);
+        const after = Math.min(Math.max(maxMp, prev.maxMp), prev.mp + Math.max(1, item.damageCoef || 30));
+        const gain = Math.max(0, after - prev.mp);
+        if (gain <= 0) { problem = "谋略点已满，无需使用"; return prev; }
+        const res = takeItemFromParty(prev.party, name, 1);
+        if (!res.taken) { problem = `没有 ${name}`; return prev; }
+        effectText = `全队恢复 ${gain} 谋略点（当前 SP ${after}）`;
+        return { ...prev, mp: after, party: res.party };
+      }
+      const idx = targetIndex ?? memberIndex ?? prev.panel?.member ?? 0;
+      const target = prev.party[idx];
+      if (!target) { problem = "没有可使用的对象"; return prev; }
+      if (kind === "revive") {
+        if (!target.dead) { problem = `${target.name} 尚未阵亡，无需招魂`; return prev; }
+        const res = takeItemFromParty(prev.party, name, 1);
+        if (!res.taken) { problem = `没有 ${name}`; return prev; }
+        effectText = `${target.name} 复归！兵力恢复 ${target.maxHp}/${target.maxHp}`;
+        return {
+          ...prev,
+          party: res.party.map((m) => m.key === target.key ? { ...m, hp: m.maxHp, dead: false } : m),
+        };
+      }
+      if (target.dead) { problem = "阵亡的武将需要「招魂丹」才能复活"; return prev; }
+      if (target.hp >= target.maxHp) { problem = `${target.name} 兵力已满，无需使用`; return prev; }
       const res = takeItemFromParty(prev.party, name, 1);
-      if (!res.taken) return prev;
-      const heal = revives ? target.maxHp : (120 + prev.level * 10) * HP_MULT;
-      const party = res.party.map((m) => m.key === target.key
-        ? { ...m, hp: revives ? m.maxHp : clamp(m.hp + heal, 0, m.maxHp), dead: revives ? false : m.dead }
-        : m);
-      toast(`${name} 对 ${target.name} 生效`);
-      return { ...prev, party };
+      if (!res.taken) { problem = `没有 ${name}`; return prev; }
+      const heal = Math.max(1, item.damageCoef > 0 ? item.damageCoef : 120 + prev.level * 10) * HP_MULT;
+      const nextHp = clamp(target.hp + heal, 0, target.maxHp);
+      const recovered = Math.max(0, nextHp - target.hp);
+      effectText = `${target.name} 恢复 ${recovered} 士兵（兵力 ${nextHp}/${target.maxHp}）`;
+      return { ...prev, party: res.party.map((m) => m.key === target.key ? { ...m, hp: nextHp } : m) };
     });
-    if (failed) toast(failed);
+    if (problem) { toast(problem); return false; }
+    if (effectText) {
+      const text = effectText;
+      // 原版道具生效后弹对话框显示使用效果；按 J/K 确认后回到物品页。
+      mutate((prev) => ({ ...prev, dialogue: { name, profile: null, text, ask: false, choice: 0 } }));
+      return true;
+    }
+    return false;
   }, [adviserMaxMpOf, currentData, mutate, partyItemCount, takeItemFromParty, toast]);
+
+  /** 物品页按 J：单体道具进入选择武将阶段，全队道具直接使用。 */
+  const beginInventoryItem = useCallback((name: string, memberIndex: number) => {
+    const d = currentData();
+    const item = d.items.get(name);
+    const kind = itemEffectKind(item);
+    if (!item || !kind) { toast("该物品不能在军帐中使用"); return; }
+    if (!itemNeedsSingleTarget(item)) {
+      useInventoryItem(name, memberIndex);
+      return;
+    }
+    const targets = itemTargetsOf(snapRef.current.party, item);
+    if (targets.length === 0) {
+      toast(kind === "revive" ? "没有阵亡的武将可招魂" : "没有可使用的对象");
+      return;
+    }
+    mutate((prev) => prev.panel ? {
+      ...prev,
+      panel: { ...prev.panel, stage: "target", item: name, member: memberIndex, cursor: 0, note: null },
+    } : prev);
+  }, [currentData, mutate, toast, useInventoryItem]);
 
   const equipItem = useCallback((name: string, memberIndex?: number) => {
     const d = currentData();
@@ -4115,8 +4273,10 @@ const upgradeMemberStar = useCallback((name: string) => {
     const have = prev.souls[name] ?? 0;
     if (have < cost) { msg = `元神不足：${m.name} ${star}★→${star + 1}★ 需要 ${cost} 元神（现有 ${have}）`; return prev; }
     const up = recalcHp({ ...m, star: star + 1 });
-    // 升星后最大兵力变高，当前兵力同步加上增量（满血仍是满血）。
-    const next: Member = { ...up, hp: clamp(m.hp + (up.maxHp - m.maxHp), 1, up.maxHp), dead: false };
+    // 升星后最大兵力变高，当前兵力同步加上增量（满血仍是满血）；阵亡武将保持阵亡，不能靠升星白嫖复活。
+    const next: Member = m.dead
+      ? { ...up, hp: 0, dead: true }
+      : { ...up, hp: clamp(m.hp + (up.maxHp - m.maxHp), 1, up.maxHp), dead: false };
     msg = `${m.name} 升至 ${star + 1} 星！基础属性在当前基础上提升 10%`;
     return {
       ...prev,
@@ -4234,6 +4394,78 @@ const closeGachaRolls = useCallback(() => {
   mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, rolls: null, reveal: 0 } } : prev);
 }, [mutate]);
 
+/** 军帐 · 商城：用当期孔明券兑换元神 / 道具 / 装备（券在服务端扣减，成功后发放奖励）。 */
+const buyMallOffer = useCallback(async (offerId: string) => {
+  const offer = KONGMING_MALL_OFFERS.find((o) => o.id === offerId);
+  if (!offer) return;
+  if (!activity) { toast("请先登录并在孔明传活动开启后兑换"); return; }
+  if (activity.status !== "active") { toast("孔明传活动未开启或不在活动期内"); return; }
+  if (couponTickets < offer.tickets) {
+    toast(`${activity.couponName}不足：需要 ${offer.tickets} 张，现有 ${couponTickets} 张`);
+    return;
+  }
+  const s = snapRef.current;
+  if ((offer.kind === "item" || offer.kind === "equipment") && offer.target) {
+    if (!s.party.some((m) => bagHasRoom(m.bag, offer.target!))) {
+      toast("随身物品栏已满（每名武将 8 格）");
+      return;
+    }
+  }
+  mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note: `正在兑换 ${offer.label}…` } } : prev);
+  try {
+    const result = await buyKongmingMallOfferAction({ offerId: offer.id });
+    if (!result.success) {
+      mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note: result.message } } : prev);
+      toast(result.message);
+      return;
+    }
+    setCouponTickets(result.remaining ?? Math.max(0, couponTickets - offer.tickets));
+    const d = currentData();
+    let note = result.message;
+    if (offer.kind === "soul-random") {
+      const pool = gachaPoolOf(d);
+      if (pool.length === 0) {
+        note = "招募池为空，未能获得元神";
+        mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note } } : prev);
+      } else {
+        const name = pool[Math.floor(Math.random() * pool.length)];
+        const after = (snapRef.current.souls[name] ?? 0) + offer.amount;
+        mutate((prev) => ({
+          ...prev,
+          souls: { ...prev.souls, [name]: (prev.souls[name] ?? 0) + offer.amount },
+          panel: prev.panel ? { ...prev.panel, note: `获得「${name}」元神 ×${offer.amount}（当前 ${after}）` } : prev.panel,
+        }));
+        note = `获得「${name}」元神 ×${offer.amount}`;
+      }
+    } else if ((offer.kind === "item" || offer.kind === "equipment") && offer.target) {
+      const target = offer.target;
+      let left = 0;
+      mutate((prev) => {
+        const res = giveItemToParty(prev.party, target, offer.amount);
+        left = res.left;
+        return {
+          ...prev,
+          party: res.party,
+          panel: prev.panel ? {
+            ...prev.panel,
+            note: res.left > 0
+              ? `物品栏已满，${target} ×${offer.amount - res.left} 已放入随身物品栏`
+              : `获得 ${target} ×${offer.amount}，已放入随身物品栏`,
+          } : prev.panel,
+        };
+      });
+      note = left > 0 ? `获得 ${target} ×${offer.amount - left}（物品栏已满，其余未入库）` : `获得 ${target} ×${offer.amount}`;
+    } else {
+      mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note } } : prev);
+    }
+    toast(note);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "兑换失败，请稍后重试";
+    mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note: message } } : prev);
+    toast(message);
+  }
+}, [activity, couponTickets, currentData, giveItemToParty, mutate, toast]);
+
 const depositToStorage = useCallback((memberIndex: number, slotIndex: number) => {
   mutate((prev) => {
     const m = prev.party[memberIndex];
@@ -4271,6 +4503,53 @@ const swapReserveWithParty = useCallback((reserveIdx: number, partyIdx: number) 
     toast(`${r.name} 入队，${p.name} 转为待命`);
     return { ...prev, reserve, party, adviser };
   });
+}, [mutate, toast]);
+
+/** 武将页：已上场武将下阵 → 转入待命（至少保留 1 人出战；军师被下阵则卸任）。 */
+const benchMember = useCallback((partyIdx: number) => {
+  let msg: string | null = null;
+  mutate((prev) => {
+    const m = prev.party[partyIdx];
+    if (!m) return prev;
+    if (prev.party.length <= 1) { msg = "至少保留 1 名出战武将"; return prev; }
+    const party = prev.party.filter((_, i) => i !== partyIdx);
+    const reserve = [...prev.reserve, m];
+    const adviser = prev.adviser === m.id ? null : prev.adviser;
+    const total = party.length + reserve.length;
+    msg = `${m.name} 下阵，转为待命武将`;
+    return {
+      ...prev,
+      party,
+      reserve,
+      adviser,
+      panel: prev.panel ? { ...prev.panel, cursor: Math.min(prev.panel.cursor, Math.max(0, total - 1)) } : prev.panel,
+    };
+  });
+  if (msg) toast(msg);
+}, [mutate, toast]);
+
+/** 武将页：待命武将上阵（受原版编成上限 5 人限制）。 */
+const deployMember = useCallback((reserveIdx: number) => {
+  let msg: string | null = null;
+  mutate((prev) => {
+    const m = prev.reserve[reserveIdx];
+    if (!m) return prev;
+    if (prev.party.length >= PARTY_LIMIT) {
+      msg = `出战武将已满 ${PARTY_LIMIT} 人，请先下阵一名武将`;
+      return prev;
+    }
+    const reserve = prev.reserve.filter((_, i) => i !== reserveIdx);
+    const party = [...prev.party, m];
+    const total = party.length + reserve.length;
+    msg = `${m.name} 上阵（出战 ${party.length}/${PARTY_LIMIT}）`;
+    return {
+      ...prev,
+      party,
+      reserve,
+      panel: prev.panel ? { ...prev.panel, cursor: Math.min(prev.panel.cursor, Math.max(0, total - 1)) } : prev.panel,
+    };
+  });
+  if (msg) toast(msg);
 }, [mutate, toast]);
 
 const useSkillInfo = useCallback((name: string) => {
@@ -4921,7 +5200,11 @@ const useSkillInfo = useCallback((name: string) => {
       const enemies = b.units.filter((u) => u.side === "enemy" && u.hp > 0);
       const allies = b.units.filter((u) => u.side === "player" && u.hp > 0);
       const pendingSkill = b.skill ? dataRef.current?.skills.get(b.skill) : undefined;
-      const targetList = () => (pendingSkill?.heal || pendingSkill?.resurrect ? allies : enemies);
+      // 战斗道具目标：招魂丹只选已倒下的我方武将，回复药只选存活的我方武将。
+      const pendingItem = b.item ? dataRef.current?.items.get(b.item) : undefined;
+      const pendingItemKind = itemEffectKind(pendingItem);
+      const itemTargetList = () => b.units.filter((u) => u.side === "player" && (pendingItemKind === "revive" ? u.hp <= 0 : u.hp > 0));
+      const targetList = () => (b.item ? itemTargetList() : (pendingSkill?.heal || pendingSkill?.resurrect ? allies : enemies));
       // 原版 TeamManager.SkillsInBattle 取的是军师的计策，与当前行动的是谁无关。
       const battleAdviser = s.adviser == null ? null : s.party.find((m) => m.id === s.adviser) ?? null;
       const skills = battleAdviser ? memberSkillsAtLevel(battleAdviser, s.level) : [];
@@ -4930,7 +5213,7 @@ const useSkillInfo = useCallback((name: string) => {
       for (const m of s.party) {
         for (const bagSlot of normalizeBag(m.bag)) {
           const it = dataRef.current?.items.get(bagSlot.name);
-          if (it?.heal) itemTotals.set(bagSlot.name, (itemTotals.get(bagSlot.name) ?? 0) + bagSlot.count);
+          if (itemEffectKind(it)) itemTotals.set(bagSlot.name, (itemTotals.get(bagSlot.name) ?? 0) + bagSlot.count);
         }
       }
       const items = [...itemTotals.entries()].map(([name, count]) => ({ name, count }));
@@ -4970,7 +5253,8 @@ const useSkillInfo = useCallback((name: string) => {
       } else if (key === "KeyW") mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, cursor: (prev.battle.cursor + cursorMax() - 1) % cursorMax() } } : prev);
       else if (key === "KeyS") mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, cursor: (prev.battle.cursor + 1) % cursorMax() } } : prev);
       else if (key === "KeyK") {
-        if (b.menu !== "command") mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, menu: "command", cursor: 0, skill: null } } : prev);
+        if (b.menu === "target" && b.item) mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, menu: "item", item: null, skill: null, cursor: 0 } } : prev);
+        else if (b.menu !== "command") mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, menu: "command", cursor: 0, skill: null, item: null } } : prev);
       } else if (key === "KeyJ") {
         const resolve = battleResolve.current;
         if (b.menu === "command") {
@@ -5015,6 +5299,17 @@ const useSkillInfo = useCallback((name: string) => {
             }
           }
         } else if (b.menu === "target") {
+          if (b.item) {
+            // 道具选目标：确认后把所选武将 key 交给战斗执行阶段结算并显示效果。
+            const itemName = b.item;
+            const target = targetList()[b.cursor];
+            if (target) {
+              battleResolve.current = null;
+              mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, pending: null, menu: "command", item: null, skill: null, allTargets: false } } : prev);
+              resolve?.({ type: "item", item: itemName, target: target.key });
+            }
+            return;
+          }
           const sk = b.skill ? dataRef.current?.skills.get(b.skill) : undefined;
           const canAll = (sk?.targetScope ?? 0) !== 0 && ((sk?.targetScope ?? 0) & 1) !== 0;
           const target = targetList()[b.cursor];
@@ -5027,9 +5322,19 @@ const useSkillInfo = useCallback((name: string) => {
         } else if (b.menu === "item") {
           const item = items[b.cursor];
           if (item) {
+            const it = dataRef.current?.items.get(item.name);
+            if (!it || !itemEffectKind(it)) { toast("该物品不能在战斗中使用"); return; }
+            if (itemNeedsSingleTarget(it)) {
+              // 招魂丹 / 回复药：先选对应武将（原版 BattleSelectTarget）。
+              const kind = itemEffectKind(it);
+              const targets = b.units.filter((u) => u.side === "player" && (kind === "revive" ? u.hp <= 0 : u.hp > 0));
+              if (targets.length === 0) { toast(kind === "revive" ? "没有阵亡的我方武将可招魂" : "没有可使用该物品的我方武将"); return; }
+              mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, menu: "target", item: item.name, skill: null, cursor: 0, allTargets: false } } : prev);
+              return;
+            }
             battleResolve.current = null;
-            mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, pending: null, menu: "command" } } : prev);
-            resolve?.({ type: "item", item: item.name, target: "p0" });
+            mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, pending: null, menu: "command", item: null } } : prev);
+            resolve?.({ type: "item", item: item.name });
           }
         }
       }
@@ -5060,24 +5365,6 @@ const useSkillInfo = useCallback((name: string) => {
 
       if (p.kind === "generals") {
         if (key === "KeyK") { openPanel("root"); return; }
-        if (key === "KeyU") {
-          // 元神库：查看各武将元神，10 个可合成 1★ 武将，已有武将再按 J 升星。
-          mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, stage: prev.panel.stage === "item" ? "member" : "item", cursor: 0 } } : prev);
-          return;
-        }
-        if (p.stage === "item") {
-          const soulList = Object.entries(s.souls).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
-          if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: ((prev.panel.cursor + (key === "KeyW" ? Math.max(1, soulList.length) - 1 : 1)) % Math.max(1, soulList.length)) } } : prev);
-          if (key === "KeyJ") {
-            const entry = soulList[p.cursor];
-            if (entry) {
-              const owned = s.party.some((m) => m.name === entry[0]) || s.reserve.some((m) => m.name === entry[0]);
-              if (owned) upgradeMemberStar(entry[0]);
-              else synthesizeMember(entry[0]);
-            }
-          }
-          return;
-        }
         if (key === "KeyA" || key === "KeyD") {
           mutate((prev) => prev.panel ? {
             ...prev,
@@ -5105,6 +5392,72 @@ const useSkillInfo = useCallback((name: string) => {
       if (p.kind === "settings") {
         if (key === "KeyK") { if (s.screen === "title") closePanel(); else openPanel("root"); return; }
         if (key === "KeyJ" || key === "KeyW" || key === "KeyS") mutate((prev) => ({ ...prev, speed: prev.speed >= 2 ? 0.75 : prev.speed + 0.25 }));
+        return;
+      }
+      // 物品页选目标阶段：K 退回物品列表（需在通用 K 返回军帐之前处理）。
+      if (p.kind === "inventory" && p.stage === "target") {
+        if (key === "KeyK") {
+          mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, stage: "member", item: null, cursor: 0, note: null } } : prev);
+          return;
+        }
+        const memberIdx = clamp(p.member ?? 0, 0, Math.max(0, s.party.length - 1));
+        const item = p.item ? dataRef.current?.items.get(p.item) : undefined;
+        const targets = item ? itemTargetsOf(s.party, item) : [];
+        if (!item || targets.length === 0) {
+          toast(item ? (itemEffectKind(item) === "revive" ? "没有阵亡的武将可招魂" : "没有可使用的对象") : "该物品不能在军帐中使用");
+          mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, stage: "member", item: null, cursor: 0 } } : prev);
+          return;
+        }
+        if (key === "KeyW" || key === "KeyS") {
+          mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? targets.length - 1 : 1)) % targets.length } } : prev);
+        }
+        if (key === "KeyJ") {
+          const targetIdx = targets[clamp(p.cursor, 0, targets.length - 1)];
+          const ok = useInventoryItem(p.item!, memberIdx, targetIdx);
+          if (ok) {
+            mutate((prev) => {
+              if (!prev.panel) return prev;
+              const used = prev.panel.item;
+              const nextBag = normalizeBag(prev.party[memberIdx]?.bag);
+              // 用完后光标留在刚才使用的物品格上（用光则回到 0）。
+              const idx = used ? nextBag.findIndex((b) => b.name === used) : -1;
+              return { ...prev, panel: { ...prev.panel, stage: "member", item: null, cursor: idx >= 0 ? idx : 0 } };
+            });
+          }
+        }
+        return;
+      }
+      if (p.kind === "roster") {
+        if (key === "KeyK") { openPanel("root"); return; }
+        // 武将页：W/S 在所有武将间选择（前为出战、后为待命），J 下阵／上阵。
+        const total = Math.max(1, s.party.length + s.reserve.length);
+        if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? total - 1 : 1)) % total } } : prev);
+        if (key === "KeyJ") {
+          if (p.cursor < s.party.length) benchMember(p.cursor);
+          else deployMember(p.cursor - s.party.length);
+        }
+        return;
+      }
+      if (p.kind === "souls") {
+        if (key === "KeyK") { openPanel("root"); return; }
+        // 元神页：查看持有元神，已有武将 J 升星，未拥有且满 10 元神 J 合成 1★。
+        const entries = soulEntriesOf(s.party, s.reserve, s.souls);
+        if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? Math.max(1, entries.length) - 1 : 1)) % Math.max(1, entries.length) } } : prev);
+        if (key === "KeyJ") {
+          const e = entries[p.cursor];
+          if (e) { if (e.owned) upgradeMemberStar(e.name); else synthesizeMember(e.name); }
+        }
+        return;
+      }
+      if (p.kind === "mall") {
+        if (key === "KeyK") { openPanel("root"); return; }
+        // 商城页：用当期孔明券兑换元神 / 道具 / 装备。
+        const count = Math.max(1, KONGMING_MALL_OFFERS.length);
+        if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? count - 1 : 1)) % count, note: null } } : prev);
+        if (key === "KeyJ") {
+          const offer = KONGMING_MALL_OFFERS[p.cursor];
+          if (offer) void buyMallOffer(offer.id);
+        }
         return;
       }
       if (key === "KeyK") { if (p.kind === "load" || p.kind === "save") closePanel(); else openPanel("root"); return; }
@@ -5180,7 +5533,10 @@ const useSkillInfo = useCallback((name: string) => {
           return;
         }
         if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? Math.max(1, bag.length) - 1 : 1)) % Math.max(1, bag.length) } } : prev);
-        if (key === "KeyJ") { const it = bag[p.cursor]; if (it) useInventoryItem(it.name, memberIdx); }
+        if (key === "KeyJ") {
+          const it = bag[p.cursor];
+          if (it) beginInventoryItem(it.name, memberIdx);
+        }
         return;
       }
       if (p.kind === "equipment") {
@@ -5275,7 +5631,7 @@ const useSkillInfo = useCallback((name: string) => {
       else if (key === "KeyJ") void interact();
       else if (key === "KeyK") openPanel("root");
     }
-  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, buyShopItem, changeFormation, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, saveGame, sellShopItem, startNewGame, swapReserveWithParty, synthesizeMember, toast, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
+  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, saveGame, sellShopItem, startNewGame, swapReserveWithParty, synthesizeMember, toast, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
 
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
@@ -5479,15 +5835,18 @@ const useSkillInfo = useCallback((name: string) => {
   const showDialoguePortrait = Boolean(s.dialogue?.profile && dialogueFace);
   const titleLabels = ["解甲归田", "厉兵秣马", "匡扶汉室", "初出茅庐"];
   const titleHints = ["退出游戏", "设置", "读取存档", "开始新游戏"];
-  const rootLabels = ["部将", "队列", "装备", "物品", "谋略", "阵形", "剧情", "保存", "设置", "返回"];
+  const rootLabels = [...ROOT_LABELS, "返回"];
   const panelTitle: Record<string, string> = {
     root: "军帐",
     generals: "部将",
+    roster: "武将",
     party: "队列",
     inventory: "物品",
     equipment: "装备",
     skills: "谋略",
     formations: "阵形",
+    souls: "元神",
+    mall: "商城",
     story: "剧情",
     save: "保存进度",
     load: "读取进度",
@@ -5506,7 +5865,7 @@ const useSkillInfo = useCallback((name: string) => {
     const totals = new Map<string, number>();
     for (const m of s.party) {
       for (const it of normalizeBag(m.bag)) {
-        if (data.items.get(it.name)?.heal) totals.set(it.name, (totals.get(it.name) ?? 0) + it.count);
+        if (itemEffectKind(data.items.get(it.name))) totals.set(it.name, (totals.get(it.name) ?? 0) + it.count);
       }
     }
     return [...totals.entries()].map(([name, count]) => ({ name, count }));
@@ -6155,25 +6514,30 @@ const useSkillInfo = useCallback((name: string) => {
                     <small>W/S 选择　K 返回</small>
                   </div>
                 ) : battle.menu === "attack" || battle.menu === "target" ? (() => {
-                  const sk = battle.menu === "target" && battle.skill ? data.skills.get(battle.skill) : undefined;
-                  const ourSide = !!(sk?.heal || sk?.resurrect);
+                  // 计策目标或道具目标（battle.item）：道具只选我方武将，招魂丹限阵亡、回复药限存活。
+                  const itemData = battle.menu === "target" && battle.item ? data.items.get(battle.item) : undefined;
+                  const itemKind = itemEffectKind(itemData);
+                  const sk = battle.menu === "target" && !itemData && battle.skill ? data.skills.get(battle.skill) : undefined;
+                  const ourSide = !!itemData || !!(sk?.heal || sk?.resurrect);
                   const list = battle.menu === "target"
-                    ? battle.units.filter((u) => (ourSide ? u.side === "player" : u.side === "enemy") && u.hp > 0)
+                    ? battle.units.filter((u) => u.side === (ourSide ? "player" : "enemy") && (itemKind === "revive" ? u.hp <= 0 : u.hp > 0))
                     : enemies;
-                  const canAll = !!sk && (sk.targetScope & 1) !== 0;
+                  const canAll = !itemData && !!sk && (sk.targetScope & 1) !== 0;
                   const all = canAll && !!battle.allTargets;
                   const now = list[battle.cursor];
                   return (
                     <div className={styles.battleTargetPrompt}>
                       <p className={styles.battlePanelTitle}>
-                        {battle.menu === "target"
-                          ? `${battle.skill} · ${all ? "全体" : "单体"}${ourSide ? "回复" : ""}`
-                          : "攻击 · 选择目标"}
+                        {itemData
+                          ? `${battle.item} · ${itemKind === "revive" ? "选择阵亡武将" : "选择使用对象"}`
+                          : battle.menu === "target"
+                            ? `${battle.skill} · ${all ? "全体" : "单体"}${ourSide ? "回复" : ""}`
+                            : "攻击 · 选择目标"}
                       </p>
                       <div className={styles.battleTargetNow}>
                         <span className={styles.commandCursor} />
                         <b>{all ? (ourSide ? "我方全体" : "敌方全体") : now?.name ?? "无目标"}</b>
-                        {!all && <em>兵 {now?.hp ?? 0}</em>}
+                        {!all && <em>兵 {itemData ? `${now?.hp ?? 0}/${now?.maxHp ?? 0}` : now?.hp ?? 0}</em>}
                         {all && <em>{list.length} 名</em>}
                       </div>
                       {canAll ? (
@@ -6181,7 +6545,7 @@ const useSkillInfo = useCallback((name: string) => {
                           右键 / A·D 切换：{all ? "全体" : "单体"}
                         </button>
                       ) : null}
-                      <small>{canAll ? "W/S 选目标　A/D 全体↔单体　J 确认　K 返回" : "W/S 选敌　J 确认　K 返回"}</small>
+                      <small>{canAll ? "W/S 选目标　A/D 全体↔单体　J 确认　K 返回" : `W/S 选${itemData ? "使用对象" : "敌"}　J 确认　K 返回`}</small>
                     </div>
                   );
                 })() : battle.menu === "skill" ? (
@@ -6211,7 +6575,7 @@ const useSkillInfo = useCallback((name: string) => {
                         <span className={battle.cursor === i ? styles.commandCursor : undefined} />{it.name}<em>× {it.count}</em>
                       </div>
                     ))}
-                    <small>J 使用于 {leader?.name}　K 返回</small>
+                    <small>W/S 选择　J 使用（招魂丹 / 回复药需选我方武将）　K 返回</small>
                   </div>
                 ) : null}
               </div>
@@ -6272,39 +6636,8 @@ const useSkillInfo = useCallback((name: string) => {
                       {s.party.map((member, i) => (
                         <span key={member.key} className={(panel.member ?? 0) === i ? styles.tabOn : undefined}>{member.name}{starText(member.star)}{member.id === s.adviser ? "·军师" : ""}</span>
                       ))}
-                      <small>A/D 切换　J 任军师／卸任　L 升星　U 元神库</small>
+                      <small>A/D 切换　J 任军师／卸任　L 升星（元神见军帐·元神页）</small>
                     </div>
-                    {panel.stage === "item" && (() => {
-                      const soulList = Object.entries(s.souls).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
-                      return (
-                        <div className={styles.soulBox}>
-                          <div className={styles.moneyLine}>元神库　<b>10 元神合成 1★ · 已有武将升星 20/50/120/250</b></div>
-                          {soulList.length === 0 && <p className={styles.emptyText}>尚无元神（常驻招募重复武将可转化）</p>}
-                          {soulList.map(([name, count], i) => {
-                            const owned = s.party.find((x) => x.name === name) ?? s.reserve.find((x) => x.name === name);
-                            const star = owned ? clampStar(owned.star ?? 1) : 0;
-                            const action = owned
-                              ? star >= MAX_STAR ? "已满星" : `升星需 ${STAR_UP_COST[star]}`
-                              : count >= SOUL_SYNTH_COST ? "J 合成 1★" : `合成需 ${SOUL_SYNTH_COST}`;
-                            return (
-                              <div
-                                key={name}
-                                data-km-cursor={panel.cursor === i ? "1" : undefined}
-                                className={`${styles.listRow} ${panel.cursor === i ? styles.rowOn : ""}`}
-                                onClick={() => {
-                                  mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev);
-                                  fireKey("KeyJ");
-                                }}
-                              >
-                                <span>{name}{owned ? ` ${starText(star)}` : "（未拥有）"}</span>
-                                <span>元神 ×{count}　{action}</span>
-                              </div>
-                            );
-                          })}
-                          <small>W/S 选择　J 合成／升星　U 返回武将</small>
-                        </div>
-                      );
-                    })()}
                     <div className={styles.moneyLine}>
                       军师 <b>{adviser ? `${adviser.name}　剩余 SP ${s.mp} / ${spMax}` : "未设置　J 任命"}</b>
                     </div>
@@ -6364,6 +6697,130 @@ const useSkillInfo = useCallback((name: string) => {
                         </div>
                       </section>
                     </div>
+                  </div>
+                );
+              })()}
+
+              {panel.kind === "roster" && (
+                <div className={styles.panelBody} data-km-scroll="1">
+                  <div className={styles.moneyLine}>
+                    出战 <b>{s.party.length} / {PARTY_LIMIT}</b> · 待命 <b>{s.reserve.length}</b>
+                  </div>
+                  <div className={styles.invTitle}>出战武将（{s.party.length}/{PARTY_LIMIT}）　J 下阵</div>
+                  {s.party.map((m, i) => (
+                    <div
+                      key={m.key}
+                      data-km-cursor={panel.cursor === i ? "1" : undefined}
+                      className={`${styles.partyRow} ${panel.cursor === i ? styles.rowOn : ""}`}
+                      onClick={() => {
+                        mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev);
+                        fireKey("KeyJ");
+                      }}
+                    >
+                      <span>{i + 1}</span>
+                      <b>{m.name}{starText(m.star)}{i === 0 ? "（队长）" : ""}</b>
+                      <span>Lv {m.level}</span>
+                      <span>{m.hp} / {m.maxHp}</span>
+                      <span>{m.dead ? "重伤" : "可战"}　J 下阵</span>
+                    </div>
+                  ))}
+                  {s.party.length === 0 && <p className={styles.emptyText}>尚无出战武将</p>}
+                  <div className={styles.invTitle}>待命武将（{s.reserve.length}）　J 上阵</div>
+                  {s.reserve.map((m, i) => {
+                    const idx = s.party.length + i;
+                    return (
+                      <div
+                        key={m.key}
+                        data-km-cursor={panel.cursor === idx ? "1" : undefined}
+                        className={`${styles.partyRow} ${panel.cursor === idx ? styles.rowOn : ""}`}
+                        onClick={() => {
+                          mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: idx } } : prev);
+                          fireKey("KeyJ");
+                        }}
+                      >
+                        <span>{i + 1}</span>
+                        <b>{m.name}{starText(m.star)}</b>
+                        <span>Lv {m.level}</span>
+                        <span>{m.hp} / {m.maxHp}</span>
+                        <span>待命　J 上阵</span>
+                      </div>
+                    );
+                  })}
+                  {s.reserve.length === 0 && <p className={styles.emptyText}>暂无待命武将（常驻招募可获得）</p>}
+                  <p className={styles.partyHint}>W/S 选择　J 下阵／上阵　K 返回（出战上限 {PARTY_LIMIT} 人）</p>
+                </div>
+              )}
+
+              {panel.kind === "souls" && (() => {
+                const entries = soulEntriesOf(s.party, s.reserve, s.souls);
+                const total = Object.values(s.souls).reduce((a, b) => a + Math.max(0, b), 0);
+                return (
+                  <div className={styles.panelBody} data-km-scroll="1">
+                    <div className={styles.moneyLine}>
+                      持有元神 <b>{entries.length} 种 · {total} 个</b>
+                      <span className={styles.formationHint}>1★ 合成 10 · 升星 1→2 需 20 / 2→3 需 50 / 3→4 需 120 / 4→5 需 250</span>
+                    </div>
+                    {entries.length === 0 && <p className={styles.emptyText}>尚无元神（常驻招募重复武将可转化，商城可用券兑换）</p>}
+                    {entries.map((e, i) => {
+                      const action = e.owned
+                        ? e.star >= MAX_STAR
+                          ? "已满星"
+                          : e.count >= (STAR_UP_COST[e.star] ?? 0)
+                            ? `J 升星 ${e.star}★→${e.star + 1}★（需 ${STAR_UP_COST[e.star]}）`
+                            : `升星需 ${STAR_UP_COST[e.star]}（现有 ${e.count}）`
+                        : e.count >= SOUL_SYNTH_COST
+                          ? `J 合成 1★（需 ${SOUL_SYNTH_COST}）`
+                          : `合成需 ${SOUL_SYNTH_COST}（现有 ${e.count}）`;
+                      const ready = e.owned
+                        ? e.star < MAX_STAR && e.count >= (STAR_UP_COST[e.star] ?? 0)
+                        : e.count >= SOUL_SYNTH_COST;
+                      return (
+                        <div
+                          key={e.name}
+                          data-km-cursor={panel.cursor === i ? "1" : undefined}
+                          className={`${styles.listRow} ${panel.cursor === i ? styles.rowOn : ""}`}
+                          onClick={() => {
+                            mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev);
+                            fireKey("KeyJ");
+                          }}
+                        >
+                          <span>{e.name}{e.owned ? ` ${starText(e.star)}` : "（未拥有）"}</span>
+                          <span>元神 ×{e.count}　{ready ? "◆ " : ""}{action}</span>
+                        </div>
+                      );
+                    })}
+                    <p className={styles.partyHint}>W/S 选择　J 升星／合成 1★　K 返回</p>
+                  </div>
+                );
+              })()}
+
+              {panel.kind === "mall" && (() => {
+                const couponName = activity?.couponName ?? "孔明券";
+                return (
+                  <div className={styles.panelBody} data-km-scroll="1">
+                    <div className={styles.moneyLine}>
+                      所持 <b>{activity ? `${couponName} ${couponTickets} 张` : "未登录 / 无活动券"}</b>
+                      <span className={styles.formationHint}>J 兑换</span>
+                    </div>
+                    {KONGMING_MALL_OFFERS.map((offer, i) => {
+                      const short = couponTickets < offer.tickets;
+                      return (
+                        <div
+                          key={offer.id}
+                          data-km-cursor={panel.cursor === i ? "1" : undefined}
+                          className={`${styles.listRow} ${panel.cursor === i ? styles.rowOn : ""}`}
+                          onClick={() => {
+                            mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev);
+                            fireKey("KeyJ");
+                          }}
+                        >
+                          <span>[{offer.category}] {offer.label}</span>
+                          <span>{offer.tickets} 张券{short ? "（券不足）" : ""}　<em>{offer.desc}</em></span>
+                        </div>
+                      );
+                    })}
+                    {panel.note && <div className={styles.moneyLine}>提示：<b>{panel.note}</b></div>}
+                    <p className={styles.partyHint}>W/S 选择　J 用 {couponName} 兑换　K 返回</p>
                   </div>
                 );
               })()}
@@ -6444,6 +6901,42 @@ const useSkillInfo = useCallback((name: string) => {
                 const memberIdx = clamp(panel.member ?? 0, 0, Math.max(0, s.party.length - 1));
                 const m = s.party[memberIdx];
                 const bag = normalizeBag(m?.bag);
+                if (panel.stage === "target" && panel.item) {
+                  const item = data.items.get(panel.item);
+                  const kind = itemEffectKind(item);
+                  const targets = item ? itemTargetsOf(s.party, item) : [];
+                  const cursor = clamp(panel.cursor, 0, Math.max(0, targets.length - 1));
+                  return (
+                    <div className={styles.panelBody} data-km-scroll="1">
+                      <div className={styles.invTitle}>
+                        {panel.item} · {kind === "revive" ? "选择要复活的武将" : "选择使用对象"}
+                      </div>
+                      {targets.length === 0 && <p className={styles.emptyText}>没有可使用的对象</p>}
+                      {targets.map((partyIdx, i) => {
+                        const t = s.party[partyIdx];
+                        if (!t) return null;
+                        return (
+                          <div
+                            key={t.key}
+                            data-km-cursor={cursor === i ? "1" : undefined}
+                            className={`${styles.partyRow} ${cursor === i ? styles.rowOn : ""}`}
+                            onClick={() => {
+                              mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev);
+                              fireKey("KeyJ");
+                            }}
+                          >
+                            <span>{partyIdx + 1}</span>
+                            <b>{t.name}{starText(t.star)}</b>
+                            <span>Lv {t.level}</span>
+                            <span>兵 {t.hp} / {t.maxHp}</span>
+                            <span>{t.dead ? "阵亡" : "存活"}</span>
+                          </div>
+                        );
+                      })}
+                      <small>W/S 选择对象　J 使用　K 返回物品</small>
+                    </div>
+                  );
+                }
                 return (
                   <div className={styles.panelBody} data-km-scroll="1">
                     <div className={styles.moneyLine}>所持金 <b>{s.money}</b></div>
@@ -6470,7 +6963,7 @@ const useSkillInfo = useCallback((name: string) => {
                           </div>
                         ))}
                         {bag.length === 0 && <p className={styles.emptyText}>该武将囊中空空</p>}
-                        <small>W/S 选择　J 使用于 {m.name}　K 返回</small>
+                        <small>W/S 选择　J 使用（单品道具先选武将）　K 返回</small>
                       </>
                     )}
                   </div>

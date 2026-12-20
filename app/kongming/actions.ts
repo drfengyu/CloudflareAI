@@ -11,6 +11,7 @@ import {
   KONGMING_TCR_TOPUP_TYPE,
   type KongmingActivityConfig,
 } from "@/lib/kongming/activity-config";
+import { mallOfferById } from "@/lib/kongming/mall";
 import { getKongmingActivityConfig } from "@/lib/kongming/activity-settings";
 import { requireUser } from "@/lib/usage/meter";
 
@@ -193,6 +194,59 @@ export async function redeemKongmingGoldAction(input: {
       gold: offer.gold,
       tickets,
       remaining: activity.tickets - tickets,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : "兑换失败",
+    };
+  }
+}
+
+export interface KongmingMallBuyResult {
+  success: boolean;
+  message: string;
+  /** 本次扣掉的当期活动券张数。 */
+  tickets?: number;
+  /** 结算后剩余的当期活动券张数，界面直接刷新。 */
+  remaining?: number;
+}
+
+/**
+ * 军帐 · 商城：用当期孔明券兑换元神 / 道具 / 装备。
+ *
+ * 档位只能命中服务端 `KONGMING_MALL_OFFERS`，券在服务端走 `payWithCoupon` 扣减，
+ * 奖励由客户端在服务端成功后写入存档（与券房兑金一致）。
+ */
+export async function buyKongmingMallOfferAction(input: {
+  offerId: string;
+}): Promise<KongmingMallBuyResult> {
+  try {
+    const userId = await requireUser();
+    const config = await getKongmingActivityConfig();
+    const activity = await getActivityCouponView(userId, "kongming");
+    if (activity.status !== "active" || !activity.activityKey) {
+      return { success: false, message: "孔明传活动未开启或不在活动期内" };
+    }
+    const offer = mallOfferById(String(input.offerId ?? ""));
+    if (!offer) return { success: false, message: "商品不存在，请刷新页面" };
+    if (offer.tickets > config.maxCouponsPerExchange) {
+      return {
+        success: false,
+        message: `单次最多兑换 ${config.maxCouponsPerExchange} 张`,
+      };
+    }
+    const unit = activity.unitCredits > 0 ? activity.unitCredits : 1;
+    const cost = Math.round(offer.tickets * unit * 100) / 100;
+    const paid = await payWithCoupon(userId, "kongming", activity.activityKey, cost, unit);
+    if (!paid.ok) return { success: false, message: paid.reason };
+
+    revalidatePath("/kongming");
+    return {
+      success: true,
+      message: `已用 ${offer.tickets} 张${activity.couponName}兑换 ${offer.label}`,
+      tickets: offer.tickets,
+      remaining: Math.max(0, activity.tickets - offer.tickets),
     };
   } catch (error) {
     return {
