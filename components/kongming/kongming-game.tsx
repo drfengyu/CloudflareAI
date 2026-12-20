@@ -170,6 +170,10 @@ interface BattleUnit {
   critPower: number;
   /** 原版 `BattleCharacterData.enemySkills.formations` → `BattleCharacter.Formations`：敌方 AI 可摆的阵形。 */
   formations?: string[];
+  /** 原版 `Character.Id`：优先攻击目标按这个匹配。 */
+  charId?: number;
+  /** 原版 `Character.EnemyPriorityAttackTargets`（神秘将军 → 颜良 / 文丑）。 */
+  priorityTargets?: number[];
 }
 
 interface NpcWalkState {
@@ -1849,6 +1853,7 @@ export default function KongmingGame({
         key: `p${index}`,
         side: "player",
         name: m.name,
+        charId: c?.id ?? m.id,
         profile: m.profile,
         // 原版战斗角色贴图取 `Character.modelTexture`；队伍项没带时按名字回填。
         model: m.model ?? d.characters.get(m.name)?.modelTexture ?? null,
@@ -1915,6 +1920,8 @@ export default function KongmingGame({
         // 没有配表才退回 BattleCharacterData.formations。AI 的随机变阵就从这里挑。
         formations: (enemySkillSet?.formations ?? (real as { formations?: string[] } | null)?.formations ?? [])
           .filter((f) => d.formations.has(f)),
+        // 原版 `BattleCharacterData.ConvertToCharacter`：EnemyPriorityAttackTargets = attackTargets 的 CharacterData.id。
+        priorityTargets: (real?.attackTargets ?? []).map((t) => t.id).filter((id) => Number.isFinite(id)),
       };
     });
     return { players, enemies, formation };
@@ -2365,7 +2372,15 @@ export default function KongmingGame({
           await sleep(240 / Math.max(0.5, snapRef.current.speed));
           const alivePlayers = units.filter((u) => u.side === "player" && u.hp > 0);
           if (alivePlayers.length === 0) break;
-          const target = alivePlayers[Math.floor(Math.random() * alivePlayers.length)];
+          // 原版 `AttackAI.Select`：`Character.EnemyPriorityAttackTargets` 非空时，先在
+          // `playerTeamData.Characters` 里找第一个「在列表内且没阵亡」的，改打他
+          // （神秘将军的 attackTargets = 颜良 / 文丑，所以只会打颜良 / 文丑）；
+          // 找不到才回到默认的随机目标。
+          let target = alivePlayers[Math.floor(Math.random() * alivePlayers.length)];
+          if (current.priorityTargets && current.priorityTargets.length > 0) {
+            const forced = alivePlayers.find((p) => p.charId != null && current.priorityTargets!.includes(p.charId));
+            if (forced) target = forced;
+          }
           // 原版 `AttackAI.Select`：谋略点为 0 或「力量决定普攻」命中时直接普攻；否则按血量档
           // 抽一次 `Random.Range(0, 16)`，落到哪一档就出哪一类行动（攻击计策 / 回复计策 /
           // 变阵 / 增益计策）。变阵要求全队 5 人存活且当前还是默认阵形。
@@ -2728,7 +2743,7 @@ export default function KongmingGame({
           round: s.battle.round,
           dialog: s.battle.dialog ?? null,
           outcome: s.battle.outcome?.kind ?? null,
-          log: s.battle.log.slice(0, 3),
+          log: s.battle.log.slice(0, 8),
         } : null,
         events: (scene?.events ?? [])
           .filter((e) => e.when === 3 || e.when === 1)

@@ -198,6 +198,8 @@ export interface EnemyStat {
   enemySkills: string | null;
   award: string | null;
   skills: (string | null)[];
+  /** 原版 `BattleCharacterData.attackTargets`：Character 优先攻击目标（神秘将军 → 颜良 / 文丑）。 */
+  attackTargets?: { id: number; name: string }[];
 }
 
 export interface EnemySkillData {

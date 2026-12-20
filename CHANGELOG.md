@@ -1,3 +1,10 @@
+## [0.108.23] - 2026-12-20
+
+### 神秘将军锁定颜良文丑与冀州底图静态小人清理
+
+- **神秘将军优先攻击颜良 / 文丑**：原版 `Tstd2.Battle.AI/AttackAI.cs` 选目标时先判 `character.Character.EnemyPriorityAttackTargets`，有配置就在 `playerTeamData.Characters` 里找第一个「在列表内且未阵亡」的作目标，找不到才走随机；`BattleCharacterData.cs` 由 `attackTargets` 写入这份 id 列表，全 121 场只有「2-神秘将军」「2-神秘将军诛文丑」配了它（颜良 132 / 文丑 131）。`export_enemy_stats.py` 起读 `d.attackTargets` 后重导 `data/desktop_enemies.json`，新脚本 `tools/desktop-import/merge_enemy_attack_targets.py` 把两场的 `attackTargets:[{id,name}]` 并进 `content.json` 的 `enemyStats`；`EnemyStat` 增可选字段 `attackTargets`，前端 `BattleUnit` 增 `charId` / `priorityTargets`，敌方普攻目标先在两军存活名单里找优先目标、没有才随机。实机（`__kmBattle` 直开两场）：带颜良文丑时第一回合「神秘将军苦战 攻击 颜良，歼敌 3000」，诛文丑场「攻击 文丑」。
+- **冀州底图烘焙小人去掉 7 处**：城镇底图（layer-0）里美术烘了站立小人，NPC 着色后活 NPC 是调色板 tint 的行走条带，底图上那份保持原色，就是「着过色的 NPC 旁边还站着没着色的静止贴图」。新写 `tools/desktop-import/erase_town_figures.py`：按 `npc-motion.json` 各带 `base` 的 `id@格` 定位人物色中心，在「同相位地面偏移（整周期 / 半周期 / 两周期）」里挑边界最吻合的方框做同尺寸克隆回填，支持 `OVERRIDES` 手工框、擦后残色检查与复核剪贴表；冀州 7 处（51001 / 51002 / 51003 / 51004 / 51006 / 12153 两名守卫）逐处前后对比确认干净、屋顶招牌水岸线未动。其余 49 座镇的自动批量结果目视复核发现会误伤屋顶、帐篷、灌木并把装饰复制成灌木，**已全部从 git 回退**，脚本与复核图保留以便逐镇加手工框后再启用。
+
 ## [0.108.22] - 2026-12-10
 
 ### 战斗剧情脚本调度与白马坡斩颜良诛文丑

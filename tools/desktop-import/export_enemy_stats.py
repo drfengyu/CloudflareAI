@@ -25,6 +25,13 @@ for o in env.objects:
             try:
                 d=p.deref_parse_as_object()
                 cd=d.characterData.deref_parse_as_object() if d.characterData else None
+                targets=[]
+                for t in getattr(d,"attackTargets",[]):
+                    try:
+                        tcd=t.deref_parse_as_object()
+                        targets.append({"id":int(getattr(tcd,"id",0) or 0),"name":getattr(tcd,"m_Name","") or ""})
+                    except Exception:
+                        pass
                 enemies.append({
                     "name": getattr(d,"m_Name","") or "",
                     "tag": getattr(d,"tag","") or "",
@@ -38,6 +45,7 @@ for o in env.objects:
                     "enemySkills": ref_name(getattr(d,"enemySkills",None)),
                     "award": ref_name(getattr(d,"award",None)),
                     "skills": [ref_name(x) for x in getattr(d,"skills",[])],
+                    **({"attackTargets": targets} if targets else {}),
                 })
             except Exception:
                 enemies.append(None)
