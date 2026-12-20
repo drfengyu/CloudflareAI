@@ -2743,7 +2743,8 @@
 .fade {
   position: absolute;
   inset: 0;
-  z-index: 23;
+  /* 低于对话框层（22）：原版训练场 Fade(true) 后要在黑幕上显示升级台词。 */
+  z-index: 21;
   background: #000;
 }
 
@@ -3026,6 +3027,125 @@
 .touchK {
   background: rgba(30, 36, 46, 0.38);
   border-color: rgba(198, 210, 228, 0.42);
+}
+
+/* ------------------------------------------------------------------ */
+/* 元神库 / 券房常驻招募                                                */
+/* ------------------------------------------------------------------ */
+
+.soulBox {
+  margin: 0.4em 0;
+  padding: 0.5em 0.6em;
+  border: 1px solid rgba(180, 158, 110, 0.35);
+  background: rgba(12, 16, 12, 0.75);
+  max-height: 14em;
+  overflow-y: auto;
+}
+
+.soulButton {
+  margin-top: 0.35em;
+  padding: 0.28em 0.6em;
+  border: 1px solid rgba(214, 180, 96, 0.55);
+  background: rgba(58, 42, 16, 0.72);
+  color: #f0d898;
+  font: inherit;
+  font-size: 0.82em;
+  cursor: pointer;
+}
+
+.soulButton small {
+  display: block;
+  margin-top: 0.15em;
+  opacity: 0.88;
+}
+
+.soulButton:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.gachaGrid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.5em;
+  width: 100%;
+}
+
+.gachaCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25em;
+  padding: 0.45em 0.35em;
+  border: 1px solid rgba(180, 158, 110, 0.35);
+  background: rgba(16, 20, 15, 0.92);
+  color: #c8c1ac;
+  text-align: center;
+  font-size: 0.82em;
+  animation: gachaFlip 0.28s ease-out;
+}
+
+.gachaCard b {
+  color: #f6e4b0;
+}
+
+.gachaCard em {
+  color: #9fd18a;
+  font-style: normal;
+}
+
+.gachaCard[data-star="4"] {
+  border-color: rgba(150, 190, 255, 0.7);
+  box-shadow: 0 0 0.6em rgba(110, 160, 255, 0.3);
+}
+
+.gachaCard[data-star="5"] {
+  border-color: rgba(255, 205, 90, 0.85);
+  box-shadow: 0 0 0.8em rgba(255, 196, 70, 0.45);
+}
+
+.gachaCardBack {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 6.2em;
+  font-size: 1.4em;
+  color: rgba(240, 216, 152, 0.75);
+  background: repeating-linear-gradient(45deg, rgba(70, 52, 22, 0.85) 0 6px, rgba(48, 34, 14, 0.85) 6px 12px);
+}
+
+.gachaIcon {
+  width: 100%;
+  max-width: 72px;
+  height: 72px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.gachaIconText {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 72px;
+  height: 72px;
+  font-size: 1.6em;
+  font-weight: 700;
+  color: #f6e4b0;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+/* 战斗前进/退回原位：与原版 MoveTo(Front/Origin) 0.2s 缓动一致。 */
+.battleSprite,
+.battleSpellFx,
+.battleTargetMark {
+  transition: left 0.18s ease, right 0.18s ease;
+}
+
+@keyframes gachaFlip {
+  0% { transform: rotateY(90deg) scale(0.85); opacity: 0.2; }
+  100% { transform: rotateY(0deg) scale(1); opacity: 1; }
 }
 
 

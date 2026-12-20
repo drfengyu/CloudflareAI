@@ -51,6 +51,28 @@ import { KongmingCouponPanel } from "./kongming-coupon-panel";
 import { gameAudio } from "@/lib/game/audio";
 import { SoundToggle } from "@/components/activity/sound-toggle";
 import { TintedSprite, TintedSvgSprite } from "./tinted-sprite";
+import {
+  BAG_SIZE,
+  DUP_SOUL_GAIN,
+  GACHA_CHARACTER_RATE,
+  GACHA_EXCLUDED,
+  GACHA_SINGLE_COST,
+  GACHA_STAR_WEIGHTS,
+  GACHA_TEN_COST,
+  MAX_STAR,
+  SOUL_SYNTH_COST,
+  STAR_UP_COST,
+  addToBag,
+  bagHasRoom,
+  clampStar,
+  countInBag,
+  normalizeBag,
+  removeFromBag,
+  scaleByStar,
+  starScale,
+  starText,
+  type BagSlot,
+} from "@/lib/kongming/progression";
 import styles from "./kongming-game.module.css";
 
 type Screen = "loading" | "title" | "prologue" | "field" | "battle" | "gameover";
@@ -96,12 +118,13 @@ interface Member {
   equipment: Record<number, string | null>;
   skills: string[];
   dead: boolean;
+  /** 星级 1–5：基础属性 = 原版 × 20% × 星级，初始 1★。 */
+  star?: number;
+  /** 每名武将单独的 8 格随身物品栏，同物品累计数量。 */
+  bag?: BagSlot[];
 }
 
-interface InventorySlot {
-  name: string;
-  count: number;
-}
+type InventorySlot = BagSlot;
 
 type PanelKind =
   | "root"
@@ -174,6 +197,8 @@ interface BattleUnit {
   charId?: number;
   /** 原版 `Character.EnemyPriorityAttackTargets`（神秘将军 → 颜良 / 文丑）。 */
   priorityTargets?: number[];
+  /** 原版 `BattleCharacter.MoveTo(Front)`：选择指令/执行指令时向前迈一格（总攻不动）。 */
+  step?: boolean;
 }
 
 interface NpcWalkState {
@@ -341,6 +366,13 @@ function battleSlotShift(formation: FormationData | undefined | null, index: num
   return BATTLE_POS_SHIFT[pos] ?? 0;
 }
 
+/** 原版 `BattlePosition[Dir.Front]`：Normal→Front、Front→Offensive、Back→Normal、Offensive 不动。 */
+const BATTLE_FRONT_POS: Record<number, number> = { 0: 0, 1: 0, 2: 1, 3: 2 };
+function battleFrontShift(formation: FormationData | undefined | null, index: number) {
+  const pos = formation?.positions?.[index]?.OriginPos ?? 2;
+  return BATTLE_POS_SHIFT[BATTLE_FRONT_POS[pos] ?? 1] ?? 0;
+}
+
 /**
  * 原版 `AttackAI.Selects`：行 = 血量档（≥70% 前 3 档 / ≥50% 第 4-5 档 / ≥40% 第 6-7 档 / 其余 4 档），
  * 列固定 4 个阈值 [攻击计策, 回复计策, 变阵, 增益计策]，判定用 `Random.Range(0, 16)`。
@@ -371,10 +403,110 @@ function attackAiSelectRow(hp: number, maxHp: number) {
 
 const pickOne = <T,>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
 
+/** 常驻招募池（模块级纯函数）：有战斗模型且不属于稀有 / 剧情 / 杂兵的我方、敌方武将。 */
+function gachaPoolOf(d: GameData): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const c of d.characters.values()) {
+    const name = (c.name ?? "").trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    if (!c.modelTexture) continue;
+    if (GACHA_EXCLUDED.has(name)) continue;
+    if (/\d$/.test(name)) continue;
+    if (!c.stats || ((c.stats[4] ?? 0) <= 0 && (c.stats[5] ?? 0) <= 0)) continue;
+    out.push(name);
+  }
+  return out.sort();
+}
+
+function rollGachaStar(): number {
+  const total = GACHA_STAR_WEIGHTS.reduce((s, [, w]) => s + w, 0);
+  let r = Math.random() * total;
+  for (const [star, w] of GACHA_STAR_WEIGHTS) {
+    r -= w;
+    if (r < 0) return star;
+  }
+  return 1;
+}
+
+function storageAdd(list: BagSlot[], name: string, count: number, cap = 40): { list: BagSlot[]; left: number } {
+  const next = list.map((s) => ({ ...s }));
+  const same = next.find((s) => s.name === name);
+  if (same) { same.count += count; return { list: next, left: 0 }; }
+  if (next.length < cap) { next.push({ name, count }); return { list: next, left: 0 }; }
+  return { list: next, left: count };
+}
+
+function storageRemove(list: BagSlot[], index: number, count = 1): { list: BagSlot[]; name: string | null } {
+  const hit = list[index];
+  if (!hit) return { list, name: null };
+  const next = list.map((s, i) => (i === index ? { ...s, count: s.count - count } : s)).filter((s) => s.count > 0);
+  return { list: next, name: hit.name };
+}
+
+/** 战败回皇宫时直接复活（满血）的关键人物；其余阵亡武将需使用「招魂」类道具复活。 */
+const DEFEAT_REVIVE_NAMES = new Set([
+  "刘备", "关羽", "张飞", "赵云", "诸葛亮", "庞统", "姜维",
+  "黄忠", "马超", "魏延", "关兴", "张苞", "关索", "徐庶",
+]);
+/** 无法按地名匹配时，按章节回退到对应区域皇宫。 */
+const PALACE_BY_CHAPTER: Record<number, number> = {
+  1: 12, 2: 24, 3: 54, 4: 40, 5: 40, 6: 129, 7: 135, 8: 165,
+};
+
+/** 战败后要回的「当前区域皇宫」：先按当前场景名匹配同区域宫殿，再按章节回退。 */
+function palaceForDefeat(data: GameData | null, scene: Scene | null, chapter: number): Scene | null {
+  if (!data) return null;
+  const palaces = data.scenes.filter((s) => s.map && /宫殿|皇宫/.test(s.name));
+  if (scene && palaces.some((p) => p.level === scene.level)) return scene;
+  if (scene) {
+    const name = scene.name;
+    const matched = palaces.find((p) => {
+      const region = p.name.replace(/宫殿.*$/, "").replace(/建成初期|建成后期/g, "");
+      return region.length >= 2 && (name.startsWith(region) || name.includes(region));
+    });
+    if (matched) return matched;
+  }
+  const byChapter = data.scenes.find((s) => s.level === PALACE_BY_CHAPTER[chapter]);
+  if (byChapter) return byChapter;
+  return palaces[0] ?? null;
+}
+
 interface ShopState {
   title: string;
   items: { name: string; price: number; kind: "equipment" | "item" }[];
   cursor: number;
+  /** 商店分「购买 / 出售」两页，A/D 切换；出售页卖的是武将随身物品（原价 75%）。 */
+  mode?: "buy" | "sell";
+  sellCursor?: number;
+  note?: string | null;
+}
+
+interface GachaRoll {
+  kind: "char" | "soul" | "upgrade" | "dup";
+  name: string;
+  star: number;
+  /** 元神数量（抽到元神 / 重复转化时）。 */
+  souls?: number;
+  image: string | null;
+  desc: string;
+}
+
+/** 券房右柜台：常驻武将招募 + 物品寄存/取出。 */
+interface RoomCounterState {
+  tab: "gacha" | "storage";
+  storageMode: "deposit" | "withdraw";
+  cursor: number;
+  /** 存物时选中的武将下标。 */
+  member: number;
+  rolls: GachaRoll[] | null;
+  reveal: number;
+  note: string | null;
+}
+
+interface SaveSouls {
+  [name: string]: number;
 }
 
 interface CouponVendorState {
@@ -396,6 +528,12 @@ interface SavePayload {
   y: number;
   dir: [number, number];
   party: Member[];
+  /** 待命武将（招募获得 / 编外武将），最多可随时与队伍互换。 */
+  reserve?: Member[];
+  /** 各武将的元神数量（抽卡重复转化 / 抽到元神）。 */
+  souls?: SaveSouls;
+  /** 券房寄存处的物品。 */
+  storage?: BagSlot[];
   money: number;
   activityRechargeGold?: number;
   activityConsumeGold?: number;
@@ -405,7 +543,8 @@ interface SavePayload {
   adviser?: number | null;
   level: number;
   exp: number;
-  inventory: InventorySlot[];
+  /** 旧档的共享背包；读档时迁移到各武将随身物品栏。 */
+  inventory?: InventorySlot[];
   flags: Record<string, true>;
   openedChests: Record<string, true>;
   formation: string;
@@ -423,6 +562,9 @@ interface Snap {
   y: number;
   dir: [number, number];
   party: Member[];
+  reserve: Member[];
+  souls: Record<string, number>;
+  storage: BagSlot[];
   money: number;
   /** 本档通过活动券等站外货币换得的金，计入「游戏充值活动」。 */
   activityRechargeGold?: number;
@@ -434,7 +576,6 @@ interface Snap {
   adviser: number | null;
   level: number;
   exp: number;
-  inventory: InventorySlot[];
   flags: Record<string, true>;
   openedChests: Record<string, true>;
   formation: string;
@@ -447,6 +588,7 @@ interface Snap {
   panel: PanelState | null;
   shop: ShopState | null;
   coupon: CouponVendorState | null;
+  room: RoomCounterState | null;
   battle: BattleState | null;
   banner: string | null;
   toast: string | null;
@@ -822,6 +964,9 @@ const EMPTY_SNAP: Snap = {  ready: false,
   y: 0,
   dir: [0, -1],
   party: [],
+  reserve: [],
+  souls: {},
+  storage: [],
   money: 0,
   activityRechargeGold: 0,
   activityConsumeGold: 0,
@@ -830,7 +975,6 @@ const EMPTY_SNAP: Snap = {  ready: false,
   adviser: null,
   level: 1,
   exp: 0,
-  inventory: [],
   flags: {},
   openedChests: {},
   formation: "散开阵",
@@ -842,6 +986,7 @@ const EMPTY_SNAP: Snap = {  ready: false,
   panel: null,
   shop: null,
   coupon: null,
+  room: null,
   battle: null,
   banner: null,
   toast: null,
@@ -1020,6 +1165,8 @@ export default function KongmingGame({
   const autoEventToken = useRef(0);
   const moving = useRef(false);
   const moveRef = useRef<((dx: number, dy: number) => void) | null>(null);
+  /** Lua TeamMoveTo：整队（all=true）或只领队沿直线走到脚本指定格，走完才继续脚本。 */
+  const scriptedMoveRef = useRef<((tx: number, ty: number, all: boolean) => Promise<void>) | null>(null);
   const heldKeys = useRef<Set<string>>(new Set());
   const trailRef = useRef<{ x: number; y: number; dir: [number, number] }[]>([]);
   const followPosRef = useRef<{ x: number; y: number; dir: [number, number] }[]>([]);
@@ -1196,12 +1343,13 @@ export default function KongmingGame({
     return d;
   }, []);
 
-  const makeMember = useCallback((name: string, level: number, dataOverride?: GameData): Member | null => {
+  const makeMember = useCallback((name: string, level: number, dataOverride?: GameData, star = 1): Member | null => {
     const d = dataOverride ?? dataRef.current;
     if (!d) return null;
     const c = d.characters.get(name);
     if (!c) return null;
-    const maxHp = hpFor(c, d.hpLevels, level);
+    const st = clampStar(star);
+    const maxHp = Math.max(1, scaleByStar(hpFor(c, d.hpLevels, level), st));
     const learned = new Set(learnedAtLevel(d.content, level).skills);
     return {
       key: `c${c.id}-${name}`,
@@ -1215,6 +1363,8 @@ export default function KongmingGame({
       equipment: {},
       skills: c.skills.filter((sk) => learned.has(sk)),
       dead: false,
+      star: st,
+      bag: [],
     };
   }, []);
 
@@ -1240,11 +1390,12 @@ export default function KongmingGame({
     const d = dataRef.current;
     if (!d) return m;
     const c = d.characters.get(m.name);
-    const max = hpFor(c, d.hpLevels, level);
+    // 兵力同样按星级折算：1★ = 原版 20%，每星 +20%。
+    const max = Math.max(1, scaleByStar(hpFor(c, d.hpLevels, level), m.star ?? 1));
     // 原版 `Character.LevelUp` 只抬高 `MaxHp`，当前 `Hp` 原样保留；
     // 升级不回血，也不会按百分比把残血放大。
     const hp = Math.min(max, Math.max(0, m.hp));
-    return { ...m, level, maxHp: max, hp, dead: hp <= 0 };
+    return { ...m, level, maxHp: max, hp, dead: hp <= 0, star: clampStar(m.star ?? 1), bag: normalizeBag(m.bag) };
   }, []);
 
   const equipmentStats = useCallback((m: Member) => {
@@ -1264,19 +1415,53 @@ export default function KongmingGame({
     return out;
   }, []);
 
+  /** 基础属性 = 原版 × 星级（1★ 20% … 5★ 100%），装备加成另算不吃星级折扣。 */
   const memberCombatStats = useCallback((m: Member, level = m.level) => {
     const d = dataRef.current;
     const c = d?.characters.get(m.name);
     const eq = equipmentStats(m);
+    const st = m.star ?? 1;
     return {
-      maxHp: hpFor(c, d?.hpLevels ?? new Map(), level),
-      atk: (c?.stats[2] ?? 0) + eq.atk,
-      def: (c?.stats[3] ?? 0) + eq.def,
-      str: (c?.stats[4] ?? 60) + eq.str,
-      ler: (c?.stats[5] ?? 40) + eq.ler,
-      spd: (c?.stats[6] ?? 50) + eq.spd,
+      maxHp: Math.max(1, scaleByStar(hpFor(c, d?.hpLevels ?? new Map(), level), st)),
+      atk: scaleByStar(c?.stats[2] ?? 0, st) + eq.atk,
+      def: scaleByStar(c?.stats[3] ?? 0, st) + eq.def,
+      str: scaleByStar(c?.stats[4] ?? 60, st) + eq.str,
+      ler: scaleByStar(c?.stats[5] ?? 40, st) + eq.ler,
+      spd: scaleByStar(c?.stats[6] ?? 50, st) + eq.spd,
     };
   }, [equipmentStats]);
+
+  /** 把物品发给队伍里第一个能装下的武将（同物品叠加，每将 8 格），返回剩余装不下的数量。 */
+  const giveItemToParty = useCallback((party: Member[], name: string, count: number): { party: Member[]; left: number } => {
+    let left = count;
+    const next = party.map((m) => {
+      if (left <= 0) return m;
+      const bag = normalizeBag(m.bag);
+      if (!bagHasRoom(bag, name)) return m;
+      const res = addToBag(bag, name, left);
+      left = res.left;
+      return { ...m, bag: res.bag };
+    });
+    return { party: next, left };
+  }, []);
+
+  /** 队伍里某物品的总数（每将背包合计）。 */
+  const partyItemCount = useCallback((party: Member[], name: string): number =>
+    party.reduce((sum, m) => sum + countInBag(m.bag, name), 0), []);
+
+  /** 从队伍里扣掉某物品（按队伍顺序扣），返回新队伍与实际扣掉的数量。 */
+  const takeItemFromParty = useCallback((party: Member[], name: string, count: number): { party: Member[]; taken: number } => {
+    let left = count;
+    let taken = 0;
+    const next = party.map((m) => {
+      if (left <= 0) return m;
+      const res = removeFromBag(m.bag, name, left);
+      left -= res.taken;
+      taken += res.taken;
+      return { ...m, bag: res.bag };
+    });
+    return { party: next, taken };
+  }, []);
 
   /** 原版 TeamManager.Adviser：按 id 认人，队里没有此人就当没设军师。 */
   const adviserMemberOf = useCallback((party: Member[], adviser: number | null) =>
@@ -1320,29 +1505,36 @@ export default function KongmingGame({
     });
   }, [adviserMaxMpOf, memberCombatStats, mutate, toast]);
 
-  const autoEquip = useCallback((party: Member[], inventory: InventorySlot[], onlyLeader = false) => {
+  const autoEquip = useCallback((party: Member[], onlyLeader = false) => {
     const d = dataRef.current;
-    if (!d) return { party, inventory };
-    let inv = inventory.map((s) => ({ ...s }));
-    let members = party.map((m) => ({ ...m, equipment: { ...m.equipment } }));
+    if (!d) return { party };
+    let members: Member[] = party.map((m) => ({ ...m, equipment: { ...m.equipment }, bag: normalizeBag(m.bag) }));
     const targets = onlyLeader ? members.slice(0, 1) : members;
     for (const m of targets) {
       for (let slot = 0; slot <= 3; slot++) {
         if (m.equipment[slot]) continue;
-        const idx = inv.findIndex((s) => {
-          const e = d.equipment.get(s.name);
-          return s.count > 0 && e && e.equipType === slot;
-        });
-        if (idx < 0) continue;
-        const chosen = inv[idx];
-        m.equipment[slot] = chosen.name;
-        chosen.count--;
+        let found: { mi: number; si: number; name: string } | null = null;
+        for (let mi = 0; mi < members.length && !found; mi++) {
+          const bag = members[mi].bag ?? [];
+          for (let si = 0; si < bag.length; si++) {
+            const s = bag[si];
+            const e = d.equipment.get(s.name);
+            if (s.count > 0 && e && e.equipType === slot) {
+              found = { mi, si, name: s.name };
+              break;
+            }
+          }
+        }
+        if (!found) continue;
+        m.equipment[slot] = found.name;
+        const bag = members[found.mi].bag ?? [];
+        bag[found.si] = { ...bag[found.si], count: bag[found.si].count - 1 };
+        members[found.mi] = { ...members[found.mi], bag: bag.filter((s) => s.count > 0) };
       }
       m.hp = m.maxHp;
     }
-    inv = inv.filter((s) => s.count > 0);
     members = members.map((m) => recalcHp(m));
-    return { party: members, inventory: inv };
+    return { party: members };
   }, [recalcHp]);
 
   const addExp = useCallback((amount: number, level: number, exp: number) => {
@@ -1733,6 +1925,7 @@ export default function KongmingGame({
       panel: null,
       shop: null,
       coupon: null,
+      room: null,
       battle: null,
       prologuePage: s.prologuePage,
       toast: null,
@@ -1928,6 +2121,8 @@ export default function KongmingGame({
   }, [currentData, memberCombatStats, memberSkillsAtLevel]);
 
   const battlePrompt = useCallback((unit: BattleUnit, menu: BattleState["menu"] = "command", skill: string | null = null) => {
+    // 原版 StartCommand：轮到选择指令时当前武将 MoveTo(Front) 前进一格。
+    if (menu === "command" && unit.hp > 0) unit.step = true;
     return new Promise<BattleAction>((resolve) => {
       battleResolve.current = resolve;
       mutate((s) => {
@@ -1940,9 +2135,13 @@ export default function KongmingGame({
         if (menu === "item") title = "使用物品";
         if (menu === "general") title = "武将";
         if (menu === "target") title = "选择目标";
+        // 原版 StartCommand：轮到选择指令时当前武将 MoveTo(Front) 前进一格。
+        const units = menu === "command"
+          ? s.battle.units.map((x) => (x.key === unit.key && x.hp > 0 ? { ...x, step: true } : x))
+          : s.battle.units;
         return {
           ...s,
-          battle: { ...s.battle, pending: unit.key, menu, cursor: 0, skill, menuTitle: title, log: [`${unit.name} 待命`, ...s.battle.log].slice(0, 8) },
+          battle: { ...s.battle, units, pending: unit.key, menu, cursor: 0, skill, menuTitle: title, log: [`${unit.name} 待命`, ...s.battle.log].slice(0, 8) },
         };
       });
     });
@@ -1973,6 +2172,14 @@ export default function KongmingGame({
   const leaveGameOver = useCallback(() => {
     mutate((prev) => ({ ...prev, screen: "title", scene: null, party: [], battle: null, gameoverReason: "" }));
   }, [mutate]);
+
+  const consumeInventory = useCallback((name: string, count = 1) => {
+    mutate((prev) => {
+      const res = takeItemFromParty(prev.party, name, count);
+      if (!res.taken) return prev;
+      return { ...prev, party: res.party };
+    });
+  }, [mutate, takeItemFromParty]);
 
   const runBattle = useCallback(async (enemyNames: string[], config?: { money?: number; exp?: number; name?: string }) => {
     const s = snapRef.current;
@@ -2280,6 +2487,9 @@ export default function KongmingGame({
           updateUnits(units);
           const action = await battlePrompt(current, "command");
           if (action.type === "offensive") {
+            // 原版 IsOffensive 为真时 MoveTo 不生效：总攻前后全队都不前移。
+            for (const u of units) u.step = false;
+            updateUnits(units);
             allOut = true;
             break;
           }
@@ -2316,6 +2526,12 @@ export default function KongmingGame({
           if (retreatAttempted) continue;
           const action: BattleAction | undefined = allOut ? { type: "attack" } : commands.get(current.key);
           if (!action) continue;
+          // 原版 ExecuteCommand.MoveToFront：非总攻执行指令前也先站到 Front。
+          if (!allOut && current.hp > 0 && !current.step) {
+            current.step = true;
+            updateUnits(units);
+            await sleep(120 / Math.max(0.5, snapRef.current.speed));
+          }
           if (action.type === "attack") {
             const chosen = units.find((u) => u.key === action.target && u.side === "enemy" && u.hp > 0);
             const target = chosen ?? units.filter((u) => u.side === "enemy" && u.hp > 0)[0];
@@ -2369,6 +2585,9 @@ export default function KongmingGame({
             }
           }
         } else {
+          // 敌方行动同样先前进一格（原版 StartCommand / MoveToFront 对所有角色生效）。
+          current.step = true;
+          updateUnits(units);
           await sleep(240 / Math.max(0.5, snapRef.current.speed));
           const alivePlayers = units.filter((u) => u.side === "player" && u.hp > 0);
           if (alivePlayers.length === 0) break;
@@ -2467,6 +2686,8 @@ export default function KongmingGame({
             await performAttack(current, target);
           }
         }
+        // 原版 ExecuteCommand.MoveToOrigin：行动结束后退回原位。
+        if (current.step) current.step = false;
         updateUnits(units);
         await sleep(allOut ? 180 / Math.max(0.5, snapRef.current.speed) : 300 / Math.max(0.5, snapRef.current.speed));
         const alivePlayers = units.filter((u) => u.side === "player" && u.hp > 0).length;
@@ -2540,11 +2761,37 @@ export default function KongmingGame({
     // 原版 BattleSystem.BattleEnd：胜利 1、撤退成功 -2、战败 0；
     // Lua 里常用 `if Battle() ~= 0 then`（如 11013 徐州失散），撤退也算非 0。
     const result = escaped ? -2 : won ? 1 : 0;
+    if (result === 0) {
+      // 战败：回到当前区域皇宫休整。刘备等关键人物直接复活满血；
+      // 其余阵亡武将保持阵亡状态，需在军帐中使用「招魂」类道具复活。
+      const st = snapRef.current;
+      const palace = palaceForDefeat(dataRef.current, st.scene, st.chapter);
+      mutate((prev) => ({
+        ...prev,
+        screen: "field",
+        battle: null,
+        gameoverReason: "",
+        party: prev.party.map((m) => (m.dead ? (DEFEAT_REVIVE_NAMES.has(m.name) ? { ...m, hp: m.maxHp, dead: false } : m) : m)),
+      }));
+      locked.current = false;
+      if (palace) {
+        loadScene(palace.level, undefined, false);
+        mutate((prev) => ({
+          ...prev,
+          toast: `兵败！退回${palace.name}休整——刘备等关键武将已复位，其余阵亡武将需用「招魂」复活`,
+        }));
+      } else {
+        mutate((prev) => ({ ...prev, toast: "兵败！" }));
+      }
+      await sleep(300);
+      finishBattle(result);
+      return result;
+    }
     mutate((prev) => ({
       ...prev,
-      screen: escaped || won ? "field" : "gameover",
+      screen: "field",
       battle: null,
-      gameoverReason: escaped || won ? "" : "全军覆没",
+      gameoverReason: "",
       // 结算卡的奖励已经写明，回城不再叠一条 toast，免得「战斗胜利 获得…」在行军画面停 2 秒。
       toast: "",
     }));
@@ -2552,7 +2799,7 @@ export default function KongmingGame({
     locked.current = false;
     finishBattle(result);
     return result;
-  }, [addExp, adviserMaxMpOf, battlePrompt, finishBattle, makeBattleUnits, memberSkillsAtLevel, mutate, recalcHp]);
+  }, [addExp, adviserMaxMpOf, battlePrompt, consumeInventory, finishBattle, loadScene, makeBattleUnits, memberSkillsAtLevel, mutate, recalcHp]);
 
   /**
    * 原版 TeamMove.CheckMeetEnemy：每走一格 MeetStep++；超过 30 格后按
@@ -2605,16 +2852,6 @@ export default function KongmingGame({
     }
     return false;
   }, [currentData, mutate, runBattle]);
-
-  const consumeInventory = useCallback((name: string) => {
-    mutate((prev) => {
-      const inv = prev.inventory.map((slot) => ({ ...slot }));
-      const item = inv.find((i) => i.name === name);
-      if (!item) return prev;
-      item.count--;
-      return { ...prev, inventory: inv.filter((i) => i.count > 0) };
-    });
-  }, [mutate]);
 
   /* ------------------------------------------------------------------ */
   /* Lua host                                                            */
@@ -2762,6 +2999,14 @@ export default function KongmingGame({
     const d = currentData();
     if (!ev?.id) return false;
     if (isCouponEventId(ev.id)) {
+      if (ev.id.endsWith("r")) {
+        await talk("掌柜", "券商", "寄存物品、取回物品，或是试试常驻武将招募，都可在右柜台办理。");
+        mutate((prev) => ({
+          ...prev,
+          room: { tab: "gacha", storageMode: "deposit", cursor: 0, member: 0, rolls: null, reveal: 0, note: null },
+        }));
+        return true;
+      }
       await talk("券商", "券商", "欢迎光临券房。孔明券、军资换 tcr，都在这里办。");
       openCouponRef.current?.();
       return true;
@@ -2944,8 +3189,8 @@ export default function KongmingGame({
               if (m) found.push(m);
             }
             if (found.length) {
-              const equipped = autoEquip([...party, ...found], s.inventory, false);
-              mutate((prev) => ({ ...prev, party: equipped.party, inventory: equipped.inventory }));
+              const equipped = autoEquip([...party, ...found], false);
+              mutate((prev) => ({ ...prev, party: equipped.party }));
             }
             return undefined;
           }
@@ -3029,9 +3274,12 @@ export default function KongmingGame({
             return undefined;
           }
           case "TeamMoveTo": {
-            const positions = flattenArgs(args).filter((x) => Array.isArray(x)) as number[][];
-            const last = positions[positions.length - 1];
-            if (last && last.length >= 2) mutate((prev) => ({ ...prev, x: last[0], y: last[1] }));
+            const raw = flattenArgs(args);
+            const positions = raw.filter((x) => Array.isArray(x)) as number[][];
+            const all = raw.some((x) => x === true);
+            for (const p of positions) {
+              if (p && p.length >= 2) await scriptedMoveRef.current?.(Number(p[0]), Number(p[1]), all);
+            }
             return undefined;
           }
           case "TeamQuickMoveTo":
@@ -3069,17 +3317,16 @@ export default function KongmingGame({
             const nameStr = typeof idOrName === "number"
               ? d.content.items.find((i) => i.id === idOrName)?.name
               : String(idOrName);
-            return (s.inventory.find((i) => i.name === nameStr)?.count ?? 0) >= count;
+            return partyItemCount(s.party, nameStr ?? "") >= count;
           }
           case "AddItem": {
             const idOrName = args[0];
             const count = Number(args[1] ?? 1);
             const itemName = typeof idOrName === "number" ? d.content.items.find((i) => i.id === idOrName)?.name : String(idOrName);
             if (itemName) mutate((prev) => {
-              const inv = prev.inventory.map((i) => ({ ...i }));
-              const hit = inv.find((i) => i.name === itemName);
-              if (hit) hit.count += count; else inv.push({ name: itemName, count });
-              return { ...prev, inventory: inv };
+              const res = giveItemToParty(prev.party, itemName, count);
+              if (res.left > 0) toast(`随身物品栏已满，${itemName}×${res.left} 未能携带`);
+              return { ...prev, party: res.party };
             });
             return undefined;
           }
@@ -3088,10 +3335,8 @@ export default function KongmingGame({
             const count = Number(args[1] ?? 1);
             const itemName = typeof idOrName === "number" ? d.content.items.find((i) => i.id === idOrName)?.name : String(idOrName);
             if (itemName) mutate((prev) => {
-              const inv = prev.inventory.map((i) => ({ ...i }));
-              const hit = inv.find((i) => i.name === itemName);
-              if (hit) hit.count -= count;
-              return { ...prev, inventory: inv.filter((i) => i.count > 0) };
+              const res = takeItemFromParty(prev.party, itemName, count);
+              return res.taken ? { ...prev, party: res.party } : prev;
             });
             return undefined;
           }
@@ -3136,13 +3381,44 @@ export default function KongmingGame({
           case "Train": {
             const targetLv = Number(args[0] ?? s.level);
             const money = Number(args[1] ?? 0);
+            // 原版 Train：队伍等级已达标时直接跳过，不弹对话。
+            if (s.level >= targetLv) return undefined;
+            const leaderName = s.party[0]?.name ?? "刘备";
+            const teamName = `${leaderName}军`;
+            const maxAt = (m: Member, lv: number) => Math.max(1, scaleByStar(hpFor(d.characters.get(m.name), d.hpLevels, lv), m.star ?? 1));
+            const lines: string[] = ["呀.........嘿........."];
+            for (let lv = s.level + 1; lv <= targetLv; lv++) {
+              lines.push(`${teamName}历练提高了，升至 ${lv}`);
+              const prevSet = new Set(learnedAtLevel(d.content, lv - 1).skills);
+              const newSet = new Set(learnedAtLevel(d.content, lv).skills);
+              for (const m of s.party) {
+                const c = d.characters.get(m.name);
+                const learned = c ? c.skills.filter((sk) => newSet.has(sk) && !prevSet.has(sk)) : [];
+                // 原版：没学到东西时不追加「学会了」这一行。
+                lines.push(learned.length > 0
+                  ? `${m.name} 兵力提高至 ${maxAt(m, lv)}\n学会了 ${learned.join("，")}`
+                  : `${m.name} 兵力提高至 ${maxAt(m, lv)}`);
+              }
+              const lvParty = s.party.map((m) => ({ ...m, level: lv }));
+              lines.push(`谋略点提高至 ${adviserMaxMpOf(lvParty, s.adviser, s.maxMp)}`);
+            }
+            const nextParty = s.party.map((m) => {
+              const up = recalcHp(m, targetLv);
+              return { ...up, hp: up.maxHp, dead: false, skills: memberSkillsAtLevel(up, targetLv) };
+            });
+            const nextMp = adviserMaxMpOf(nextParty, s.adviser, s.maxMp);
             mutate((prev) => ({
               ...prev,
               level: targetLv,
               money: Math.max(0, prev.money - money),
               activityConsumeGold: (prev.activityConsumeGold ?? 0) + Math.min(prev.money, Math.max(0, money)),
-              party: prev.party.map((m) => recalcHp({ ...m, hp: m.maxHp }, targetLv)),
+              mp: nextMp,
+              party: nextParty,
             }));
+            // 原版 TrainMessage 每条 yield 是一页对话：先「呀……嘿……」，再逐级逐将一页页推进。
+            const speakerName = s.party[0]?.name ?? "刘备";
+            const speakerProfile = s.party[0]?.profile ?? "刘备";
+            for (const line of lines) await talk(speakerName, speakerProfile, line);
             return undefined;
           }
           case "Shop": {
@@ -3238,7 +3514,7 @@ export default function KongmingGame({
       luaBusy.current = false;
     }
     return true;
-  }, [autoEquip, banner, currentData, dialogueRole, loadSceneByName, makeMember, mutate, recalcHp, runBattle, talk, toast]);
+  }, [adviserMaxMpOf, autoEquip, banner, currentData, dialogueRole, giveItemToParty, loadSceneByName, makeMember, memberSkillsAtLevel, mutate, partyItemCount, recalcHp, runBattle, takeItemFromParty, talk, toast]);
 
   const runEvent = useCallback(async (ev: SceneEvent) => {
     if (!ev.id) return;
@@ -3334,7 +3610,33 @@ export default function KongmingGame({
   /* Shop                                                                */
   /* ------------------------------------------------------------------ */
 
-  const openShop = useCallback(async () => {
+  interface ShopSellEntry {
+  member: number;
+  slot: number;
+  name: string;
+  count: number;
+  price: number;
+}
+
+/** 原版 `Item.ShopPrice(isSell: true)`：出售价 = 原价 × 0.75 向下取整。 */
+function shopSellPrice(d: GameData, name: string): number {
+  const price = d.equipment.get(name)?.price ?? d.items.get(name)?.price ?? 0;
+  return Math.max(0, Math.floor(price * 0.75));
+}
+
+/** 商店「出售随身物品」列表：按武将顺序展开每人的 8 格背包，同物品在该将背包里已合并。 */
+function shopSellListOf(d: GameData | null, party: Member[]): ShopSellEntry[] {
+  const out: ShopSellEntry[] = [];
+  if (!d) return out;
+  party.forEach((m, member) => {
+    (m.bag ?? []).forEach((s, slot) => {
+      if (s.count > 0) out.push({ member, slot, name: s.name, count: s.count, price: shopSellPrice(d, s.name) });
+    });
+  });
+  return out;
+}
+
+const openShop = useCallback(async () => {
     const d = currentData();
     const s = snapRef.current;
     const scene = s.scene?.name ?? "";
@@ -3360,7 +3662,7 @@ export default function KongmingGame({
       const item = d.items.get(name);
       return { name, price: item?.price ?? 50, kind: "item" as const };
     });
-    mutate((prev) => ({ ...prev, shop: { title: shop!.name, items, cursor: 0 } }));
+    mutate((prev) => ({ ...prev, shop: { title: shop!.name, items, cursor: 0, mode: "buy", sellCursor: 0, note: null } }));
     return new Promise<void>((resolve) => { shopResolve.current = resolve; });
   }, [currentData, mutate]);
 
@@ -3467,26 +3769,54 @@ export default function KongmingGame({
   }, [mutate]);
 
   const buyShopItem = useCallback((index: number) => {
-    const d = currentData();
     const s = snapRef.current;
     const shop = s.shop;
     if (!shop) return;
     const entry = shop.items[index];
     if (!entry) return;
     if (s.money < entry.price) { toast("金钱不足"); return; }
+    if (!s.party.some((m) => bagHasRoom(normalizeBag(m.bag), entry.name))) {
+      toast("随身物品栏已满（每名武将 8 格）");
+      return;
+    }
     mutate((prev) => {
-      const inv = prev.inventory.map((i) => ({ ...i }));
-      const hit = inv.find((i) => i.name === entry.name);
-      if (hit) hit.count++; else inv.push({ name: entry.name, count: 1 });
+      const res = giveItemToParty(prev.party, entry.name, 1);
       return {
         ...prev,
         money: prev.money - entry.price,
         activityConsumeGold: (prev.activityConsumeGold ?? 0) + entry.price,
-        inventory: inv,
+        party: res.party,
       };
     });
     toast(`购入 ${entry.name}`);
-    void d;
+  }, [giveItemToParty, mutate, toast]);
+
+  /** 商店「出售」页：卖掉某位武将背包里的一件随身物品（同格堆叠只卖 1 个）。 */
+  const sellShopItem = useCallback((memberIndex: number, slotIndex: number) => {
+    const d = currentData();
+    const s = snapRef.current;
+    const target = s.party[memberIndex];
+    const slot = normalizeBag(target?.bag)[slotIndex];
+    if (!target || !slot) return;
+    const price = shopSellPrice(d, slot.name);
+    mutate((prev) => {
+      const party = prev.party.map((m, idx) => {
+        if (idx !== memberIndex) return m;
+        const bag = normalizeBag(m.bag);
+        const hit = bag[slotIndex];
+        if (!hit) return m;
+        const next = bag.map((b, i) => (i === slotIndex ? { ...b, count: b.count - 1 } : b)).filter((b) => b.count > 0);
+        return { ...m, bag: next };
+      });
+      return {
+        ...prev,
+        money: prev.money + price,
+        party,
+        // 卖光后列表变短，光标收回到有效范围
+        shop: prev.shop ? { ...prev.shop, sellCursor: Math.max(0, Math.min(prev.shop.sellCursor ?? 0, shopSellListOf(d, party).length - 1)) } : prev.shop,
+      };
+    });
+    toast(`出售 ${target.name} 的 ${slot.name}，获得 ${price} 金`);
   }, [currentData, mutate, toast]);
 
   /* ------------------------------------------------------------------ */
@@ -3512,6 +3842,9 @@ export default function KongmingGame({
       y: s.y,
       dir: s.dir,
       party: s.party,
+      reserve: s.reserve,
+      souls: s.souls,
+      storage: s.storage,
       money: s.money,
       activityRechargeGold: s.activityRechargeGold ?? 0,
       activityConsumeGold: s.activityConsumeGold ?? 0,
@@ -3520,7 +3853,6 @@ export default function KongmingGame({
       adviser: s.adviser,
       level: s.level,
       exp: s.exp,
-      inventory: s.inventory,
       flags: s.flags,
       openedChests: s.openedChests,
       formation: s.formation,
@@ -3543,7 +3875,7 @@ export default function KongmingGame({
     save = repaired;
     trailRef.current = seedTeamTrail(save.x, save.y, save.dir, Math.max(0, save.party.length - 1));
     followPosRef.current = trailRef.current.map((p) => ({ ...p }));
-    const party = repairStoryParty(save.party, repaired.flags, save.level, d).map((m) => {
+    let party: Member[] = repairStoryParty(save.party, repaired.flags, save.level, d).map((m) => {
       // 旧档 / 手写存档可能没写 `model`，按原版 Character.modelTexture 补回，
       // 否则场景里的队伍和战斗站位都会退化成头像占位。
       const c = d.characters.get(m.name);
@@ -3551,8 +3883,34 @@ export default function KongmingGame({
         ...m,
         profile: m.profile || c?.profile || m.name,
         model: m.model ?? c?.modelTexture ?? null,
+        star: clampStar(m.star ?? 1),
+        bag: normalizeBag(m.bag),
+        dead: m.dead === true,
       };
     });
+    // 旧档共享背包迁移到各武将随身物品栏（每将 8 格，同物品叠加）。
+    for (const slot of Array.isArray(save.inventory) ? save.inventory : []) {
+      if (!slot?.name || !(slot.count > 0)) continue;
+      party = giveItemToParty(party, slot.name, slot.count).party;
+    }
+    // 星级折算后的最大兵力（旧档没有星级，读入时按 1★ 重算）。
+    party = party.map((m) => recalcHp(m));
+    const loadReserve = (Array.isArray(save.reserve) ? save.reserve : []).map((m) => {
+      const c = d.characters.get(m.name);
+      return recalcHp({
+        ...m,
+        profile: m.profile || c?.profile || m.name,
+        model: m.model ?? c?.modelTexture ?? null,
+        star: clampStar(m.star ?? 1),
+        bag: normalizeBag(m.bag),
+      });
+    });
+    const loadSouls: Record<string, number> = {};
+    for (const [k, v] of Object.entries(save.souls ?? {})) {
+      const n = Math.floor(Number(v));
+      if (k && n > 0) loadSouls[k] = n;
+    }
+    const loadStorage = normalizeBag(save.storage);
     const levelMaxMp = maxMpForLevel(save.level);
     const loadAdviser = save.adviser ?? null;
     const spMax = adviserMaxMpOf(party, loadAdviser, levelMaxMp);
@@ -3565,15 +3923,17 @@ export default function KongmingGame({
       y: save.y,
       dir: save.dir,
       party,
+      reserve: loadReserve,
+      souls: loadSouls,
+      storage: loadStorage,
       money: save.money,
       activityRechargeGold: save.activityRechargeGold ?? 0,
       activityConsumeGold: save.activityConsumeGold ?? 0,
       mp: clamp(save.mp, 0, spMax),
       maxMp: levelMaxMp,
-      adviser: loadAdviser,
+      adviser: party.some((m) => m.id === loadAdviser) ? loadAdviser : null,
       level: save.level,
       exp: save.exp,
-      inventory: save.inventory,
       flags: pruneInvalidEventFlags(save.flags, d.scenes),
       openedChests: save.openedChests,
       formation: save.formation,
@@ -3585,76 +3945,269 @@ export default function KongmingGame({
       battle: null,
       shop: null,
       coupon: null,
+      room: null,
       toast: "读档完成",
     }));
     toast("读档完成");
     const spawn = { x: save.x, y: save.y };
     currentSceneToken.current++;
     setTimeout(() => runAutoEvents(scene, spawn, currentSceneToken.current), 520);
-  }, [adviserMaxMpOf, currentData, mutate, repairStoryParty, runAutoEvents, toast]);
+  }, [adviserMaxMpOf, currentData, giveItemToParty, mutate, recalcHp, repairStoryParty, runAutoEvents, toast]);
 
-  const useInventoryItem = useCallback((name: string) => {
+  const useInventoryItem = useCallback((name: string, memberIndex?: number) => {
     const d = currentData();
     const item = d.items.get(name);
     if (!item || !item.heal) {
       toast("该物品不能在这里使用");
       return;
     }
+    const s = snapRef.current;
+    if (partyItemCount(s.party, name) <= 0) { toast(`没有 ${name}`); return; }
+    let failed: string | null = null;
     mutate((prev) => {
       // 野营帐是原版 501.lua 的全队 Rest：兵力与 SP 一起回满，不是单体药。
       if (name === "野营帐") {
-        const inv = prev.inventory.map((i) => ({ ...i }));
-        const hit = inv.find((i) => i.name === name);
-        if (!hit || hit.count <= 0) return prev;
-        hit.count--;
+        const res = takeItemFromParty(prev.party, name, 1);
+        if (!res.taken) return prev;
         toast("野营帐：全队兵力与 SP 已恢复");
         return {
           ...prev,
           mp: adviserMaxMpOf(prev.party, prev.adviser, prev.maxMp),
-          party: prev.party.map((m) => (m.dead ? m : { ...m, hp: m.maxHp })),
-          inventory: inv.filter((i) => i.count > 0),
+          party: res.party.map((m) => (m.dead ? m : { ...m, hp: m.maxHp })),
         };
       }
-      const target = prev.party.find((m) => m.dead) ?? prev.party[0];
+      const idxWanted = memberIndex ?? prev.panel?.member ?? 0;
+      const target = prev.party[idxWanted] ?? prev.party.find((m) => m.dead) ?? prev.party[0];
       if (!target) return prev;
-      const inv = prev.inventory.map((i) => ({ ...i }));
-      const hit = inv.find((i) => i.name === name);
-      if (!hit || hit.count <= 0) return prev;
-      hit.count--;
-      const heal = name.includes("招魂") ? target.maxHp : 120 + prev.level * 10;
-      const party = prev.party.map((m) => m.key === target.key ? { ...m, hp: name.includes("招魂") ? m.maxHp : clamp(m.hp + heal, 0, m.maxHp), dead: false } : m);
+      const revives = name.includes("招魂");
+      if (target.dead && !revives) { failed = "阵亡的武将需要「招魂」类道具才能复活"; return prev; }
+      const res = takeItemFromParty(prev.party, name, 1);
+      if (!res.taken) return prev;
+      const heal = revives ? target.maxHp : 120 + prev.level * 10;
+      const party = res.party.map((m) => m.key === target.key
+        ? { ...m, hp: revives ? m.maxHp : clamp(m.hp + heal, 0, m.maxHp), dead: revives ? false : m.dead }
+        : m);
       toast(`${name} 对 ${target.name} 生效`);
-      return { ...prev, party, inventory: inv.filter((i) => i.count > 0) };
+      return { ...prev, party };
     });
-  }, [currentData, mutate, toast]);
+    if (failed) toast(failed);
+  }, [adviserMaxMpOf, currentData, mutate, partyItemCount, takeItemFromParty, toast]);
 
-  const equipItem = useCallback((name: string) => {
+  const equipItem = useCallback((name: string, memberIndex?: number) => {
     const d = currentData();
     const equip = d.equipment.get(name);
     if (!equip) { toast("这不是装备"); return; }
     const s = snapRef.current;
-    const memberIndex = s.panel?.member ?? 0;
-    const member = s.party[memberIndex];
-    if (!member) return;
+    const targetIdx = memberIndex ?? s.panel?.member ?? 0;
+    const target = s.party[targetIdx];
+    if (!target) return;
+    const slot = equip.equipType;
     mutate((prev) => {
-      const inv = prev.inventory.map((i) => ({ ...i }));
-      const hit = inv.find((i) => i.name === name);
-      if (!hit || hit.count <= 0) return prev;
-      hit.count--;
-      if (hit.count <= 0) inv.splice(inv.indexOf(hit), 1);
-      const slot = equip.equipType;
-      const old = member.equipment[slot];
+      const t = prev.party[targetIdx];
+      if (!t) return prev;
+      // 优先从该武将自己的背包里拿，没有再看队友背包。
+      const fromIdx = countInBag(t.bag, name) > 0 ? targetIdx : prev.party.findIndex((m) => countInBag(m.bag, name) > 0);
+      if (fromIdx < 0) return prev;
+      let party = prev.party.map((m, idx) => {
+        if (idx !== fromIdx) return m;
+        return { ...m, bag: removeFromBag(m.bag, name, 1).bag };
+      });
+      const old = prev.party[targetIdx].equipment[slot] ?? null;
+      party = party.map((m, idx) => idx === targetIdx ? { ...m, equipment: { ...m.equipment, [slot]: name } } : m);
       if (old) {
-        const oldSlot = inv.find((i) => i.name === old);
-        if (oldSlot) oldSlot.count++; else inv.push({ name: old, count: 1 });
+        // 换下来的旧装备放回该武将背包，格子满了就塞给队友，都满则放回原背包（此时刚扣掉 1 件，必有空位）。
+        let placed = false;
+        party = party.map((m, idx) => {
+          if (placed) return m;
+          const bag = normalizeBag(m.bag);
+          if (!bagHasRoom(bag, old)) return m;
+          placed = true;
+          return { ...m, bag: addToBag(bag, old, 1).bag };
+        });
+        if (!placed) {
+          party = party.map((m, idx) => idx === targetIdx ? { ...m, bag: addToBag(m.bag, old, 1).bag } : m);
+        }
       }
-      const party = prev.party.map((m, idx) => idx === memberIndex ? { ...m, equipment: { ...m.equipment, [slot]: name } } : m);
-      toast(`${member.name} 装备了 ${name}`);
-      return { ...prev, party, inventory: inv.filter((i) => i.count > 0) };
+      toast(`${t.name} 装备了 ${name}`);
+      return { ...prev, party };
     });
   }, [currentData, mutate, toast]);
 
-  const useSkillInfo = useCallback((name: string) => {
+  /* ---------------------- 武将星级 / 元神 / 招募 ---------------------- */
+
+/** 升星：消耗该武将元神，1→2 20、2→3 50、3→4 120、4→5 250；每星基础属性 +20%。 */
+const upgradeMemberStar = useCallback((name: string) => {
+  let msg: string | null = null;
+  mutate((prev) => {
+    const inParty = prev.party.findIndex((m) => m.name === name);
+    const inReserve = inParty < 0 ? prev.reserve.findIndex((m) => m.name === name) : -1;
+    const m = inParty >= 0 ? prev.party[inParty] : inReserve >= 0 ? prev.reserve[inReserve] : null;
+    if (!m) { msg = "未拥有该武将"; return prev; }
+    const star = clampStar(m.star ?? 1);
+    if (star >= MAX_STAR) { msg = `${m.name} 已是 5 星`; return prev; }
+    const cost = STAR_UP_COST[star];
+    const have = prev.souls[name] ?? 0;
+    if (have < cost) { msg = `元神不足：${m.name} ${star}★→${star + 1}★ 需要 ${cost} 元神（现有 ${have}）`; return prev; }
+    const up = recalcHp({ ...m, star: star + 1 });
+    // 升星后最大兵力变高，当前兵力同步加上增量（满血仍是满血）。
+    const next: Member = { ...up, hp: clamp(m.hp + (up.maxHp - m.maxHp), 1, up.maxHp), dead: false };
+    msg = `${m.name} 升至 ${star + 1} 星！基础属性提升 20%`;
+    return {
+      ...prev,
+      party: inParty >= 0 ? prev.party.map((x, i) => (i === inParty ? next : x)) : prev.party,
+      reserve: inReserve >= 0 ? prev.reserve.map((x, i) => (i === inReserve ? next : x)) : prev.reserve,
+      souls: { ...prev.souls, [name]: have - cost },
+    };
+  });
+  if (msg) toast(msg);
+}, [mutate, recalcHp, toast]);
+
+/** 10 元神合成 1 星武将（未拥有该武将时可用）。 */
+const synthesizeMember = useCallback((name: string) => {
+  const d = currentData();
+  let msg: string | null = null;
+  mutate((prev) => {
+    if (prev.party.some((m) => m.name === name) || prev.reserve.some((m) => m.name === name)) {
+      msg = `${name} 已在队中，可直接用元神升星`;
+      return prev;
+    }
+    const have = prev.souls[name] ?? 0;
+    if (have < SOUL_SYNTH_COST) { msg = `元神不足：合成 ${name}（1★）需要 ${SOUL_SYNTH_COST} 元神`; return prev; }
+    const m = makeMember(name, prev.level, d, 1);
+    if (!m) { msg = "无法合成该武将"; return prev; }
+    msg = `合成 ${name}（1★）成功，已加入待命武将`;
+    return { ...prev, reserve: [...prev.reserve, m], souls: { ...prev.souls, [name]: have - SOUL_SYNTH_COST } };
+  });
+  if (msg) toast(msg);
+}, [currentData, makeMember, mutate, toast]);
+
+/** 发给抽卡结果用的人物 / 元神图像。 */
+const gachaImageOf = useCallback((name: string): string | null => {
+  const d = dataRef.current;
+  const c = d?.characters.get(name);
+  if (!c?.modelTexture) return null;
+  return spriteForModel(c.modelTexture) ?? `/game-assets/kongming/units_field_walk/${c.modelTexture}.png`;
+}, []);
+
+/** 常驻武将招募：单抽 100 金 / 十连 900 金。 */
+const pullGacha = useCallback((count: 1 | 10) => {
+  const d = currentData();
+  const s = snapRef.current;
+  if (!s.room) return;
+  const cost = count === 10 ? GACHA_TEN_COST : GACHA_SINGLE_COST;
+  if (s.money < cost) { toast(`金不足：${count === 10 ? "十连" : "单抽"}需要 ${cost} 金`); return; }
+  if (s.room.rolls) return;
+  const pool = gachaPoolOf(d);
+  if (pool.length === 0) { toast("招募池为空"); return; }
+  const rolls: GachaRoll[] = [];
+  let party = s.party;
+  let reserve = s.reserve;
+  const souls = { ...s.souls };
+  const ownedStar = (name: string): { where: "party" | "reserve"; idx: number; star: number } | null => {
+    const pi = party.findIndex((m) => m.name === name);
+    if (pi >= 0) return { where: "party", idx: pi, star: clampStar(party[pi].star ?? 1) };
+    const ri = reserve.findIndex((m) => m.name === name);
+    if (ri >= 0) return { where: "reserve", idx: ri, star: clampStar(reserve[ri].star ?? 1) };
+    return null;
+  };
+  for (let i = 0; i < count; i++) {
+    const name = pool[Math.floor(Math.random() * pool.length)];
+    const image = gachaImageOf(name);
+    const c = d.characters.get(name);
+    if (Math.random() >= GACHA_CHARACTER_RATE) {
+      const add = 1;
+      souls[name] = (souls[name] ?? 0) + add;
+      rolls.push({ kind: "soul", name, star: 0, souls: add, image,
+        desc: `抽到「${name}」元神 ×${add}（当前 ${souls[name]}，集齐 ${SOUL_SYNTH_COST} 可合成 1★ 武将）` });
+      continue;
+    }
+    const star = rollGachaStar();
+    const owned = ownedStar(name);
+    if (owned && owned.star >= star) {
+      const gain = DUP_SOUL_GAIN[star] ?? 2;
+      souls[name] = (souls[name] ?? 0) + gain;
+      rolls.push({ kind: "dup", name, star, souls: gain, image,
+        desc: `重复获得「${name}」${star}★，转化为 ${gain} 元神（当前 ${souls[name]}）` });
+    } else if (owned) {
+      // 已有低星武将 → 直接获得更高星版本（覆盖升星）。
+      const up = recalcHp({ ...(owned.where === "party" ? party[owned.idx] : reserve[owned.idx]), star });
+      if (owned.where === "party") party = party.map((m, idx) => (idx === owned.idx ? { ...up, hp: up.maxHp, dead: false } : m));
+      else reserve = reserve.map((m, idx) => (idx === owned.idx ? { ...up, hp: up.maxHp, dead: false } : m));
+      rolls.push({ kind: "upgrade", name, star, image,
+        desc: `获得「${name}」${star}★！原 ${owned.star}★ 武将直接升至 ${star}★` });
+    } else {
+      const m = makeMember(name, s.level, d, star);
+      if (!m) continue;
+      reserve = [...reserve, m];
+      rolls.push({ kind: "char", name, star, image,
+        desc: `获得「${name}」${star}★（${starText(star)}）：武力 ${scaleByStar(c?.stats[4] ?? 0, star)} 智力 ${scaleByStar(c?.stats[5] ?? 0, star)} 兵力 ${m.maxHp}，已加入待命武将` });
+    }
+  }
+  mutate((prev) => ({
+    ...prev,
+    money: prev.money - cost,
+    activityConsumeGold: (prev.activityConsumeGold ?? 0) + cost,
+    party,
+    reserve,
+    souls,
+    room: prev.room ? { ...prev.room, rolls, reveal: 0, note: `消耗 ${cost} 金，获得 ${rolls.length} 项` } : prev.room,
+  }));
+}, [currentData, gachaImageOf, makeMember, mutate, recalcHp, toast]);
+
+/** 抽奖逐张揭晓动画：每 420ms 翻开一张。 */
+useEffect(() => {
+  const room = snap.room;
+  if (!room?.rolls || room.reveal >= room.rolls.length) return;
+  const timer = window.setTimeout(() => {
+    mutate((prev) => prev.room && prev.room.rolls ? { ...prev, room: { ...prev.room, reveal: Math.min(prev.room.rolls.length, prev.room.reveal + 1) } } : prev);
+  }, 420);
+  return () => window.clearTimeout(timer);
+}, [snap.room, mutate]);
+
+const closeGachaRolls = useCallback(() => {
+  mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, rolls: null, reveal: 0 } } : prev);
+}, [mutate]);
+
+const depositToStorage = useCallback((memberIndex: number, slotIndex: number) => {
+  mutate((prev) => {
+    const m = prev.party[memberIndex];
+    const bag = normalizeBag(m?.bag);
+    const slot = bag[slotIndex];
+    if (!m || !slot) return prev;
+    const added = storageAdd(prev.storage, slot.name, 1);
+    if (added.left > 0) { toast("寄存处已满"); return prev; }
+    const nextBag = bag.map((b, i) => (i === slotIndex ? { ...b, count: b.count - 1 } : b)).filter((b) => b.count > 0);
+    toast(`存入 ${slot.name} ×1`);
+    return { ...prev, storage: added.list, party: prev.party.map((x, i) => (i === memberIndex ? { ...x, bag: nextBag } : x)) };
+  });
+}, [mutate, toast]);
+
+const withdrawFromStorage = useCallback((slotIndex: number) => {
+  mutate((prev) => {
+    const slot = prev.storage[slotIndex];
+    if (!slot) return prev;
+    const res = giveItemToParty(prev.party, slot.name, 1);
+    if (res.left > 0) { toast("随身物品栏已满（每名武将 8 格）"); return prev; }
+    toast(`取出 ${slot.name} ×1`);
+    return { ...prev, party: res.party, storage: storageRemove(prev.storage, slotIndex, 1).list };
+  });
+}, [giveItemToParty, mutate, toast]);
+
+/** 队列页：与待命武将互换（待命下标 / 出战下标）。 */
+const swapReserveWithParty = useCallback((reserveIdx: number, partyIdx: number) => {
+  mutate((prev) => {
+    const r = prev.reserve[reserveIdx];
+    const p = prev.party[partyIdx];
+    if (!r || !p) return prev;
+    const reserve = prev.reserve.map((m, i) => (i === reserveIdx ? p : m));
+    const party = prev.party.map((m, i) => (i === partyIdx ? r : m));
+    const adviser = prev.adviser === p.id && !party.some((m) => m.id === prev.adviser) ? null : prev.adviser;
+    toast(`${r.name} 入队，${p.name} 转为待命`);
+    return { ...prev, reserve, party, adviser };
+  });
+}, [mutate, toast]);
+
+const useSkillInfo = useCallback((name: string) => {
     const d = currentData();
     const sk = d.skills.get(name);
     if (!sk) { toast("尚未习得该计策"); return; }
@@ -3709,8 +4262,11 @@ export default function KongmingGame({
       const m = makeMember(name, start.lv, d);
       if (m) party.push(m);
     }
-    let inventory: InventorySlot[] = start.inventory.slots.map((slot) => ({ name: slot.item, count: slot.count }));
-    const equipped = autoEquip(party, inventory, true);
+    let stocked = party;
+    for (const slot of start.inventory.slots) {
+      if (slot?.item && slot.count > 0) stocked = giveItemToParty(stocked, slot.item, slot.count).party;
+    }
+    const equipped = autoEquip(stocked, true);
     // 原版 GameConfig.adviserIndex：开局可以直接指定军师，-1 表示空。
     const startAdviser = start.adviserIndex >= 0 ? equipped.party[start.adviserIndex]?.id ?? null : null;
     const startSpMax = adviserMaxMpOf(equipped.party, startAdviser, start.maxMp);
@@ -3720,7 +4276,10 @@ export default function KongmingGame({
       prologuePage: 0,
       scene: null,
       party: equipped.party,
-      inventory: equipped.inventory,
+      reserve: [],
+      souls: {},
+      storage: [],
+      room: null,
       money: start.money,
       activityRechargeGold: 0,
       activityConsumeGold: 0,
@@ -3746,7 +4305,7 @@ export default function KongmingGame({
     if (startScene) {
       // The prologue is rendered first; the first playable scene is 徐州宫殿.
     }
-  }, [adviserMaxMpOf, autoEquip, currentData, makeMember, mutate]);
+  }, [adviserMaxMpOf, autoEquip, currentData, giveItemToParty, makeMember, mutate]);
 
   const proceedPrologue = useCallback(() => {
     const d = currentData();
@@ -3763,7 +4322,7 @@ export default function KongmingGame({
 
   const boxed = useCallback(() => {
     const s = snapRef.current;
-    return s.screen === "field" && !s.panel && !s.shop && !s.coupon && !s.battle;
+    return s.screen === "field" && !s.panel && !s.shop && !s.coupon && !s.room && !s.battle;
   }, []);
 
   const move = useCallback(async (dx: number, dy: number) => {
@@ -3874,6 +4433,75 @@ export default function KongmingGame({
   }, [blockedAt, boxed, mutate, runEvent, toast, triggerOnEnter, tryEncounter]);
   moveRef.current = move;
 
+  /**
+   * 原版 `TeamMove.SmoothMoveTo`：脚本 `TeamMoveTo(posList, all)` 逐格走到目标。
+   * `all=true` 时整队沿轨迹跟进（训练场入场/回位），否则只动领队。
+   * 供 Lua 剧情（训练场走位、过场演出）等待用，不走遇敌/传送判定。
+   */
+  scriptedMoveRef.current = async (tx, ty, all) => {
+    const s0 = snapRef.current;
+    if (!s0.scene || moving.current) return;
+    moving.current = true;
+    const lastDir: [number, number] = s0.dir;
+    let dir: [number, number] = lastDir;
+    try {
+      let cx = s0.x;
+      let cy = s0.y;
+      for (let stepIndex = 0; stepIndex < 96; stepIndex++) {
+        const dx = tx - cx;
+        const dy = ty - cy;
+        let sx = 0;
+        let sy = 0;
+        if (Math.abs(dx) >= 0.5) sx = Math.sign(dx);
+        else if (Math.abs(dy) >= 0.5) sy = Math.sign(dy);
+        else break;
+        const nx = cx + sx;
+        const ny = cy + sy;
+        dir = sx !== 0 ? [sx, 0] : [0, sy];
+        const fromX = cx;
+        const fromY = cy;
+        if (all) {
+          trailRef.current = [{ x: fromX, y: fromY, dir }, ...trailRef.current].slice(0, Math.max(0, s0.party.length - 1));
+          const followCount = trailRef.current.length;
+          const followFallback = seedTeamTrail(fromX, fromY, dir, followCount);
+          followPosRef.current = Array.from({ length: followCount }, (_, i) => ({
+            ...(followPosRef.current[i] ?? followFallback[i] ?? { x: fromX, y: fromY, dir }),
+          }));
+          const followStart = followPosRef.current.map((p) => ({ ...p }));
+          const followTargets = trailRef.current.slice(0, followCount);
+          const duration = 80;
+          const started = performance.now();
+          await new Promise<void>((resolve) => {
+            const frame = (now: number) => {
+              const t = Math.min(1, (now - started) / duration);
+              followPosRef.current = followTargets.map((target, i) => {
+                const start = followStart[i] ?? target;
+                return { x: start.x + (target.x - start.x) * t, y: start.y + (target.y - start.y) * t, dir: target.dir };
+              });
+              mutate((prev) => ({ ...prev, x: fromX + (nx - fromX) * t, y: fromY + (ny - fromY) * t, dir }));
+              if (t < 1) requestAnimationFrame(frame);
+              else resolve();
+            };
+            requestAnimationFrame(frame);
+          });
+          followPosRef.current = followTargets.map((p) => ({ ...p }));
+        } else {
+          mutate((prev) => ({ ...prev, x: nx, y: ny, dir }));
+          await sleep(70);
+        }
+        mutate((prev) => ({ ...prev, x: nx, y: ny, dir }));
+        cx = nx;
+        cy = ny;
+      }
+      if (all) {
+        trailRef.current = seedTeamTrail(cx, cy, dir, Math.max(0, s0.party.length - 1));
+        followPosRef.current = trailRef.current.map((p) => ({ ...p }));
+      }
+    } finally {
+      moving.current = false;
+    }
+  };
+
   const interact = useCallback(async () => {
     const s = snapRef.current;
     if (!s.scene || locked.current) return;
@@ -3889,15 +4517,18 @@ export default function KongmingGame({
     const chest = scene.chests.find((c) => !s.openedChests[c.id] && dist(c.pos[0], c.pos[1], s.x, s.y) < 0.8);
     if (chest) {
       mutate((prev) => {
-        const inv = prev.inventory.map((i) => ({ ...i }));
+        let party = prev.party;
+        const dropped: string[] = [];
         for (const item of chest.items) {
-          const hit = inv.find((i) => i.name === item.name);
-          if (hit) hit.count += item.count; else inv.push({ name: item.name, count: item.count });
+          const res = giveItemToParty(party, item.name, item.count);
+          party = res.party;
+          if (res.left > 0) dropped.push(`${item.name}×${res.left}`);
         }
+        if (dropped.length) toast(`随身物品栏已满，${dropped.join("、")} 未能携带`);
         return {
           ...prev,
           money: prev.money + chest.money,
-          inventory: inv,
+          party,
           openedChests: { ...prev.openedChests, [chest.id]: true },
         };
       });
@@ -4085,10 +4716,30 @@ export default function KongmingGame({
     }
 
     if (s.shop) {
-      if (key === "KeyW") mutate((prev) => prev.shop ? { ...prev, shop: { ...prev.shop, cursor: (prev.shop.cursor + prev.shop.items.length - 1) % Math.max(1, prev.shop.items.length) } } : prev);
-      if (key === "KeyS") mutate((prev) => prev.shop ? { ...prev, shop: { ...prev.shop, cursor: (prev.shop.cursor + 1) % Math.max(1, prev.shop.items.length) } } : prev);
-      if (key === "KeyJ") buyShopItem(s.shop.cursor);
-      if (key === "KeyK") closeShop();
+      const mode = s.shop.mode ?? "buy";
+      // 原版 ShopTypePanel：A/D 在「购买 / 出售」之间切换。
+      if (key === "KeyA" || key === "KeyD") {
+        mutate((prev) => prev.shop ? { ...prev, shop: { ...prev.shop, mode: mode === "buy" ? "sell" : "buy", sellCursor: 0, cursor: 0, note: null } } : prev);
+        return;
+      }
+      if (mode === "buy") {
+        if (key === "KeyW") mutate((prev) => prev.shop ? { ...prev, shop: { ...prev.shop, cursor: (prev.shop.cursor + prev.shop.items.length - 1) % Math.max(1, prev.shop.items.length) } } : prev);
+        if (key === "KeyS") mutate((prev) => prev.shop ? { ...prev, shop: { ...prev.shop, cursor: (prev.shop.cursor + 1) % Math.max(1, prev.shop.items.length) } } : prev);
+        if (key === "KeyJ") buyShopItem(s.shop.cursor);
+        if (key === "KeyK") closeShop();
+        return;
+      }
+      const sellList = shopSellListOf(dataRef.current, s.party);
+      if (key === "KeyW") mutate((prev) => prev.shop ? { ...prev, shop: { ...prev.shop, sellCursor: ((prev.shop.sellCursor ?? 0) + sellList.length - 1) % Math.max(1, sellList.length) } } : prev);
+      if (key === "KeyS") mutate((prev) => prev.shop ? { ...prev, shop: { ...prev.shop, sellCursor: ((prev.shop.sellCursor ?? 0) + 1) % Math.max(1, sellList.length) } } : prev);
+      if (key === "KeyJ") {
+        const entry = sellList[s.shop.sellCursor ?? 0];
+        if (entry) sellShopItem(entry.member, entry.slot);
+      }
+      if (key === "KeyK") {
+        // 出售页按取消退回购买页，再按一次才离开商店。
+        mutate((prev) => prev.shop ? { ...prev, shop: { ...prev.shop, mode: "buy", cursor: 0, note: null } } : prev);
+      }
       return;
     }
 
@@ -4133,6 +4784,60 @@ export default function KongmingGame({
       return;
     }
 
+    if (s.room) {
+      const r = s.room;
+      // 抽奖结果展示中：J 先全部翻开，再按一次关闭。
+      if (r.rolls) {
+        if (key === "KeyJ" || key === "KeyK" || key === "Enter" || key === "Space") {
+          if (r.reveal < r.rolls.length) mutate((prev) => prev.room && prev.room.rolls ? { ...prev, room: { ...prev.room, reveal: prev.room.rolls.length } } : prev);
+          else closeGachaRolls();
+        }
+        return;
+      }
+      if (key === "KeyK") { mutate((prev) => ({ ...prev, room: null })); return; }
+      if (key === "KeyA" || key === "KeyD") {
+        // 页签循环：常驻招募 → 寄存 → 取出
+        mutate((prev) => {
+          if (!prev.room) return prev;
+          const order: RoomCounterState[] = [
+            { ...prev.room, tab: "gacha", cursor: 0 },
+            { ...prev.room, tab: "storage", storageMode: "deposit", cursor: 0 },
+            { ...prev.room, tab: "storage", storageMode: "withdraw", cursor: 0 },
+          ];
+          const cur = prev.room.tab === "gacha" ? 0 : prev.room.storageMode === "deposit" ? 1 : 2;
+          const next = order[(cur + (key === "KeyD" ? 1 : order.length - 1)) % order.length];
+          return { ...prev, room: { ...next, note: null } };
+        });
+        return;
+      }
+      if (r.tab === "gacha") {
+        if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, cursor: prev.room.cursor === 0 ? 1 : 0 } } : prev);
+        if (key === "KeyJ") pullGacha(r.cursor === 1 ? 10 : 1);
+        return;
+      }
+      if (r.storageMode === "deposit") {
+        const member = s.party[r.member] ?? s.party[0];
+        const bagLen = Math.max(1, normalizeBag(member?.bag).length);
+        if (key === "KeyQ" || key === "KeyE") {
+          mutate((prev) => prev.room ? {
+            ...prev,
+            room: {
+              ...prev.room,
+              member: ((prev.room.member + (key === "KeyQ" ? -1 : 1)) + Math.max(1, prev.party.length)) % Math.max(1, prev.party.length),
+              cursor: 0,
+            },
+          } : prev);
+        }
+        if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, cursor: ((prev.room.cursor + (key === "KeyW" ? bagLen - 1 : 1)) % bagLen) } } : prev);
+        if (key === "KeyJ") depositToStorage(r.member, r.cursor);
+        return;
+      }
+      const storageLen = Math.max(1, s.storage.length);
+      if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, cursor: ((prev.room.cursor + (key === "KeyW" ? storageLen - 1 : 1)) % storageLen) } } : prev);
+      if (key === "KeyJ") withdrawFromStorage(r.cursor);
+      return;
+    }
+
     if (s.battle) {
       const b = s.battle;
       if (b.outcome) {
@@ -4154,10 +4859,15 @@ export default function KongmingGame({
       // 原版 TeamManager.SkillsInBattle 取的是军师的计策，与当前行动的是谁无关。
       const battleAdviser = s.adviser == null ? null : s.party.find((m) => m.id === s.adviser) ?? null;
       const skills = battleAdviser ? memberSkillsAtLevel(battleAdviser, s.level) : [];
-      const items = s.inventory.filter((i) => {
-        const it = dataRef.current?.items.get(i.name);
-        return it?.heal;
-      });
+      // 战斗物品菜单：汇总全队每名武将 8 格随身物品里的可用药品，同物品合计数量。
+      const itemTotals = new Map<string, number>();
+      for (const m of s.party) {
+        for (const bagSlot of normalizeBag(m.bag)) {
+          const it = dataRef.current?.items.get(bagSlot.name);
+          if (it?.heal) itemTotals.set(bagSlot.name, (itemTotals.get(bagSlot.name) ?? 0) + bagSlot.count);
+        }
+      }
+      const items = [...itemTotals.entries()].map(([name, count]) => ({ name, count }));
       const cursorMax = () => {
         if (b.menu === "attack") return Math.max(1, enemies.length);
         if (b.menu === "target") return Math.max(1, targetList().length);
@@ -4284,6 +4994,24 @@ export default function KongmingGame({
 
       if (p.kind === "generals") {
         if (key === "KeyK") { openPanel("root"); return; }
+        if (key === "KeyU") {
+          // 元神库：查看各武将元神，10 个可合成 1★ 武将，已有武将再按 J 升星。
+          mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, stage: prev.panel.stage === "item" ? "member" : "item", cursor: 0 } } : prev);
+          return;
+        }
+        if (p.stage === "item") {
+          const soulList = Object.entries(s.souls).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+          if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: ((prev.panel.cursor + (key === "KeyW" ? Math.max(1, soulList.length) - 1 : 1)) % Math.max(1, soulList.length)) } } : prev);
+          if (key === "KeyJ") {
+            const entry = soulList[p.cursor];
+            if (entry) {
+              const owned = s.party.some((m) => m.name === entry[0]) || s.reserve.some((m) => m.name === entry[0]);
+              if (owned) upgradeMemberStar(entry[0]);
+              else synthesizeMember(entry[0]);
+            }
+          }
+          return;
+        }
         if (key === "KeyA" || key === "KeyD") {
           mutate((prev) => prev.panel ? {
             ...prev,
@@ -4300,6 +5028,11 @@ export default function KongmingGame({
           if (m) appointAdviser(m);
           return;
         }
+        if (key === "KeyL") {
+          const m = s.party[p.member ?? 0];
+          if (m) upgradeMemberStar(m.name);
+          return;
+        }
         return;
       }
 
@@ -4310,6 +5043,32 @@ export default function KongmingGame({
       }
       if (key === "KeyK") { if (p.kind === "load" || p.kind === "save") closePanel(); else openPanel("root"); return; }
       if (p.kind === "party") {
+        if (key === "Tab") {
+          e.preventDefault();
+          mutate((prev) => prev.panel ? {
+            ...prev,
+            panel: {
+              ...prev.panel,
+              stage: prev.panel.stage === "item" ? "member" : "item",
+              drag: prev.panel.stage === "item" ? null : (prev.panel.drag ?? prev.panel.cursor),
+              cursor: 0,
+            },
+          } : prev);
+          return;
+        }
+        if (p.stage === "item") {
+          // 待命武将列表：W/S 选待命武将，A/D 选要替换的出战位，J 互换。
+          const rCount = Math.max(1, s.reserve.length);
+          if (key === "KeyW" || key === "KeyS") {
+            mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? rCount - 1 : 1)) % rCount } } : prev);
+          }
+          if (key === "KeyA" || key === "KeyD") {
+            const pCount = Math.max(1, s.party.length);
+            mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, drag: ((prev.panel.drag ?? 0) + (key === "KeyA" ? pCount - 1 : 1)) % pCount } } : prev);
+          }
+          if (key === "KeyJ") swapReserveWithParty(p.cursor, p.drag ?? 0);
+          return;
+        }
         if (key === "KeyW" || key === "KeyS") {
           const delta = key === "KeyW" ? -1 : 1;
           mutate((prev) => {
@@ -4340,12 +5099,32 @@ export default function KongmingGame({
         return;
       }
       if (p.kind === "inventory") {
-        if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? Math.max(1, prev.inventory.length) - 1 : 1)) % Math.max(1, prev.inventory.length) } } : prev);
-        if (key === "KeyJ") { const it = s.inventory[p.cursor]; if (it) useInventoryItem(it.name); }
+        // 每名武将单独的 8 格随身物品栏：A/D 切武将，W/S 选格子，J 对该武将使用。
+        const memberIdx = clamp(p.member ?? 0, 0, Math.max(0, s.party.length - 1));
+        const bag = normalizeBag(s.party[memberIdx]?.bag);
+        if (key === "KeyA" || key === "KeyD") {
+          mutate((prev) => prev.panel ? {
+            ...prev,
+            panel: {
+              ...prev.panel,
+              member: ((prev.panel.member ?? 0) + (key === "KeyA" ? prev.party.length - 1 : 1)) % Math.max(1, prev.party.length),
+              cursor: 0,
+            },
+          } : prev);
+          return;
+        }
+        if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? Math.max(1, bag.length) - 1 : 1)) % Math.max(1, bag.length) } } : prev);
+        if (key === "KeyJ") { const it = bag[p.cursor]; if (it) useInventoryItem(it.name, memberIdx); }
         return;
       }
       if (p.kind === "equipment") {
-        const equipmentInv = s.inventory.filter((i) => dataRef.current?.equipment.has(i.name));
+        const eqTotals = new Map<string, number>();
+        for (const m of s.party) {
+          for (const it of normalizeBag(m.bag)) {
+            if (dataRef.current?.equipment.has(it.name)) eqTotals.set(it.name, (eqTotals.get(it.name) ?? 0) + it.count);
+          }
+        }
+        const equipmentInv = [...eqTotals.entries()].map(([name, count]) => ({ name, count }));
         if (key === "KeyA" || key === "KeyD") {
           mutate((prev) => prev.panel ? {
             ...prev,
@@ -4360,7 +5139,7 @@ export default function KongmingGame({
         if (key === "KeyW" || key === "KeyS") {
           mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? Math.max(1, equipmentInv.length) - 1 : 1)) % Math.max(1, equipmentInv.length) } } : prev);
         }
-        if (key === "KeyJ") { const it = equipmentInv[p.cursor]; if (it) equipItem(it.name); }
+        if (key === "KeyJ") { const it = equipmentInv[p.cursor]; if (it) equipItem(it.name, clamp(p.member ?? 0, 0, Math.max(0, s.party.length - 1))); }
         return;
       }
       if (p.kind === "skills") {
@@ -4421,7 +5200,7 @@ export default function KongmingGame({
       return;
     }
 
-    if (s.screen === "field" && !s.panel && !s.shop && !s.coupon && !s.battle) {
+    if (s.screen === "field" && !s.panel && !s.shop && !s.coupon && !s.room && !s.battle) {
       const dir = DIR_KEYS[key];
       if (dir) {
         navToken.current += 1;
@@ -4430,7 +5209,7 @@ export default function KongmingGame({
       else if (key === "KeyJ") void interact();
       else if (key === "KeyK") openPanel("root");
     }
-  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, buyShopItem, changeFormation, closeCouponVendor, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, saveGame, startNewGame, toast, useInventoryItem, useSkillInfo, interact]);
+  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, buyShopItem, changeFormation, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, saveGame, sellShopItem, startNewGame, swapReserveWithParty, synthesizeMember, toast, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
 
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
@@ -4657,7 +5436,15 @@ export default function KongmingGame({
   const enemies = battle ? battle.units.filter((u) => u.side === "enemy" && u.hp > 0) : [];
   // 战场上能放的计策取自军师，和当前轮到谁无关。
   const battleSkills = adviser ? memberSkillsAtLevel(adviser, s.level) : [];
-  const battleItems = s.inventory.filter((i) => data.items.get(i.name)?.heal);
+  const battleItems = (() => {
+    const totals = new Map<string, number>();
+    for (const m of s.party) {
+      for (const it of normalizeBag(m.bag)) {
+        if (data.items.get(it.name)?.heal) totals.set(it.name, (totals.get(it.name) ?? 0) + it.count);
+      }
+    }
+    return [...totals.entries()].map(([name, count]) => ({ name, count }));
+  })();
   const battleLeaderKey = battle?.units.find((u) => u.side === "player")?.key;
   // 原版 BattleCharacterMono：fillAmount = min(1, Hp / TeamData.HpBarMaxHp)。
   // 原版血条图 `hpbar` 是 26 格（9px 格 + 3px 白缝，315×24），按格数取整后
@@ -4670,7 +5457,15 @@ export default function KongmingGame({
   const battleCommands = pendingUnit?.key === battleLeaderKey
     ? ["攻击", "总攻", "谋略", "部将", "宝物", "撤退"]
     : ["攻击", "防御", "谋略", "部将", "宝物", ""];
-  const equipmentInv = s.inventory.filter((i) => data.equipment.has(i.name));
+  const equipmentInv = (() => {
+    const totals = new Map<string, number>();
+    for (const m of s.party) {
+      for (const it of normalizeBag(m.bag)) {
+        if (data.equipment.has(it.name)) totals.set(it.name, (totals.get(it.name) ?? 0) + it.count);
+      }
+    }
+    return [...totals.entries()].map(([name, count]) => ({ name, count }));
+  })();
 
   return (
     <div className={styles.root} data-scene={s.scene?.level ?? ""} data-pos={`${s.x},${s.y}`}>
@@ -5029,10 +5824,10 @@ export default function KongmingGame({
               const hurt = battle.fx?.target === u.key && battle.fx?.hurt;
               const palette: ModelPalette | null =
                 data.palettes.get(u.name) ?? data.palettes.get(u.profile ?? "") ?? null;
-              const posShift = battleSlotShift(
-                data.formations.get(s.formation) ?? data.formations.get(`${s.formation}阵`),
-                i,
-              );
+              const playerFormation = data.formations.get(s.formation) ?? data.formations.get(`${s.formation}阵`);
+              const posShift = u.step
+                ? battleFrontShift(playerFormation, i)
+                : battleSlotShift(playerFormation, i);
               return (
               <div
                 key={u.key}
@@ -5091,10 +5886,10 @@ export default function KongmingGame({
                 data.palettes.get(u.name) ?? data.palettes.get(u.profile ?? "") ?? null;
               // 敌方阵形同样走原版 OriginPos：镜像到右侧后，Front 反向朝中间（更靠近我军）。
               const enemyFormationName = battle.enemyFormation ?? data.content.start.defaultFormation;
-              const enemyShift = battleSlotShift(
-                data.formations.get(enemyFormationName) ?? data.formations.get(`${enemyFormationName}阵`),
-                i,
-              );
+              const enemyFormationDef = data.formations.get(enemyFormationName) ?? data.formations.get(`${enemyFormationName}阵`);
+              const enemyShift = u.step
+                ? battleFrontShift(enemyFormationDef, i)
+                : battleSlotShift(enemyFormationDef, i);
               return (
                 <div
                   key={u.key}
@@ -5401,18 +6196,64 @@ export default function KongmingGame({
                   <div className={`${styles.panelBody} ${styles.generalBody}`} data-km-scroll="1">
                     <div className={styles.memberTabs}>
                       {s.party.map((member, i) => (
-                        <span key={member.key} className={(panel.member ?? 0) === i ? styles.tabOn : undefined}>{member.name}{member.id === s.adviser ? "·军师" : ""}</span>
+                        <span key={member.key} className={(panel.member ?? 0) === i ? styles.tabOn : undefined}>{member.name}{starText(member.star)}{member.id === s.adviser ? "·军师" : ""}</span>
                       ))}
-                      <small>A/D 切换　J 任军师／卸任</small>
+                      <small>A/D 切换　J 任军师／卸任　L 升星　U 元神库</small>
                     </div>
+                    {panel.stage === "item" && (() => {
+                      const soulList = Object.entries(s.souls).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+                      return (
+                        <div className={styles.soulBox}>
+                          <div className={styles.moneyLine}>元神库　<b>10 元神合成 1★ · 已有武将升星 20/50/120/250</b></div>
+                          {soulList.length === 0 && <p className={styles.emptyText}>尚无元神（常驻招募重复武将可转化）</p>}
+                          {soulList.map(([name, count], i) => {
+                            const owned = s.party.find((x) => x.name === name) ?? s.reserve.find((x) => x.name === name);
+                            const star = owned ? clampStar(owned.star ?? 1) : 0;
+                            const action = owned
+                              ? star >= MAX_STAR ? "已满星" : `升星需 ${STAR_UP_COST[star]}`
+                              : count >= SOUL_SYNTH_COST ? "J 合成 1★" : `合成需 ${SOUL_SYNTH_COST}`;
+                            return (
+                              <div
+                                key={name}
+                                data-km-cursor={panel.cursor === i ? "1" : undefined}
+                                className={`${styles.listRow} ${panel.cursor === i ? styles.rowOn : ""}`}
+                                onClick={() => {
+                                  mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev);
+                                  fireKey("KeyJ");
+                                }}
+                              >
+                                <span>{name}{owned ? ` ${starText(star)}` : "（未拥有）"}</span>
+                                <span>元神 ×{count}　{action}</span>
+                              </div>
+                            );
+                          })}
+                          <small>W/S 选择　J 合成／升星　U 返回武将</small>
+                        </div>
+                      );
+                    })()}
                     <div className={styles.moneyLine}>
                       军师 <b>{adviser ? `${adviser.name}　剩余 SP ${s.mp} / ${spMax}` : "未设置　J 任命"}</b>
                     </div>
                     <div className={styles.generalCard}>
                       <div className={styles.generalPortrait}>
                         {face ? <img src={face} alt="" /> : <span>{m.name[0]}</span>}
-                        <strong>{m.name}</strong>
+                        <strong>{m.name} <small>{starText(m.star)}</small></strong>
                         <em>Lv {m.level} · 兵 {m.hp}/{combat.maxHp}</em>
+                        <button
+                          type="button"
+                          className={styles.soulButton}
+                          onClick={() => upgradeMemberStar(m.name)}
+                          disabled={clampStar(m.star) >= MAX_STAR}
+                        >
+                          {clampStar(m.star) >= MAX_STAR ? (
+                            "已满星 5★（100% 原版属性）"
+                          ) : (
+                            <>
+                              升星 {clampStar(m.star)}★→{clampStar(m.star) + 1}★
+                              <small>元神 {s.souls[m.name] ?? 0} / {STAR_UP_COST[clampStar(m.star)]}</small>
+                            </>
+                          )}
+                        </button>
                       </div>
                       <div className={styles.generalStats}>
                         {rows.map(([label, value]) => (
@@ -5458,9 +6299,13 @@ export default function KongmingGame({
                   {s.party.map((m, i) => (
                     <div
                       key={m.key}
-                      data-km-cursor={panel.cursor === i ? "1" : undefined}
-                      className={`${styles.partyRow} ${panel.cursor === i ? styles.rowOn : ""} ${panel.drag === i ? styles.partyPicked : ""}`}
+                      data-km-cursor={panel.stage !== "item" && panel.cursor === i ? "1" : undefined}
+                      className={`${styles.partyRow} ${panel.stage !== "item" && panel.cursor === i ? styles.rowOn : ""} ${panel.drag === i ? styles.partyPicked : ""}`}
                       onClick={() => {
+                        if (panel.stage === "item") {
+                          mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, drag: i } } : prev);
+                          return;
+                        }
                         // 触屏：已拿起武将时点另一行即移动过去；未拿起时点行 = 选中并拿起。
                         if (panel.drag != null) {
                           if (panel.drag === i) {
@@ -5482,40 +6327,81 @@ export default function KongmingGame({
                       }}
                     >
                       <span>{i + 1}</span>
-                      <b>{panel.drag === i ? "◆ " : ""}{m.name}{i === 0 ? "（队长）" : ""}</b>
+                      <b>{panel.drag === i ? "◆ " : ""}{m.name}{starText(m.star)}{i === 0 ? "（队长）" : ""}</b>
                       <span>Lv {m.level}</span>
                       <span>{m.hp} / {m.maxHp}</span>
                       <span>{m.dead ? "重伤" : "可战"}</span>
                     </div>
                   ))}
                   {s.party.length === 0 && <p className={styles.emptyText}>尚无武将</p>}
+                  <div className={styles.invTitle}>待命武将（{s.reserve.length}）　Tab 切换</div>
+                  {panel.stage === "item" && s.reserve.length > 0 ? (
+                    s.reserve.map((m, i) => (
+                      <div
+                        key={m.key}
+                        data-km-cursor={panel.cursor === i ? "1" : undefined}
+                        className={`${styles.partyRow} ${panel.cursor === i ? styles.rowOn : ""}`}
+                        onClick={() => {
+                          mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev);
+                          fireKey("KeyJ");
+                        }}
+                      >
+                        <span>{i + 1}</span>
+                        <b>{m.name}{starText(m.star)}</b>
+                        <span>Lv {m.level}</span>
+                        <span>{m.hp} / {m.maxHp}</span>
+                        <span>待命</span>
+                      </div>
+                    ))
+                  ) : (
+                    <p className={styles.emptyText}>{s.reserve.length === 0 ? "暂无待命武将（券房·常驻武将招募可获得）" : "按 Tab 进入待命列表，与出战位互换"}</p>
+                  )}
                   <p className={styles.partyHint}>
-                    {panel.drag != null
-                      ? "W/S 移动位置　J 放下　行首位为队长"
-                      : "W/S 选择　J 拿起调整顺序　行首位为队长"}
+                    {panel.stage === "item"
+                      ? `W/S 选待命武将　A/D 选替换位（${s.party[panel.drag ?? 0]?.name ?? "—"}）　J 互换　Tab 返回`
+                      : panel.drag != null
+                        ? "W/S 移动位置　J 放下　行首位为队长"
+                        : "W/S 选择　J 拿起调整顺序　Tab 待命武将　行首位为队长"}
                   </p>
                 </div>
               )}
 
-              {panel.kind === "inventory" && (
-                <div className={styles.panelBody} data-km-scroll="1">
-                  <div className={styles.moneyLine}>所持金 <b>{s.money}</b></div>
-                  {s.inventory.map((it, i) => (
-                    <div
-                      key={it.name}
-                      data-km-cursor={panel.cursor === i ? "1" : undefined}
-                      className={`${styles.listRow} ${panel.cursor === i ? styles.rowOn : ""}`}
-                      onClick={() => {
-                        mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev);
-                        fireKey("KeyJ");
-                      }}
-                    >
-                      <span>{it.name}</span><span>× {it.count}</span>
+              {panel.kind === "inventory" && (() => {
+                const memberIdx = clamp(panel.member ?? 0, 0, Math.max(0, s.party.length - 1));
+                const m = s.party[memberIdx];
+                const bag = normalizeBag(m?.bag);
+                return (
+                  <div className={styles.panelBody} data-km-scroll="1">
+                    <div className={styles.moneyLine}>所持金 <b>{s.money}</b></div>
+                    <div className={styles.memberTabs}>
+                      {s.party.map((member, i) => (
+                        <span key={member.key} className={memberIdx === i ? styles.tabOn : undefined}>{member.name}</span>
+                      ))}
+                      <small>A/D 切换武将</small>
                     </div>
-                  ))}
-                  {s.inventory.length === 0 && <p className={styles.emptyText}>囊中空空</p>}
-                </div>
-              )}
+                    {!m ? <p className={styles.emptyText}>尚无武将</p> : (
+                      <>
+                        <div className={styles.invTitle}>{m.name} 的随身物品（{bag.length}/{BAG_SIZE} 格）</div>
+                        {bag.map((it, i) => (
+                          <div
+                            key={it.name}
+                            data-km-cursor={panel.cursor === i ? "1" : undefined}
+                            className={`${styles.listRow} ${panel.cursor === i ? styles.rowOn : ""}`}
+                            onClick={() => {
+                              mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev);
+                              fireKey("KeyJ");
+                            }}
+                          >
+                            <span>{it.name}</span><span>× {it.count}</span>
+                          </div>
+                        ))}
+                        {bag.length === 0 && <p className={styles.emptyText}>该武将囊中空空</p>}
+                        <small>W/S 选择　J 使用于 {m.name}　K 返回</small>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
 
               {panel.kind === "equipment" && (
                 <div className={styles.panelBody} data-km-scroll="1">
@@ -5647,29 +6533,53 @@ export default function KongmingGame({
           </div>
         )}
 
-        {s.shop && (
-          <div className={styles.panelLayer}>
-            <div className={styles.shopBox}>
-              <div className={styles.panelHead}><h2>{s.shop.title}</h2><span>所持 {s.money} 金{activity ? ` · ${activity.couponName} ${couponTickets} 张` : ""}</span></div>
-              <div className={styles.panelBody} data-km-scroll="1">
-                {s.shop.items.map((it, i) => (
-                  <div
-                    key={it.name}
-                    data-km-cursor={s.shop?.cursor === i ? "1" : undefined}
-                    className={`${styles.listRow} ${s.shop?.cursor === i ? styles.rowOn : ""}`}
-                    onClick={() => {
-                      mutate((prev) => prev.shop ? { ...prev, shop: { ...prev.shop, cursor: i } } : prev);
-                      fireKey("KeyJ");
-                    }}
-                  >
-                    <span>{it.name}</span><span>{it.price} 金</span>
-                  </div>
-                ))}
+        {s.shop && (() => {
+          const mode = s.shop.mode ?? "buy";
+          const sellList = shopSellListOf(data, s.party);
+          return (
+            <div className={styles.panelLayer}>
+              <div className={styles.shopBox}>
+                <div className={styles.panelHead}><h2>{s.shop.title}</h2><span>所持 {s.money} 金{activity ? ` · ${activity.couponName} ${couponTickets} 张` : ""}</span></div>
+                <div className={styles.memberTabs}>
+                  <span className={mode === "buy" ? styles.tabOn : undefined}>购买</span>
+                  <span className={mode === "sell" ? styles.tabOn : undefined}>出售随身物品</span>
+                  <small>A/D 切换　J 确认　K {mode === "sell" ? "返回购买" : "离开"}</small>
+                </div>
+                <div className={styles.panelBody} data-km-scroll="1">
+                  {mode === "buy" ? s.shop.items.map((it, i) => (
+                    <div
+                      key={it.name}
+                      data-km-cursor={s.shop?.cursor === i ? "1" : undefined}
+                      className={`${styles.listRow} ${s.shop?.cursor === i ? styles.rowOn : ""}`}
+                      onClick={() => {
+                        mutate((prev) => prev.shop ? { ...prev, shop: { ...prev.shop, cursor: i } } : prev);
+                        fireKey("KeyJ");
+                      }}
+                    >
+                      <span>{it.name}</span><span>{it.price} 金</span>
+                    </div>
+                  )) : sellList.length > 0 ? sellList.map((entry, i) => (
+                    <div
+                      key={`${entry.member}-${entry.name}`}
+                      data-km-cursor={(s.shop?.sellCursor ?? 0) === i ? "1" : undefined}
+                      className={`${styles.listRow} ${(s.shop?.sellCursor ?? 0) === i ? styles.rowOn : ""}`}
+                      onClick={() => {
+                        mutate((prev) => prev.shop ? { ...prev, shop: { ...prev.shop, mode: "sell", sellCursor: i } } : prev);
+                        fireKey("KeyJ");
+                      }}
+                    >
+                      <span>{s.party[entry.member]?.name ?? ""} · {entry.name} × {entry.count}</span><span>{entry.price} 金</span>
+                    </div>
+                  )) : <p className={styles.emptyText}>武将身上没有可出售的物品</p>}
+                  {s.shop.note && <p className={styles.vendorNote}>{s.shop.note}</p>}
+                </div>
+                <div className={styles.panelFoot}>
+                  {mode === "buy" ? "J 购买　A/D 出售随身物品　K 离开" : `出售价 = 原价 75%　W/S 选择　J 出售 1 件　K 返回购买`}
+                </div>
               </div>
-              <div className={styles.panelFoot}>J 购买　K 离开</div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {s.coupon && (
           <div className={styles.panelLayer}>
@@ -5757,6 +6667,156 @@ export default function KongmingGame({
             </div>
           </div>
         )}
+
+        {s.room && (() => {
+          const r = s.room;
+          const member = s.party[r.member] ?? s.party[0];
+          const bag = normalizeBag(member?.bag);
+          const soulTotal = Object.values(s.souls).reduce((a, b) => a + b, 0);
+          return (
+            <div className={styles.panelLayer}>
+              <div className={`${styles.shopBox} ${styles.couponBox}`}>
+                <div className={styles.panelHead}>
+                  <h2>券房 · 右柜台</h2>
+                  <span>所持 {s.money} 金 · 寄存 {s.storage.length} 件 · 元神 {soulTotal}</span>
+                </div>
+                {r.rolls ? (
+                  <>
+                    <div className={styles.panelBody} data-km-scroll="1">
+                      <div className={styles.gachaGrid}>
+                        {r.rolls.map((roll, i) => {
+                          if (i >= r.reveal) {
+                            return <div key={i} className={`${styles.gachaCard} ${styles.gachaCardBack}`}>？</div>;
+                          }
+                          const rollPalette =
+                            data.palettes.get(roll.name)
+                            ?? data.palettes.get(data.characters.get(roll.name)?.profile ?? "")
+                            ?? null;
+                          return (
+                            <div key={i} className={styles.gachaCard} data-star={roll.star || undefined}>
+                              {roll.image
+                                ? <TintedSprite className={styles.gachaIcon} src={roll.image} palette={rollPalette} alt="" />
+                                : <span className={styles.gachaIconText}>{roll.name[0]}</span>}
+                              <b>{roll.star > 0 ? `${starText(roll.star)} ` : ""}{roll.name}</b>
+                              <em>
+                                {roll.kind === "soul"
+                                  ? `元神 ×${roll.souls ?? 1}`
+                                  : roll.kind === "upgrade"
+                                    ? `升至 ${roll.star}★`
+                                    : roll.kind === "char"
+                                      ? "新武将 · 已入待命"
+                                      : `重复转化 · 元神 +${roll.souls ?? 0}`}
+                              </em>
+                              <small>{roll.desc}</small>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {r.note && <p className={styles.vendorNote}>{r.note}</p>}
+                    </div>
+                    <div className={styles.panelFoot}>
+                      {r.reveal < r.rolls.length ? `正在揭晓 ${r.reveal}/${r.rolls.length}　J 全部翻开` : "J / K 关闭"}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className={styles.memberTabs}>
+                      <span
+                        className={r.tab === "gacha" ? styles.tabOn : undefined}
+                        onClick={() => mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, tab: "gacha", cursor: 0, note: null } } : prev)}
+                      >常驻武将招募</span>
+                      <span
+                        className={r.tab === "storage" && r.storageMode === "deposit" ? styles.tabOn : undefined}
+                        onClick={() => mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, tab: "storage", storageMode: "deposit", cursor: 0, note: null } } : prev)}
+                      >寄存物品</span>
+                      <span
+                        className={r.tab === "storage" && r.storageMode === "withdraw" ? styles.tabOn : undefined}
+                        onClick={() => mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, tab: "storage", storageMode: "withdraw", cursor: 0, note: null } } : prev)}
+                      >取回物品</span>
+                      <small>A/D 切换页签　K 离开</small>
+                    </div>
+                    {r.tab === "gacha" ? (
+                      <div className={styles.panelBody} data-km-scroll="1">
+                        <div className={styles.moneyLine}>常驻武将招募　<b>所持 {s.money} 金</b></div>
+                        <p className={styles.partyHint}>
+                          单抽 {GACHA_SINGLE_COST} 金 · 十连 {GACHA_TEN_COST} 金。可招募非稀缺的敌我 1–5★ 武将或元神；
+                          抽到已拥有的同星武将转化为元神（1★→2、2★→5、3★→12、4★→25、5★→50），
+                          新武将进入待命列表；已有低星武将会直接升星。武将概率 {Math.round(GACHA_CHARACTER_RATE * 100)}%。
+                        </p>
+                        <div className={styles.couponColumns}>
+                          <button
+                            type="button"
+                            className={`${styles.couponOffer} ${r.cursor === 0 ? styles.couponOfferOn : ""}`}
+                            disabled={s.money < GACHA_SINGLE_COST}
+                            onClick={() => pullGacha(1)}
+                          >
+                            <span>单抽</span>
+                            <b>{GACHA_SINGLE_COST} 金</b>
+                            <small>{s.money < GACHA_SINGLE_COST ? "金不足" : "点击招募"}</small>
+                          </button>
+                          <button
+                            type="button"
+                            className={`${styles.couponOffer} ${r.cursor === 1 ? styles.couponOfferOn : ""}`}
+                            disabled={s.money < GACHA_TEN_COST}
+                            onClick={() => pullGacha(10)}
+                          >
+                            <span>十连</span>
+                            <b>{GACHA_TEN_COST} 金</b>
+                            <small>{s.money < GACHA_TEN_COST ? "金不足" : "点击招募（九折）"}</small>
+                          </button>
+                        </div>
+                        {r.note && <p className={styles.vendorNote}>{r.note}</p>}
+                      </div>
+                    ) : r.storageMode === "deposit" ? (
+                      <div className={styles.panelBody} data-km-scroll="1">
+                        <div className={styles.memberTabs}>
+                          {s.party.map((m, i) => (
+                            <span key={m.key} className={r.member === i ? styles.tabOn : undefined}>{m.name}</span>
+                          ))}
+                          <small>Q/E 切换武将</small>
+                        </div>
+                        {!member ? <p className={styles.emptyText}>尚无武将</p> : bag.length === 0 ? (
+                          <p className={styles.emptyText}>{member.name} 的随身物品栏为空</p>
+                        ) : bag.map((it, i) => (
+                          <div
+                            key={it.name}
+                            data-km-cursor={r.cursor === i ? "1" : undefined}
+                            className={`${styles.listRow} ${r.cursor === i ? styles.rowOn : ""}`}
+                            onClick={() => depositToStorage(r.member, i)}
+                          >
+                            <span>{it.name}</span><span>× {it.count}　寄存 1 件</span>
+                          </div>
+                        ))}
+                        {r.note && <p className={styles.vendorNote}>{r.note}</p>}
+                      </div>
+                    ) : (
+                      <div className={styles.panelBody} data-km-scroll="1">
+                        {s.storage.length === 0 ? <p className={styles.emptyText}>寄存处空空如也</p> : s.storage.map((it, i) => (
+                          <div
+                            key={`${it.name}-${i}`}
+                            data-km-cursor={r.cursor === i ? "1" : undefined}
+                            className={`${styles.listRow} ${r.cursor === i ? styles.rowOn : ""}`}
+                            onClick={() => withdrawFromStorage(i)}
+                          >
+                            <span>{it.name}</span><span>× {it.count}　取回 1 件</span>
+                          </div>
+                        ))}
+                        {r.note && <p className={styles.vendorNote}>{r.note}</p>}
+                      </div>
+                    )}
+                    <div className={styles.panelFoot}>
+                      {r.tab === "gacha"
+                        ? "W/S 选择　J 招募　A/D 切换页签　K 离开"
+                        : r.storageMode === "deposit"
+                          ? "Q/E 切换武将　W/S 选择物品　J 寄存 1 件　A/D 切换页签　K 离开"
+                          : "W/S 选择物品　J 取回 1 件　A/D 切换页签　K 离开"}
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {s.dialogue && (
           <div
