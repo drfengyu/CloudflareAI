@@ -6,7 +6,8 @@ import npcNameData from "./npc-names.json";
 import npcPaletteData from "./npc-palette.json";
 import npcPositionData from "./npc-positions.json";
 import shopNpcData from "./shop-npcs.json";
-import { installCouponRoom } from "./coupon-room";
+import { installCouponRoom, isCouponRoomLevel } from "./coupon-room";
+import { patchMissingStoryEvents } from "./missing-events";
 import { patchSceneLinks } from "./scene-links";
 
 export interface CharacterData {
@@ -299,7 +300,7 @@ export function loadGameData(): Promise<GameData> {
         .then((r) => (r.ok ? r.json() as Promise<Record<string, BattleExtra>> : {}))
         .catch(() => ({}) as Record<string, BattleExtra>),
     ]);
-    const scenes = patchSceneLinks(installCouponRoom(sceneList));
+    const scenes = patchSceneLinks(installCouponRoom(patchMissingStoryEvents(sceneList)));
     const palettes = new Map(Object.entries(palettesRaw));
     const characters = new Map<string, CharacterData>();
     for (const s of scenes) {
@@ -325,6 +326,10 @@ export function loadGameData(): Promise<GameData> {
     for (const s of scenes) {
       for (const key of [s.name, s.legacyName]) {
         if (!key) continue;
+        // 原版复制场景的旧名形如「徐州#25」「徐州#30」，只是导出时的场景
+        // 资产编号，不能截成「徐州」注册成正式别名，否则选「徐州」时会把
+        // 宛城/洛阳等几十个场景都当成候选。
+        if (key !== s.name && key.includes("#")) continue;
         const base = key.split("#")[0];
         const list = scenesByName.get(base) ?? [];
         if (!list.includes(s)) list.push(s);
@@ -461,6 +466,28 @@ function instanceKey(eventId: string, pos?: number[] | null) {
   return pos ? `${eventId}@${pos[0]},${pos[1]}` : null;
 }
 
+/** 券房右柜台（99001r…）在原版数据包没有对应条目，按徐州券房 172 的模板补齐。 */
+function isCouponClerkEvent(eventId: string | null | undefined) {
+  return Boolean(eventId && /^990\d{2}r$/.test(String(eventId)));
+}
+
+const COUPON_CLERK_MOTION: NpcMotion = {
+  speed: 0,
+  wait: 2,
+  area: [0, 0],
+  dirs: [0, 1, 2, 3],
+  base: [8, -2],
+  face: 0,
+  strip: "中年",
+};
+
+const COUPON_CLERK_PALETTE: ModelPalette = {
+  first: [1, 0.6275, 0, 1],
+  second: [0.1255, 0, 0.6902, 1],
+  three: [0, 0, 0, 0],
+  use3: false,
+};
+
 export function npcMotionFor(
   level: number | null | undefined,
   eventId: string | null | undefined,
@@ -469,9 +496,17 @@ export function npcMotionFor(
   if (level == null || !eventId) return null;
   const table = npcMotionData as unknown as Record<string, Record<string, NpcMotion>>;
   const rows = table[String(level)];
-  if (!rows) return null;
-  const key = instanceKey(eventId, pos);
-  return (key ? rows[key] : null) ?? rows[eventId] ?? null;
+  if (rows) {
+    const key = instanceKey(eventId, pos);
+    const found = (key ? rows[key] : null) ?? rows[eventId] ?? null;
+    if (found) return found;
+  }
+  if (isCouponRoomLevel(level) && isCouponClerkEvent(eventId)) return { ...COUPON_CLERK_MOTION };
+  // 荥阳小屋 12057（武将）原本因导出丢失事件，npc-motion 里也缺这一条。
+  if (level === 32 && String(eventId) === "12057") {
+    return { speed: 0, wait: 2.5, area: [0, 0], dirs: [0, 1, 2, 3], base: [8, 4], face: 0, strip: "中年" };
+  }
+  return null;
 }
 
 /** 原版 NPC GameObject 名尾部的显示名（`NPC(1,-6) 妇女1` → `妇女1`）。 */
@@ -503,9 +538,16 @@ export function npcPaletteFor(
   if (level == null || !eventId) return null;
   const table = npcPaletteData as unknown as Record<string, Record<string, ModelPalette>>;
   const rows = table[String(level)];
-  if (!rows) return null;
-  const key = instanceKey(eventId, pos);
-  return (key ? rows[key] : null) ?? null;
+  if (rows) {
+    const key = instanceKey(eventId, pos);
+    const found = (key ? rows[key] : null) ?? null;
+    if (found) return found;
+  }
+  if (isCouponRoomLevel(level) && isCouponClerkEvent(eventId)) return { ...COUPON_CLERK_PALETTE };
+  if (level === 32 && String(eventId) === "12057") {
+    return { first: [0.4392, 0.8784, 0.4471, 1], second: [0.4706, 0.251, 0, 1], three: [0, 0, 0, 0], use3: false };
+  }
+  return null;
 }
 
 export function npcWalkStripFor(motion: NpcMotion | null): string | null {
@@ -555,7 +597,17 @@ export interface ShopNpc {
 export function shopNpcFor(level: number | null | undefined): ShopNpc | null {
   if (level == null) return null;
   const table = shopNpcData as unknown as Record<string, ShopNpc>;
-  return table[String(level)] ?? null;
+  const found = table[String(level)];
+  if (found) return found;
+  if (isCouponRoomLevel(level)) {
+    return {
+      image: "/game-assets/kongming/shopkeepers/clerk-7.png",
+      pos: [2, -2],
+      name: "券商",
+      event: String(99000 + (level - 171)),
+    };
+  }
+  return null;
 }
 
 /**

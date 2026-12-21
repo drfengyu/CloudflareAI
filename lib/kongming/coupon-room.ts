@@ -13,10 +13,15 @@ export const COUPON_ROOM_LEVEL = 172;
 export const COUPON_EVENT_ID = "99001";
 export const COUPON_ENTER_TAG = "徐州券房";
 /** 券商事件 id 前缀：99001、99002……，`executeLua` 只按这个前缀识别。 */
-export const COUPON_EVENT_PREFIX = "9900";
+export const COUPON_EVENT_PREFIX = "990";
+const COUPON_EVENT_PATTERN = /^990\d{2}r?$/;
 
 export function isCouponEventId(id: string | null | undefined): boolean {
-  return Boolean(id && id.startsWith(COUPON_EVENT_PREFIX));
+  return Boolean(id && COUPON_EVENT_PATTERN.test(String(id)));
+}
+
+export function isCouponRoomLevel(level: number | null | undefined): boolean {
+  return level != null && level >= COUPON_ROOM_LEVEL;
 }
 
 function buildRoom(level: number, name: string, cityName: string, eventId: string, returnTag: string, base: Scene): Scene {
@@ -88,7 +93,9 @@ export function installCouponRoom(scenes: Scene[]): Scene[] {
 
   for (const city of scenes) {
     // 只有「城镇民房」这种纯民居门才让出来；点和其它场景共用的门不动。
-    const doors = city.transitions.filter((t) => t.scene === "城镇民房" && t.when === 1);
+    // 同时必须限定 type === 0（普通门），否则会把密道里的同场景换层楼梯
+    // （type=2，scene 也写「城镇民房」）误改成券房入口。
+    const doors = city.transitions.filter((t) => t.type === 0 && t.scene === "城镇民房" && t.when === 1);
     if (!doors.length) continue;
     index += 1;
     const level = COUPON_ROOM_LEVEL + index - 1;

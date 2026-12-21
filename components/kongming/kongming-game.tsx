@@ -624,6 +624,8 @@ interface SavePayload {
   sceneLevel: number;
   sceneName: string;
   previousLevel: number;
+  /** 进入当前场景前的上一场景（level + 进入时踩的门 tag），读档后从民房 / 券房出门仍能回到原城镇门口。 */
+  previousScene?: { level: number; name: string; tag: string } | null;
   x: number;
   y: number;
   dir: [number, number];
@@ -1904,7 +1906,10 @@ export default function KongmingGame({
   const chooseScene = useCallback((name: string, tag?: string, preferredLevel?: number, previousLevel?: number) => {
     const d = currentData();
     const wanted = normalizeSceneName(name);
-    const candidates = d.scenesByName.get(wanted) ?? d.scenesByName.get(baseName(name)) ?? [];
+    const all = d.scenesByName.get(wanted) ?? d.scenesByName.get(baseName(name)) ?? [];
+    // 正式场景名优先；旧名 alias（例如「武器店」）只有在没有正式同名场景时才参与匹配。
+    const exact = all.filter((c) => baseName(c.name) === wanted);
+    const candidates = exact.length > 0 ? exact : all;
     if (candidates.length === 0) return null;
     const current = snapRef.current;
     const chapter = chapterName(current.chapter);
@@ -1914,7 +1919,7 @@ export default function KongmingGame({
     let bestScore = -Infinity;
     for (const c of candidates) {
       let score = 0;
-      if (c.name === name) score += 4;
+      if (c.name === name || baseName(c.name) === wanted) score += 4;
       if (c.events.some((e) => e.chapter === chapter)) score += 90;
       if (c.previous === baseName(current.scene?.name ?? "")) score += 14;
       if (preferredLevel === c.level) score += 100;
@@ -2065,7 +2070,11 @@ export default function KongmingGame({
       const prev = prevSceneRef.current;
       const prevName = (prev?.name || current.scene?.previous || "").trim();
       const prevTag = (prev?.tag ?? "").trim();
-      const target = prevName ? chooseScene(prevName, prevTag || undefined, undefined, prev?.level ?? current.previousLevel) : null;
+      const d = currentData();
+      // 离开的那个场景 level 是确定的，直接按 level 找回，避免同名旧场景
+      // （徐州#25 宛城、徐州#30 洛阳……）在打分时盖过真正的徐州/民房。
+      const exact = prev?.level != null ? d.scenes.find((s) => s.level === prev.level) : null;
+      const target = exact ?? (prevName ? chooseScene(prevName, prevTag || undefined, undefined, prev?.level ?? current.previousLevel) : null);
       const back = returnPosRef.current;
       const level = target?.level ?? back?.level ?? current.previousLevel;
       if (!level) {
@@ -2089,7 +2098,7 @@ export default function KongmingGame({
       return;
     }
     loadScene(target.level, tag);
-  }, [chooseScene, loadScene, toast]);
+  }, [chooseScene, currentData, loadScene, toast]);
 
   /* ------------------------------------------------------------------ */
   /* Dialogue                                                            */
@@ -3998,6 +4007,7 @@ const openShop = useCallback(async () => {
       sceneLevel: s.scene.level,
       sceneName: s.scene.name,
       previousLevel: s.previousLevel,
+      previousScene: prevSceneRef.current,
       x: s.x,
       y: s.y,
       dir: s.dir,
@@ -4035,6 +4045,8 @@ const openShop = useCallback(async () => {
     save = repaired;
     trailRef.current = seedTeamTrail(save.x, save.y, save.dir, Math.max(0, save.party.length - 1));
     followPosRef.current = trailRef.current.map((p) => ({ ...p }));
+    prevSceneRef.current = save.previousScene ?? null;
+    returnPosRef.current = null;
     let party: Member[] = repairStoryParty(save.party, repaired.flags, save.level, d).map((m) => {
       // 旧档 / 手写存档可能没写 `model`，按原版 Character.modelTexture 补回，
       // 否则场景里的队伍和战斗站位都会退化成头像占位。
