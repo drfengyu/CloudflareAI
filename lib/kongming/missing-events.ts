@@ -154,7 +154,7 @@ const XINGYANG_ROOM_EVENTS: SceneEvent[] = [
     go: 92012,
     params: ["7"],
     names: [{ name: "武将", profile: "" }],
-    show: "",
+    show: "12056",
     hide: "",
     battles: ["2-王植战"],
     startHide: false,

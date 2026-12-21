@@ -977,6 +977,20 @@ function pruneInvalidEventFlags(flags: Record<string, true>, scenes: Scene[]) {
   return next;
 }
 
+/**
+ * 修复 v0.108.28 及以前旧档里提前写入的 `12057`：当时 12056.lua 的
+ * `FinishEvents("12056","12057")` 被当成完成旗标，而 12057 是荥阳小屋里
+ * 王植战的 hideAfter 事件，导致 NPC 永久隐身、卡关。若存档仍在荥阳关
+ * （level31）或荥阳小屋（level32），清掉这个旗标并让 12056 的前置门控
+ * 重新显示王植；已经打完王植并切到大地图「荥阳关火烧后」的档不受影响。
+ */
+function repairStuckXingyangFlag(flags: Record<string, true>, sceneLevel: number) {
+  if ((sceneLevel !== 31 && sceneLevel !== 32) || !flags["12057"]) return flags;
+  const next = { ...flags };
+  delete next["12057"];
+  return next;
+}
+
 /** All scene events by id, used to validate `show` prerequisite chains on every visibility check. */
 let EVENT_INDEX: Map<string, SceneEvent> | null = null;
 function indexEventChain(scenes: Scene[]) {
@@ -2108,7 +2122,7 @@ export default function KongmingGame({
     trailRef.current = seedTeamTrail(spawn.x, spawn.y, backDir, Math.max(0, prev.party.length - 1));
     followPosRef.current = trailRef.current.map((p) => ({ ...p }));
     mutate((s) => {
-      const flags = pruneInvalidEventFlags(s.flags, d.scenes);
+      const flags = repairStuckXingyangFlag(pruneInvalidEventFlags(s.flags, d.scenes), level);
       return {
       ...s,
       screen: "field",
@@ -4123,7 +4137,10 @@ const openShop = useCallback(async () => {
     const d = currentData();
     const scene = d.scenes.find((x) => x.level === save.sceneLevel) ?? d.scenes[0];
     if (!scene) return;
-    const repaired = { ...save, flags: pruneInvalidEventFlags(save.flags, d.scenes) };
+    const repaired = {
+      ...save,
+      flags: repairStuckXingyangFlag(pruneInvalidEventFlags(save.flags, d.scenes), save.sceneLevel),
+    };
     if (slot !== undefined && Object.keys(repaired.flags).length !== Object.keys(save.flags).length) {
       localStorage.setItem(savePrefix + slot, JSON.stringify(repaired));
       savesRef.current = { ...savesRef.current, [slot]: repaired };
@@ -4203,7 +4220,7 @@ const openShop = useCallback(async () => {
       adviser: party.some((m) => m.id === loadAdviser) ? loadAdviser : null,
       level: save.level,
       exp: save.exp,
-      flags: pruneInvalidEventFlags(save.flags, d.scenes),
+      flags: repairStuckXingyangFlag(pruneInvalidEventFlags(save.flags, d.scenes), save.sceneLevel),
       openedChests: save.openedChests,
       formation: save.formation,
       chapter: save.chapter,
