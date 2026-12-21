@@ -126,6 +126,8 @@ interface Member {
   dead: boolean;
   /** 星级 1–5：基础属性 = 原版 × 50%，每升 1 星在当前基础上 +10%，初始 1★。 */
   star?: number;
+  /** 常驻招募 / 元神合成的武将：剧情需要占位时优先下阵到待命区。 */
+  recruited?: boolean;
   /** 每名武将单独的 8 格随身物品栏，同物品累计数量。 */
   bag?: BagSlot[];
 }
@@ -1639,6 +1641,99 @@ export default function KongmingGame({
     members = members.map((m) => recalcHp(m));
     return { party: members };
   }, [recalcHp]);
+
+  /**
+   * 剧情队伍调度：
+   * - AddRole：剧情需要的武将自动上阵占位；满员时优先把常驻招募的武将移入待命区，
+   *   仍满员再按队尾顺序把非本次剧情武将下阵到待命区，绝不丢人；已在待命区的同名武将
+   *   直接补进出战，避免重复造人。
+   * - TeamInitRoles / TeamInitCurrentCharacters：按脚本把剧情武将排到出战；原出战成员
+   *   按原顺序整体转入待命区（含招募武将），待命区里被脚本点名的武将则重新上阵。
+   */
+  const arrangeStoryParty = useCallback((prev: Pick<Snap, "party" | "reserve" | "level">, ids: number[], data: GameData, mode: "add" | "reset") => {
+    const wanted: { name: string; id: number }[] = [];
+    const seen = new Set<string>();
+    for (const id of ids) {
+      const c = [...data.characters.values()].find((x) => x.id === id);
+      if (!c || seen.has(c.name)) continue;
+      seen.add(c.name);
+      wanted.push({ name: c.name, id: c.id });
+    }
+    if (wanted.length === 0) return { party: prev.party, reserve: prev.reserve, changed: false };
+    const wantedNames = new Set(wanted.map((w) => w.name));
+
+    if (mode === "reset") {
+      const nextParty: Member[] = [];
+      let availableReserve = [...prev.reserve];
+      for (const w of wanted) {
+        let m: Member | undefined = prev.party.find((x) => x.name === w.name);
+        if (!m) {
+          const ri = availableReserve.findIndex((x) => x.name === w.name);
+          if (ri >= 0) {
+            m = availableReserve[ri];
+            availableReserve = availableReserve.filter((_, i) => i !== ri);
+          }
+        }
+        if (!m) m = makeMember(w.name, prev.level, data) ?? undefined;
+        if (m) nextParty.push({ ...m, recruited: false });
+      }
+      const nextNames = new Set(nextParty.map((m) => m.name));
+      // 被剧情换下的出战成员（包括招募来的）按原顺序进待命区，不丢失任何培养/物品。
+      const displaced = prev.party.filter((m) => !nextNames.has(m.name));
+      const keptReserve = availableReserve.filter((m) => !nextNames.has(m.name));
+      return {
+        party: nextParty,
+        reserve: [...displaced, ...keptReserve].filter((m) => m && !nextParty.some((p) => p.name === m.name)),
+        changed: true,
+      };
+    }
+
+    const party = prev.party.map((m) => ({ ...m }));
+    let reserve = [...prev.reserve];
+    const benched: Member[] = [];
+    const benchOne = (): boolean => {
+      if (party.length < PARTY_LIMIT) return true;
+      let idx = -1;
+      // 优先让常驻招募武将下阵待命，剧情武将尽量保留在场上。
+      for (let i = party.length - 1; i >= 0; i--) {
+        if (!wantedNames.has(party[i].name) && party[i].recruited) { idx = i; break; }
+      }
+      if (idx < 0) {
+        for (let i = party.length - 1; i >= 0; i--) {
+          if (!wantedNames.has(party[i].name)) { idx = i; break; }
+        }
+      }
+      if (idx < 0) return false;
+      const [m] = party.splice(idx, 1);
+      benched.unshift(m);
+      return true;
+    };
+
+    for (const w of wanted) {
+      const pi = party.findIndex((m) => m.name === w.name);
+      if (pi >= 0) {
+        party[pi] = { ...party[pi], recruited: false };
+        continue;
+      }
+      let member: Member | null = null;
+      const ri = reserve.findIndex((m) => m.name === w.name);
+      if (ri >= 0) {
+        member = { ...reserve[ri], recruited: false };
+        reserve = reserve.filter((_, i) => i !== ri);
+      } else {
+        const made = makeMember(w.name, prev.level, data);
+        if (made) member = { ...made, recruited: false };
+      }
+      if (!member) continue;
+      while (party.length >= PARTY_LIMIT) {
+        if (!benchOne()) break;
+      }
+      if (party.length < PARTY_LIMIT) party.push(member);
+      else reserve = [...reserve, member];
+    }
+    if (benched.length) reserve = [...benched, ...reserve];
+    return { party, reserve, changed: true };
+  }, [makeMember]);
 
   const addExp = useCallback((amount: number, level: number, exp: number) => {
     const d = dataRef.current;
@@ -3316,7 +3411,14 @@ export default function KongmingGame({
           }
           case "FinishEvents":
           case "FinishEventsAsync": {
-            for (const key of flattenArgs(args)) if (key) addFlag(String(key));
+            for (const key of flattenArgs(args)) {
+              if (!key) continue;
+              // 12056 原脚本 FinishEvents("12056","12057") 用于放行荥阳小屋的后续事件，
+              // 而 12057 事件本身 hideAfter=true：若提前写入 12057 完成旗标，小屋里的
+              // 「武将」王植战会被当成已完成永久隐身，玩家给完家书后卡在荥阳关卡。
+              if (ev?.id === "12056" && String(key) === "12057") continue;
+              addFlag(String(key));
+            }
             return undefined;
           }
           case "HasEvent":
@@ -3340,58 +3442,42 @@ export default function KongmingGame({
             return ev?.battles.length ?? 0;
           case "AddRole": {
             const ids = flattenArgs(args).map(Number).filter((n) => Number.isFinite(n) && n > 0);
-            const found: Member[] = [];
-            const party = [...s.party];
-            for (const id of ids) {
-              const c = [...d.characters.values()].find((x) => x.id === id);
-              if (!c) continue;
-              if (party.some((m) => m.name === c.name)) continue;
-              if (found.some((m) => m.name === c.name)) continue;
-              // 剧情入队卡在 5 人上限时，先请临时客将（朱灵 129 / 路昭 130）离队：
-              // 他们本就该在袁术战后回城，不能因为他们挡住陈登等后续武将加入。
-              if (party.length + found.length >= PARTY_LIMIT) {
-                const guests = party.filter((m) => GUEST_ROLE_IDS.includes(m.id));
-                if (guests.length === 0) break;
-                for (const guest of guests) party.splice(party.indexOf(guest), 1);
-              }
-              const m = makeMember(c.name, s.level, d);
-              if (m) found.push(m);
-            }
-            if (found.length) {
-              const equipped = autoEquip([...party, ...found], false);
-              mutate((prev) => ({ ...prev, party: equipped.party }));
-            }
+            if (ids.length === 0) return undefined;
+            mutate((prev) => {
+              const res = arrangeStoryParty(prev, ids, d, "add");
+              if (!res.changed) return prev;
+              const equipped = autoEquip(res.party, false);
+              return { ...prev, party: equipped.party, reserve: res.reserve };
+            });
             return undefined;
           }
           case "RemoveRole": {
-            const ids = flattenArgs(args).map(Number);
-            mutate((prev) => ({ ...prev, party: prev.party.filter((m) => !ids.includes(m.id)) }));
+            const ids = flattenArgs(args).map(Number).filter((n) => Number.isFinite(n));
+            mutate((prev) => ({
+              ...prev,
+              party: prev.party.filter((m) => !ids.includes(m.id)),
+              reserve: prev.reserve.filter((m) => !ids.includes(m.id)),
+              adviser: prev.adviser && ids.includes(prev.adviser) ? null : prev.adviser,
+            }));
             return undefined;
           }
           case "TeamInitRoles": {
             const groups = args.map((a) => (Array.isArray(a) ? a.map(Number) : [])) as number[][];
-            const allIds = [...(groups[0] ?? []), ...(groups[1] ?? [])];
-            const next: Member[] = [];
-            for (const id of allIds) {
-              const c = [...d.characters.values()].find((x) => x.id === id);
-              if (!c) continue;
-              const m = makeMember(c.name, s.level, d);
-              if (m && !next.some((n) => n.name === m.name)) next.push(m);
-            }
-            mutate((prev) => ({ ...prev, party: next.length ? next : prev.party }));
+            const allIds = [...(groups[0] ?? []), ...(groups[1] ?? [])].filter((n) => Number.isFinite(n) && n > 0);
+            if (allIds.length === 0) return undefined;
+            mutate((prev) => {
+              const res = arrangeStoryParty(prev, allIds, d, "reset");
+              return res.changed ? { ...prev, party: res.party, reserve: res.reserve } : prev;
+            });
             return undefined;
           }
           case "TeamInitCurrentCharacters": {
-            const ids = flattenArgs(args).map(Number).filter((n) => Number.isFinite(n));
+            const ids = flattenArgs(args).map(Number).filter((n) => Number.isFinite(n) && n > 0);
             if (ids.length === 0) return undefined;
-            const next: Member[] = [];
-            for (const id of ids) {
-              const c = [...d.characters.values()].find((x) => x.id === id);
-              if (!c) continue;
-              const m = makeMember(c.name, s.level, d);
-              if (m && !next.some((n) => n.name === m.name)) next.push(m);
-            }
-            mutate((prev) => ({ ...prev, party: next.length ? next : prev.party }));
+            mutate((prev) => {
+              const res = arrangeStoryParty(prev, ids, d, "reset");
+              return res.changed ? { ...prev, party: res.party, reserve: res.reserve } : prev;
+            });
             return undefined;
           }
           case "SetActive":
@@ -4314,7 +4400,7 @@ const synthesizeMember = useCallback((name: string) => {
     const m = makeMember(name, prev.level, d, 1);
     if (!m) { msg = "无法合成该武将"; return prev; }
     msg = `合成 ${name}（1★）成功，已加入待命武将`;
-    return { ...prev, reserve: [...prev.reserve, m], souls: { ...prev.souls, [name]: have - SOUL_SYNTH_COST } };
+    return { ...prev, reserve: [...prev.reserve, { ...m, recruited: true }], souls: { ...prev.souls, [name]: have - SOUL_SYNTH_COST } };
   });
   if (msg) toast(msg);
 }, [currentData, makeMember, mutate, toast]);
@@ -4376,7 +4462,7 @@ const pullGacha = useCallback((count: 1 | 10) => {
     } else {
       const m = makeMember(name, s.level, d, star);
       if (!m) continue;
-      reserve = [...reserve, m];
+      reserve = [...reserve, { ...m, recruited: true }];
       rolls.push({ kind: "char", name, star, image,
         desc: `获得「${name}」${star}★（${starText(star)}）：武力 ${scaleByStar(c?.stats[4] ?? 0, star)} 智力 ${scaleByStar(c?.stats[5] ?? 0, star)} 兵力 ${m.maxHp}，已加入待命武将` });
     }
