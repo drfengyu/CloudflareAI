@@ -60,7 +60,10 @@ import {
   GACHA_CHARACTER_RATE,
   GACHA_EXCLUDED,
   GACHA_SINGLE_COST,
-  GACHA_STAR_WEIGHTS,
+  GACHA_SOUL_RARITY_WEIGHTS,
+  GACHA_SSR_PITY,
+  GACHA_STAR_RATES,
+  GACHA_STAT_CAP,
   GACHA_TEN_COST,
   HP_MULT,
   MAX_STAR,
@@ -73,11 +76,13 @@ import {
   clampStar,
   countInBag,
   normalizeBag,
+  rarityOfStats,
   removeFromBag,
   scaleByStar,
   starScale,
   starText,
   type BagSlot,
+  type Rarity,
 } from "@/lib/kongming/progression";
 import styles from "./kongming-game.module.css";
 
@@ -428,7 +433,21 @@ function attackAiSelectRow(hp: number, maxHp: number) {
 
 const pickOne = <T,>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
 
-/** 常驻招募池（模块级纯函数）：有战斗模型且不属于稀有 / 剧情 / 杂兵的我方、敌方武将。 */
+/**
+ * 武将基准兵力（未乘 HP_MULT 与星级）。原版 hpLevel / fixedHp 可直接取；
+ * 大量敌将、杂兵没有 hpLevel 且 fixedHp=0，原版 hpFor 会返回 0，
+ * 招募后曾被 Math.max(1, ...) 截成 1 兵。这里按等级与武/智给一个稳定保底，
+ * 保证招募 / 合成 / 升星 / 读档重算走同一套基准。
+ */
+function memberBaseHp(c: CharacterData | undefined, data: GameData | null | undefined, level: number): number {
+  if (!c || !data) return 1;
+  const base = hpFor(c, data.hpLevels, level);
+  if (base > 0) return base;
+  const stat = Math.max(Number(c.stats?.[4] ?? 0) || 0, Number(c.stats?.[5] ?? 0) || 0, 20);
+  return Math.max(100, Math.round(100 + level * 12 + stat));
+}
+
+/** 常驻招募池（模块级纯函数）：有战斗模型、原版武/智不超过 255×80%(204) 的常规敌我武将；杂兵也纳入。 */
 function gachaPoolOf(d: GameData): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -439,10 +458,30 @@ function gachaPoolOf(d: GameData): string[] {
     if (!c.modelTexture) continue;
     if (GACHA_EXCLUDED.has(name)) continue;
     if (/\d$/.test(name)) continue;
-    if (!c.stats || ((c.stats[4] ?? 0) <= 0 && (c.stats[5] ?? 0) <= 0)) continue;
+    const str = Number(c.stats?.[4] ?? 0) || 0;
+    const ler = Number(c.stats?.[5] ?? 0) || 0;
+    if (str <= 0 && ler <= 0) continue;
+    if (Math.max(str, ler) > GACHA_STAT_CAP) continue;
     out.push(name);
   }
   return out.sort();
+}
+
+function gachaRarityOfName(d: GameData, name: string): Rarity {
+  return rarityOfStats(d.characters.get(name)?.stats);
+}
+
+/** 元神抽取：按稀有度阶梯权重递减（Ultra 最低、B 最高），再从该稀有度池中随机一名。 */
+function pickGachaSoulName(d: GameData, pool: string[]): string {
+  const total = GACHA_SOUL_RARITY_WEIGHTS.reduce((s, [, w]) => s + w, 0);
+  let r = Math.random() * total;
+  let rarity: Rarity = GACHA_SOUL_RARITY_WEIGHTS[GACHA_SOUL_RARITY_WEIGHTS.length - 1][0];
+  for (const [tier, weight] of GACHA_SOUL_RARITY_WEIGHTS) {
+    r -= weight;
+    if (r < 0) { rarity = tier; break; }
+  }
+  const tiered = pool.filter((name) => gachaRarityOfName(d, name) === rarity);
+  return pickOne(tiered.length > 0 ? tiered : pool);
 }
 
 /**
@@ -498,11 +537,22 @@ function soulEntriesOf(
   return entries.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "zh"));
 }
 
+/** 武将星级抽取（绝对概率：5★1% / 4★2% / 3★5% / 2★10% / 1★30%；未命中返回 0 表示本次为元神）。 */
 function rollGachaStar(): number {
-  const total = GACHA_STAR_WEIGHTS.reduce((s, [, w]) => s + w, 0);
+  let r = Math.random();
+  for (const [star, rate] of GACHA_STAR_RATES) {
+    if (r < rate) return star;
+    r -= rate;
+  }
+  return 0;
+}
+
+/** 保底强制出 SSR+ 武将时，在「武将结果」内部按相对比例抽 1–5★（保持 5:4:3:2:1 的原概率比例）。 */
+function rollGachaStarForCharacter(): number {
+  const total = GACHA_STAR_RATES.reduce((s, [, rate]) => s + rate, 0);
   let r = Math.random() * total;
-  for (const [star, w] of GACHA_STAR_WEIGHTS) {
-    r -= w;
+  for (const [star, rate] of GACHA_STAR_RATES) {
+    r -= rate;
     if (r < 0) return star;
   }
   return 1;
@@ -589,6 +639,8 @@ interface GachaRoll {
   kind: "char" | "soul" | "upgrade" | "dup";
   name: string;
   star: number;
+  /** 按原版基础属性评定的稀有度。 */
+  rarity: Rarity;
   /** 元神数量（抽到元神 / 重复转化时）。 */
   souls?: number;
   image: string | null;
@@ -636,6 +688,8 @@ interface SavePayload {
   reserve?: Member[];
   /** 各武将的元神数量（抽卡重复转化 / 抽到元神）。 */
   souls?: SaveSouls;
+  /** 常驻招募累计次数（距上次抽出 SSR+ 武将）；满 300 次下一抽必出 SSR 以上武将。 */
+  gachaPity?: number;
   /** 券房寄存处的物品。 */
   storage?: BagSlot[];
   money: number;
@@ -668,6 +722,7 @@ interface Snap {
   party: Member[];
   reserve: Member[];
   souls: Record<string, number>;
+  gachaPity: number;
   storage: BagSlot[];
   money: number;
   /** 本档通过活动券等站外货币换得的金，计入「游戏充值活动」。 */
@@ -1084,6 +1139,7 @@ const EMPTY_SNAP: Snap = {  ready: false,
   party: [],
   reserve: [],
   souls: {},
+  gachaPity: 0,
   storage: [],
   money: 0,
   activityRechargeGold: 0,
@@ -1467,8 +1523,8 @@ export default function KongmingGame({
     const c = d.characters.get(name);
     if (!c) return null;
     const st = clampStar(star);
-    // 兵力先按全局倍率（原版 ×10），再按星级折算基础属性。
-    const maxHp = Math.max(1, scaleByStar(hpFor(c, d.hpLevels, level) * HP_MULT, st));
+    // 兵力先按全局倍率（原版 ×10），再按星级折算基础属性；无 hpLevel 的敌将 / 杂兵走 memberBaseHp 保底。
+    const maxHp = Math.max(1, scaleByStar(memberBaseHp(c, d, level) * HP_MULT, st));
     const learned = new Set(learnedAtLevel(d.content, level).skills);
     return {
       key: `c${c.id}-${name}`,
@@ -1510,7 +1566,7 @@ export default function KongmingGame({
     if (!d) return m;
     const c = d.characters.get(m.name);
     // 兵力：原版 ×10 后再按星级折算基础属性（1★ 50%，每星在当前基础上 +10%）。
-    const max = Math.max(1, scaleByStar(hpFor(c, d.hpLevels, level) * HP_MULT, m.star ?? 1));
+    const max = Math.max(1, scaleByStar(memberBaseHp(c, d, level) * HP_MULT, m.star ?? 1));
     // 原版 `Character.LevelUp` 只抬高 `MaxHp`，当前 `Hp` 原样保留；
     // 升级不回血，也不会按百分比把残血放大。
     const hp = Math.min(max, Math.max(0, m.hp));
@@ -1541,7 +1597,7 @@ export default function KongmingGame({
     const eq = equipmentStats(m);
     const st = m.star ?? 1;
     return {
-      maxHp: Math.max(1, scaleByStar(hpFor(c, d?.hpLevels ?? new Map(), level) * HP_MULT, st)),
+      maxHp: Math.max(1, scaleByStar(memberBaseHp(c, d, level) * HP_MULT, st)),
       atk: scaleByStar(c?.stats[2] ?? 0, st) + eq.atk,
       def: scaleByStar(c?.stats[3] ?? 0, st) + eq.def,
       str: scaleByStar(c?.stats[4] ?? 60, st) + eq.str,
@@ -3654,7 +3710,7 @@ export default function KongmingGame({
             if (s.level >= targetLv) return undefined;
             const leaderName = s.party[0]?.name ?? "刘备";
             const teamName = `${leaderName}军`;
-            const maxAt = (m: Member, lv: number) => Math.max(1, scaleByStar(hpFor(d.characters.get(m.name), d.hpLevels, lv) * HP_MULT, m.star ?? 1));
+            const maxAt = (m: Member, lv: number) => Math.max(1, scaleByStar(memberBaseHp(d.characters.get(m.name), d, lv) * HP_MULT, m.star ?? 1));
             const lines: string[] = ["呀.........嘿........."];
             for (let lv = s.level + 1; lv <= targetLv; lv++) {
               lines.push(`${teamName}历练提高了，升至 ${lv}`);
@@ -4114,6 +4170,7 @@ const openShop = useCallback(async () => {
       party: s.party,
       reserve: s.reserve,
       souls: s.souls,
+      gachaPity: s.gachaPity,
       storage: s.storage,
       money: s.money,
       activityRechargeGold: s.activityRechargeGold ?? 0,
@@ -4172,7 +4229,7 @@ const openShop = useCallback(async () => {
 // 按当前兵力比例换算，避免满血老档读进来变成残血。
     const rescaleLoadHp = (m: Member): Member => {
       const c = d.characters.get(m.name);
-      const newMax = Math.max(1, scaleByStar(hpFor(c, d.hpLevels, m.level) * HP_MULT, m.star ?? 1));
+      const newMax = Math.max(1, scaleByStar(memberBaseHp(c, d, m.level) * HP_MULT, m.star ?? 1));
       const oldMax = Number(m.maxHp) || 0;
       if (oldMax > 0 && oldMax !== newMax && !m.dead && m.hp > 0) {
         const ratio = Math.min(1, m.hp / oldMax);
@@ -4211,6 +4268,7 @@ const openShop = useCallback(async () => {
       party,
       reserve: loadReserve,
       souls: loadSouls,
+      gachaPity: Math.max(0, Math.min(GACHA_SSR_PITY - 1, Math.floor(Number(save.gachaPity) || 0))),
       storage: loadStorage,
       money: save.money,
       activityRechargeGold: save.activityRechargeGold ?? 0,
@@ -4430,7 +4488,7 @@ const gachaImageOf = useCallback((name: string): string | null => {
   return spriteForModel(c.modelTexture) ?? `/game-assets/kongming/units_field_walk/${c.modelTexture}.png`;
 }, []);
 
-/** 常驻武将招募：单抽 100 金 / 十连 900 金。 */
+/** 常驻武将招募：单抽 100 金 / 十连 900 金；武将 48%（5★1%/4★2%/3★5%/2★10%/1★30%）、元神 52%（稀有度阶梯递减），累计 300 抽必出 SSR 以上武将。 */
 const pullGacha = useCallback((count: 1 | 10) => {
   const d = currentData();
   const s = snapRef.current;
@@ -4440,10 +4498,15 @@ const pullGacha = useCallback((count: 1 | 10) => {
   if (s.room.rolls) return;
   const pool = gachaPoolOf(d);
   if (pool.length === 0) { toast("招募池为空"); return; }
+  const ssrPool = pool.filter((n) => {
+    const r = gachaRarityOfName(d, n);
+    return r === "SSR" || r === "Ultra";
+  });
   const rolls: GachaRoll[] = [];
   let party = s.party;
   let reserve = s.reserve;
   const souls = { ...s.souls };
+  let pity = Math.max(0, Math.min(GACHA_SSR_PITY - 1, Math.floor(Number(s.gachaPity) || 0)));
   const ownedStar = (name: string): { where: "party" | "reserve"; idx: number; star: number } | null => {
     const pi = party.findIndex((m) => m.name === name);
     if (pi >= 0) return { where: "party", idx: pi, star: clampStar(party[pi].star ?? 1) };
@@ -4452,37 +4515,54 @@ const pullGacha = useCallback((count: 1 | 10) => {
     return null;
   };
   for (let i = 0; i < count; i++) {
-    const name = pool[Math.floor(Math.random() * pool.length)];
+    const forcedSsr = pity >= GACHA_SSR_PITY - 1;
+    let star = 0;
+    let name: string;
+    if (forcedSsr) {
+      // 第 300 抽保底：必出 SSR 或 Ultra 武将（不走元神结果）。
+      name = pickOne(ssrPool.length > 0 ? ssrPool : pool);
+      star = rollGachaStarForCharacter();
+    } else {
+      star = rollGachaStar();
+      if (star === 0) {
+        // 52% 元神：稀有度阶梯概率递减。
+        pity += 1;
+        name = pickGachaSoulName(d, pool);
+        const rarity = gachaRarityOfName(d, name);
+        const image = gachaImageOf(name);
+        const add = 1;
+        souls[name] = (souls[name] ?? 0) + add;
+        rolls.push({ kind: "soul", name, star: 0, rarity, souls: add, image,
+          desc: `抽到「${name}」元神 ×${add}（${rarity} · 当前 ${souls[name]}，集齐 ${SOUL_SYNTH_COST} 可合成 1★ 武将）` });
+        continue;
+      }
+      name = pickOne(pool);
+      pity += 1;
+    }
+    const rarity = gachaRarityOfName(d, name);
     const image = gachaImageOf(name);
     const c = d.characters.get(name);
-    if (Math.random() >= GACHA_CHARACTER_RATE) {
-      const add = 1;
-      souls[name] = (souls[name] ?? 0) + add;
-      rolls.push({ kind: "soul", name, star: 0, souls: add, image,
-        desc: `抽到「${name}」元神 ×${add}（当前 ${souls[name]}，集齐 ${SOUL_SYNTH_COST} 可合成 1★ 武将）` });
-      continue;
-    }
-    const star = rollGachaStar();
     const owned = ownedStar(name);
     if (owned && owned.star >= star) {
       const gain = DUP_SOUL_GAIN[star] ?? 2;
       souls[name] = (souls[name] ?? 0) + gain;
-      rolls.push({ kind: "dup", name, star, souls: gain, image,
-        desc: `重复获得「${name}」${star}★，转化为 ${gain} 元神（当前 ${souls[name]}）` });
+      rolls.push({ kind: "dup", name, star, rarity, souls: gain, image,
+        desc: `重复获得「${name}」${star}★（${rarity}），转化为 ${gain} 元神（当前 ${souls[name]}）` });
     } else if (owned) {
       // 已有低星武将 → 直接获得更高星版本（覆盖升星）。
       const up = recalcHp({ ...(owned.where === "party" ? party[owned.idx] : reserve[owned.idx]), star });
       if (owned.where === "party") party = party.map((m, idx) => (idx === owned.idx ? { ...up, hp: up.maxHp, dead: false } : m));
       else reserve = reserve.map((m, idx) => (idx === owned.idx ? { ...up, hp: up.maxHp, dead: false } : m));
-      rolls.push({ kind: "upgrade", name, star, image,
-        desc: `获得「${name}」${star}★！原 ${owned.star}★ 武将直接升至 ${star}★` });
+      rolls.push({ kind: "upgrade", name, star, rarity, image,
+        desc: `获得「${name}」${star}★（${rarity}）！原 ${owned.star}★ 武将直接升至 ${star}★` });
     } else {
       const m = makeMember(name, s.level, d, star);
       if (!m) continue;
       reserve = [...reserve, { ...m, recruited: true }];
-      rolls.push({ kind: "char", name, star, image,
-        desc: `获得「${name}」${star}★（${starText(star)}）：武力 ${scaleByStar(c?.stats[4] ?? 0, star)} 智力 ${scaleByStar(c?.stats[5] ?? 0, star)} 兵力 ${m.maxHp}，已加入待命武将` });
+      rolls.push({ kind: "char", name, star, rarity, image,
+        desc: `获得「${name}」${star}★（${rarity} · ${starText(star)}）：武力 ${scaleByStar(c?.stats[4] ?? 0, star)} 智力 ${scaleByStar(c?.stats[5] ?? 0, star)} 兵力 ${m.maxHp}，已加入待命武将${forcedSsr ? "（300 抽保底）" : ""}` });
     }
+    if (rarity === "SSR" || rarity === "Ultra") pity = 0;
   }
   mutate((prev) => ({
     ...prev,
@@ -4491,7 +4571,8 @@ const pullGacha = useCallback((count: 1 | 10) => {
     party,
     reserve,
     souls,
-    room: prev.room ? { ...prev.room, rolls, reveal: 0, note: `消耗 ${cost} 金，获得 ${rolls.length} 项` } : prev.room,
+    gachaPity: pity,
+    room: prev.room ? { ...prev.room, rolls, reveal: 0, note: `消耗 ${cost} 金，获得 ${rolls.length} 项 · SSR+ 保底进度 ${pity}/${GACHA_SSR_PITY}` } : prev.room,
   }));
 }, [currentData, gachaImageOf, makeMember, mutate, recalcHp, toast]);
 
@@ -4543,14 +4624,15 @@ const buyMallOffer = useCallback(async (offerId: string) => {
         note = "招募池为空，未能获得元神";
         mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note } } : prev);
       } else {
-        const name = pool[Math.floor(Math.random() * pool.length)];
+        const name = pickGachaSoulName(d, pool);
+        const rarity = gachaRarityOfName(d, name);
         const after = (snapRef.current.souls[name] ?? 0) + offer.amount;
         mutate((prev) => ({
           ...prev,
           souls: { ...prev.souls, [name]: (prev.souls[name] ?? 0) + offer.amount },
-          panel: prev.panel ? { ...prev.panel, note: `获得「${name}」元神 ×${offer.amount}（当前 ${after}）` } : prev.panel,
+          panel: prev.panel ? { ...prev.panel, note: `获得「${name}」元神 ×${offer.amount}（${rarity} · 当前 ${after}）` } : prev.panel,
         }));
-        note = `获得「${name}」元神 ×${offer.amount}`;
+        note = `获得「${name}」元神 ×${offer.amount}（${rarity}）`;
       }
     } else if ((offer.kind === "item" || offer.kind === "equipment") && offer.target) {
       const target = offer.target;
@@ -4738,6 +4820,7 @@ const useSkillInfo = useCallback((name: string) => {
       party: equipped.party,
       reserve: [],
       souls: {},
+      gachaPity: 0,
       storage: [],
       room: null,
       money: start.money,
@@ -6741,6 +6824,7 @@ const useSkillInfo = useCallback((name: string) => {
                 const combat = memberCombatStats(m, s.level);
                 const skills = memberSkillsAtLevel(m, s.level);
                 const face = faceForProfile(m.profile);
+                const rarity = rarityOfStats(data.characters.get(m.name)?.stats);
                 const rows: [string, number][] = [
                   ["武力", combat.str], ["智力", combat.ler], ["速度", combat.spd],
                   ["攻击", combat.atk], ["防御", combat.def], ["兵力", combat.maxHp],
@@ -6760,6 +6844,7 @@ const useSkillInfo = useCallback((name: string) => {
                       <div className={styles.generalPortrait}>
                         {face ? <img src={face} alt="" /> : <span>{m.name[0]}</span>}
                         <strong>{m.name} <small>{starText(m.star)}</small></strong>
+                        <div className={styles.rarityBadge} data-rarity={rarity}>{rarity}</div>
                         <em>Lv {m.level} · 兵 {m.hp}/{combat.maxHp}</em>
                         <button
                           type="button"
@@ -6833,7 +6918,7 @@ const useSkillInfo = useCallback((name: string) => {
                       }}
                     >
                       <span>{i + 1}</span>
-                      <b>{m.name}{starText(m.star)}{i === 0 ? "（队长）" : ""}</b>
+                      <b>{m.name}{starText(m.star)} <i className={styles.rarityBadge} data-rarity={rarityOfStats(data.characters.get(m.name)?.stats)}>{rarityOfStats(data.characters.get(m.name)?.stats)}</i>{i === 0 ? "（队长）" : ""}</b>
                       <span>Lv {m.level}</span>
                       <span>{m.hp} / {m.maxHp}</span>
                       <span>{m.dead ? "重伤" : "可战"}　J 下阵</span>
@@ -6854,7 +6939,7 @@ const useSkillInfo = useCallback((name: string) => {
                         }}
                       >
                         <span>{i + 1}</span>
-                        <b>{m.name}{starText(m.star)}</b>
+                        <b>{m.name}{starText(m.star)} <i className={styles.rarityBadge} data-rarity={rarityOfStats(data.characters.get(m.name)?.stats)}>{rarityOfStats(data.characters.get(m.name)?.stats)}</i></b>
                         <span>Lv {m.level}</span>
                         <span>{m.hp} / {m.maxHp}</span>
                         <span>待命　J 上阵</span>
@@ -6973,7 +7058,7 @@ const useSkillInfo = useCallback((name: string) => {
                       }}
                     >
                       <span>{i + 1}</span>
-                      <b>{panel.drag === i ? "◆ " : ""}{m.name}{starText(m.star)}{i === 0 ? "（队长）" : ""}</b>
+                      <b>{panel.drag === i ? "◆ " : ""}{m.name}{starText(m.star)} <i className={styles.rarityBadge} data-rarity={rarityOfStats(data.characters.get(m.name)?.stats)}>{rarityOfStats(data.characters.get(m.name)?.stats)}</i>{i === 0 ? "（队长）" : ""}</b>
                       <span>Lv {m.level}</span>
                       <span>{m.hp} / {m.maxHp}</span>
                       <span>{m.dead ? "重伤" : "可战"}</span>
@@ -6993,7 +7078,7 @@ const useSkillInfo = useCallback((name: string) => {
                         }}
                       >
                         <span>{i + 1}</span>
-                        <b>{m.name}{starText(m.star)}</b>
+                        <b>{m.name}{starText(m.star)} <i className={styles.rarityBadge} data-rarity={rarityOfStats(data.characters.get(m.name)?.stats)}>{rarityOfStats(data.characters.get(m.name)?.stats)}</i></b>
                         <span>Lv {m.level}</span>
                         <span>{m.hp} / {m.maxHp}</span>
                         <span>待命</span>
@@ -7380,6 +7465,7 @@ const useSkillInfo = useCallback((name: string) => {
                                 ? <TintedSprite className={styles.gachaIcon} src={roll.image} palette={rollPalette} alt="" />
                                 : <span className={styles.gachaIconText}>{roll.name[0]}</span>}
                               <b>{roll.star > 0 ? `${starText(roll.star)} ` : ""}{roll.name}</b>
+                              <i className={styles.rarityBadge} data-rarity={roll.rarity}>{roll.rarity}</i>
                               <em>
                                 {roll.kind === "soul"
                                   ? `元神 ×${roll.souls ?? 1}`
@@ -7419,11 +7505,15 @@ const useSkillInfo = useCallback((name: string) => {
                     </div>
                     {r.tab === "gacha" ? (
                       <div className={styles.panelBody} data-km-scroll="1">
-                        <div className={styles.moneyLine}>常驻武将招募　<b>所持 {s.money} 金</b></div>
+                        <div className={styles.moneyLine}>常驻武将招募　<b>所持 {s.money} 金</b>　SSR+ 保底进度 <b>{s.gachaPity}/{GACHA_SSR_PITY}</b></div>
                         <p className={styles.partyHint}>
-                          单抽 {GACHA_SINGLE_COST} 金 · 十连 {GACHA_TEN_COST} 金。可招募非稀缺的敌我 1–5★ 武将或元神；
-                          抽到已拥有的同星武将转化为元神（1★→2、2★→5、3★→12、4★→25、5★→50），
-                          新武将进入待命列表；已有低星武将会直接升星。武将概率 {Math.round(GACHA_CHARACTER_RATE * 100)}%。
+                          单抽 {GACHA_SINGLE_COST} 金 · 十连 {GACHA_TEN_COST} 金。常驻池仅收录原版基础属性武/智 ≤ {GACHA_STAT_CAP}（255×80%）的常规敌我武将（含杂兵）。
+                          武将概率 {Math.round(GACHA_CHARACTER_RATE * 100)}%：
+                          {GACHA_STAR_RATES.map(([star, rate]) => `${star}★ ${Math.round(rate * 100)}%`).join(" / ")}；
+                          元神概率 {Math.round((1 - GACHA_CHARACTER_RATE) * 100)}%：稀有度权重递减（
+                          {GACHA_SOUL_RARITY_WEIGHTS.map(([tier, weight]) => `${tier} ${((1 - GACHA_CHARACTER_RATE) * weight).toFixed(2)}%`).join(" / ")}）。
+                          重复同星武将转化元神（1★→2、2★→5、3★→12、4★→25、5★→50），新武将进入待命；已有低星直接升星。
+                          累计 300 抽（300 券）必出 SSR 或 Ultra 武将，抽出后保底计数清零。
                         </p>
                         <div className={styles.couponColumns}>
                           <button

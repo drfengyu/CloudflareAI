@@ -65,28 +65,51 @@ export function scaleByStar(value: number, star: number | undefined | null): num
 /** 常驻招募：单抽 / 十连消耗的金（游戏内货币）。 */
 export const GACHA_SINGLE_COST = 100;
 export const GACHA_TEN_COST = 900;
-/** 抽到武将 / 元神 的比例。 */
-export const GACHA_CHARACTER_RATE = 0.7;
-/** 抽到武将时各星级权重（1★～5★）。 */
-export const GACHA_STAR_WEIGHTS: [number, number][] = [
-  [1, 40],
-  [2, 30],
-  [3, 20],
-  [4, 8],
-  [5, 2],
+/** 抽到武将的总概率（= 1–5★ 绝对概率之和 1% + 2% + 5% + 10% + 30% = 48%）；其余 52% 为元神。 */
+export const GACHA_CHARACTER_RATE = 0.48;
+/** 每抽的绝对结果概率（武将部分）：5★ 1% / 4★ 2% / 3★ 5% / 2★ 10% / 1★ 30%。 */
+export const GACHA_STAR_RATES: [number, number][] = [
+  [5, 0.01],
+  [4, 0.02],
+  [3, 0.05],
+  [2, 0.10],
+  [1, 0.30],
 ];
+/** 抽到元神时各稀有度的相对权重（B 最高，逐级递减到 Ultra）。 */
+export const GACHA_SOUL_RARITY_WEIGHTS: [Rarity, number][] = [
+  ["Ultra", 1],
+  ["SSR", 3],
+  ["SR", 8],
+  ["R", 14],
+  ["A", 24],
+  ["B", 50],
+];
+/** 300 抽保底：累计招募 300 次必出 SSR 或 Ultra 武将（元神不计，抽到 SSR+ 武将后清零重新累计）。 */
+export const GACHA_SSR_PITY = 300;
 
-/** 常驻池不放的稀有 / 剧情 / 杂兵，只留常规敌我武将。 */
+/** 常驻池准入上限：原版基础属性 武力 或 智力 在 255×80%（204）以内。 */
+export const GACHA_STAT_CAP = Math.floor(255 * 0.8);
+
+/** 按原版基础属性（武力 / 智力取高者）评定的稀有度。 */
+export type Rarity = "Ultra" | "SSR" | "SR" | "R" | "A" | "B";
+export const RARITY_TIERS: Rarity[] = ["Ultra", "SSR", "SR", "R", "A", "B"];
+
+export function rarityOfStats(stats: ArrayLike<number> | null | undefined): Rarity {
+  const v = Math.max(Number(stats?.[4] ?? 0) || 0, Number(stats?.[5] ?? 0) || 0);
+  if (v >= 200) return "Ultra";
+  if (v >= 180) return "SSR";
+  if (v >= 160) return "SR";
+  if (v >= 130) return "R";
+  if (v >= 100) return "A";
+  return "B";
+}
+
+/** 常驻池不放的剧情 / 稀有武将；杂兵（兵士 / 山贼 / 海贼 / 盗贼 / 蛇 / 黄巾贼）已加入常驻池，按属性上限自然筛选。 */
 export const GACHA_EXCLUDED = new Set<string>([
   "刘备", "关羽", "张飞", "赵云", "诸葛亮", "庞统", "姜维",
   "曹操", "孙权", "周瑜", "吕布", "董卓", "貂蝉", "司马懿",
-  "夫人", "神秘将军", "兵士", "山贼", "海贼", "盗贼", "蛇", "大蛇",
-  "吕虔2", "文聘2",
+  "夫人", "神秘将军", "吕虔2", "文聘2",
 ]);
-
-export function gachaStarWeights(): { star: number; weight: number }[] {
-  return GACHA_STAR_WEIGHTS.map(([star, weight]) => ({ star, weight }));
-}
 
 /* ------------------------------ 随身物品栏 ------------------------------ */
 
