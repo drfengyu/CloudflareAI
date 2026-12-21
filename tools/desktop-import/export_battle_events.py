@@ -34,6 +34,8 @@ HANDLED = {
     "BattleDialogueDynamicScript": "talk",
     "BattleCharactersDeadDynamicScript": "dead",
     "BattleEndDynamicScript": "end",
+    "BattleAddItemsDynamicScript": "addItems",
+    "BattleAddRoleDynamicScript": "addRole",
 }
 
 
@@ -123,7 +125,7 @@ def script_marks(b):
     return marks
 
 
-def parse_region(b, toks, start, stop, kind):
+def parse_region(b, toks, start, stop, kind, ref_names=None):
     seg = [t for t in toks if start <= t[0] < stop]
     if kind == "talk":
         lines = []
@@ -185,6 +187,42 @@ def parse_region(b, toks, start, stop, kind):
                 if v in (-2, 0, 1, 100):
                     return {"kind": "end", "type": v}
         return {"kind": "end", "type": 100}
+    if kind == "addItems":
+        # BattleAddItemsDynamicScript.slots: List<ItemSlot>；item 是
+        # BattleInfo.serializationData.ReferencedUnityObjects 的索引，count 为数量。
+        refs = ref_names or []
+        slots = []
+        cur = None
+        for off, text, end in seg:
+            if text == "item":
+                idx = u32(b, end)
+                item = refs[idx] if idx is not None and 0 <= idx < len(refs) else ""
+                cur = {"item": item, "count": 0}
+                slots.append(cur)
+            elif text == "count" and cur is not None:
+                c = u32(b, end)
+                if c is not None and 0 < c < 10000:
+                    cur["count"] = c
+        return {"kind": "addItems", "slots": [s for s in slots if s["item"]]}
+    if kind == "addRole":
+        # BattleAddRoleDynamicScript.roleIds: List<int>，在泛型类型名之后按
+        # 0x18 + int32 的字段 token 取值（如 127 = 周仓）。
+        list_end = start
+        for off, text, end in seg:
+            if text == "roleIds":
+                list_end = end
+                continue
+            if text.startswith("System.Collections.Generic.List") and off >= list_end:
+                list_end = end
+                break
+        ids = []
+        for i in range(list_end, max(list_end, stop - 5)):
+            if b[i] != 0x18:
+                continue
+            v = u32(b, i + 1)
+            if v is not None and 0 < v < 100000:
+                ids.append(v)
+        return {"kind": "addRole", "roleIds": ids}
     return {"kind": "unknown", "class": kind}
 
 
@@ -224,13 +262,13 @@ def merged_marks(b):
     return [(pos, kind) for pos, kind, _ in marks]
 
 
-def parse_scripts(b):
+def parse_scripts(b, ref_names=None):
     marks = merged_marks(b)
     toks = tokens(b)
     out = []
     for m, (start, kind) in enumerate(marks):
         stop = marks[m + 1][0] if m + 1 < len(marks) else len(b)
-        out.append(parse_region(b, toks, start, stop, kind))
+        out.append(parse_region(b, toks, start, stop, kind, ref_names))
     return out
 
 
@@ -257,7 +295,13 @@ def main():
         if not conds:
             continue
         b = bytes(d.serializationData.SerializedBytes)
-        scripts = parse_scripts(b)
+        ref_names = []
+        for ref in (getattr(d.serializationData, "ReferencedUnityObjects", []) or []):
+            try:
+                ref_names.append(str(getattr(ref.deref_parse_as_object(), "m_Name", "")))
+            except Exception:
+                ref_names.append("")
+        scripts = parse_scripts(b, ref_names)
         events = []
         need = 0
         for c in conds:

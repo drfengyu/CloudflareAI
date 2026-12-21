@@ -131,12 +131,31 @@
       ]
      },
      {
-      "class": "BattleAddItemsDynamicScript",
-      "kind": "unknown"
+      "kind": "addItems",
+      "slots": [
+       {
+        "count": 1,
+        "item": "铜斧"
+       },
+       {
+        "count": 1,
+        "item": "皮甲"
+       },
+       {
+        "count": 1,
+        "item": "皮帽"
+       },
+       {
+        "count": 1,
+        "item": "皮盾"
+       }
+      ]
      },
      {
-      "class": "BattleAddRoleDynamicScript",
-      "kind": "unknown"
+      "kind": "addRole",
+      "roleIds": [
+       127
+      ]
      },
      {
       "kind": "end",

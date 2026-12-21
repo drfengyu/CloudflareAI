@@ -1722,11 +1722,11 @@ export default function KongmingGame({
     });
   }, [adviserMaxMpOf, memberCombatStats, mutate, toast]);
 
-  const autoEquip = useCallback((party: Member[], onlyLeader = false) => {
+  const autoEquip = useCallback((party: Member[], onlyLeader = false, targetIds?: Set<number>) => {
     const d = dataRef.current;
     if (!d) return { party };
     let members: Member[] = party.map((m) => ({ ...m, equipment: { ...m.equipment }, bag: normalizeBag(m.bag) }));
-    const targets = onlyLeader ? members.slice(0, 1) : members;
+    const targets = targetIds ? members.filter((m) => targetIds.has(m.id)) : onlyLeader ? members.slice(0, 1) : members;
     for (const m of targets) {
       for (let slot = 0; slot <= 3; slot++) {
         if (m.equipment[slot]) continue;
@@ -2635,6 +2635,48 @@ export default function KongmingGame({
               updateUnits(units);
               await sleep(300);
             }
+          } else if (sc.kind === "addItems") {
+            // 原版 BattleAddItemsDynamicScript：直接按 ItemSlot 放进队伍随身物品栏。
+            const slots = sc.slots ?? [];
+            if (!slots.length) continue;
+            const missed: string[] = [];
+            const d = dataRef.current;
+            mutate((prev) => {
+              let party = prev.party;
+              for (const slot of slots) {
+                if (!slot.item || slot.count <= 0) continue;
+                const res = giveItemToParty(party, slot.item, slot.count);
+                party = res.party;
+                if (res.left > 0) missed.push(`${slot.item}×${res.left}`);
+              }
+              return { ...prev, party };
+            });
+            if (missed.length) toast(`随身物品栏已满，${missed.join("、")} 未能携带`);
+            for (const slot of slots) if (d && slot.item) addLog(`获得 ${slot.item}×${slot.count}`);
+          } else if (sc.kind === "addRole") {
+            // 原版 BattleAddRoleDynamicScript：剧情战胜利演出中让指定武将入队。
+            const ids = sc.roleIds ?? [];
+            if (!ids.length) continue;
+            const d = dataRef.current;
+            if (!d) continue;
+            const names = ids
+              .map((id) => [...d.characters.values()].find((c) => c.id === id)?.name)
+              .filter((n): n is string => Boolean(n));
+            let changed = false;
+            mutate((prev) => {
+              const res = arrangeStoryParty(prev, ids, d, "add");
+              if (!res.changed) return prev;
+              changed = true;
+              // 原版 TeamManager.JoinTeam 只对新入队武将 AutoEquip，不抢走其他队员随身物品栏里的奖励装备。
+              const newIds = new Set(ids.filter((id) => !prev.party.some((m) => m.id === id)));
+              const equipped = autoEquip(res.party, false, newIds);
+              return { ...prev, party: equipped.party, reserve: res.reserve };
+            });
+            if (changed && names.length) {
+              addLog(`${names.join("、")} 加入了队伍`);
+              toast(`${names.join("、")} 加入了队伍`);
+            }
+            await sleep(220);
           } else if (sc.kind === "end") {
             forced = sc.type ?? 100;
             return;
@@ -3193,7 +3235,7 @@ export default function KongmingGame({
     locked.current = false;
     finishBattle(result);
     return result;
-  }, [addExp, adviserMaxMpOf, battlePrompt, consumeInventory, finishBattle, giveItemToParty, loadScene, makeBattleUnits, memberSkillsAtLevel, mutate, recalcHp]);
+  }, [addExp, adviserMaxMpOf, arrangeStoryParty, autoEquip, battlePrompt, consumeInventory, finishBattle, giveItemToParty, loadScene, makeBattleUnits, memberSkillsAtLevel, mutate, recalcHp, toast]);
 
   /**
    * 原版 TeamMove.CheckMeetEnemy：每走一格 MeetStep++；超过 30 格后按

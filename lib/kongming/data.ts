@@ -113,10 +113,14 @@ export interface BattleLine {
 
 /** 原版 BattleInfo.conditionEvents -> scripts 里的单个 DynamicScript。 */
 export interface BattleEventScript {
-  kind: "talk" | "dead" | "end" | string;
+  kind: "talk" | "dead" | "end" | "addItems" | "addRole" | string;
   lines?: BattleLine[];
   ids?: number[];
   type?: number;
+  /** BattleAddItemsDynamicScript：奖励物品名与数量。 */
+  slots?: { item: string; count: number }[];
+  /** BattleAddRoleDynamicScript：加入队伍的原版角色 ID。 */
+  roleIds?: number[];
   class?: string;
 }
 
