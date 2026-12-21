@@ -1171,6 +1171,47 @@ const EMPTY_SNAP: Snap = {  ready: false,
   gameoverReason: "",
 };
 
+/**
+ * 原版 `SceneManager.TransitionToBattle` + `SceneFader.battleStartCanvasGroup`：
+ * 黑屏闪烁两次后用原版「遇敌动画」8 帧拼块合拢，总时长 1.5s；
+ * 切到战斗场景后再盖住 0.5s，然后收幕。帧图与节奏从原版 AnimationClip BattleStart 还原。
+ */
+function BattleStartWipe({ active }: { active: boolean }) {
+  const [visual, setVisual] = useState<{ opacity: number; frame: number | null }>({ opacity: 1, frame: null });
+  useEffect(() => {
+    if (!active) return;
+    let raf = 0;
+    const started = performance.now();
+    const tick = (now: number) => {
+      const t = now - started;
+      let opacity = 1;
+      const flashStep = 1000 / 6;
+      if (t < flashStep * 4) {
+        const seg = Math.min(3, Math.floor(t / flashStep));
+        const u = (t - seg * flashStep) / flashStep;
+        opacity = seg % 2 === 0 ? 1 - u : u;
+      }
+      let frame: number | null = null;
+      if (t >= 750 && t < 4000 / 3) {
+        frame = Math.min(6, Math.floor((t - 750) / (1000 / 12)));
+      }
+      setVisual((prev) => (prev.opacity === opacity && prev.frame === frame ? prev : { opacity, frame }));
+      if (t < 2050) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [active]);
+  if (!active) return null;
+  const style: CSSProperties = { opacity: visual.opacity };
+  if (visual.frame != null) {
+    style.backgroundImage = `url(/game-assets/kongming/effects/BattleStart/${String(visual.frame).padStart(2, "0")}.png)`;
+    style.backgroundColor = "transparent";
+  } else {
+    style.backgroundColor = "#000";
+  }
+  return <div className={styles.battleStartWipe} style={style} aria-hidden="true" />;
+}
+
 export default function KongmingGame({
   userId = null,
   activity = null,
@@ -1291,6 +1332,7 @@ export default function KongmingGame({
   const npcWalkRef = useRef<Record<string, NpcWalkState>>({});
   const [npcClock, setNpcClock] = useState(0);
   const [battleAnimFrame, setBattleAnimFrame] = useState(0);
+  const [battleStartWipe, setBattleStartWipe] = useState(false);
   const snapRef = useRef<Snap>(EMPTY_SNAP);
   /** 进室内 / 洞窟前在场景中的落脚点；type 3 出口按原版回到这扇门口。 */
   const returnPosRef = useRef<{ level: number; x: number; y: number; dir: [number, number] } | null>(null);
@@ -2163,17 +2205,28 @@ export default function KongmingGame({
       : (scene.level === 12 ? [0, 1] : [0, -1]);
     const token = ++currentSceneToken.current;
     autoEventToken.current = token;
-    const arrival = scene.transitions
-      .filter((t) => t.when === 1)
-      .map((t) => ({
-        ...t,
-        radius: t.scene === "大地图" ? 1.6 : 0.8,
-        distance: dist(t.pos[0], t.pos[1], spawn.x, spawn.y),
-      }))
-      .filter((t) => t.distance < t.radius)
-      .sort((a, b) => a.distance - b.distance)[0];
-    arrivalGuardRef.current = arrival
-      ? { level, x: arrival.pos[0], y: arrival.pos[1], radius: arrival.radius }
+    // 刚进入场景时落在传送点 / 事件格上：传送门 when=1 与触发事件 when=1/3 都要一起压住，
+    // 否则出城回到大地图会立刻被同格的剧情事件或回城传送再拉回城。
+    const guardZones = [
+      ...scene.transitions
+        .filter((t) => t.when === 1)
+        .map((t) => ({ x: t.pos[0], y: t.pos[1], radius: t.scene === "大地图" ? 1.6 : 0.8 })),
+      ...scene.events
+        .filter((e) => e.id && (e.when === 1 || e.when === 3)
+          && !prev.flags[e.id]
+          && eventVisible(e, prev.flags, chapterName(prev.chapter))
+          && !(e.hideAfter && e.names.some((n) => n.name && prev.party.some((m) => m.name === n.name))))
+        .map((e) => ({ x: e.pos[0], y: e.pos[1], radius: 0.8 })),
+    ];
+    let guardRadius = 0;
+    for (const zone of guardZones) {
+      const d = dist(zone.x, zone.y, spawn.x, spawn.y);
+      // 落脚点被障碍挤到门格旁边一格时（大地图徐州门 [101,41] 会被挪到 [100,41]）
+      // 也要把这道门/事件纳入 guard，否则出门后往门的方向走一步就会被传回城。
+      if (d < zone.radius + 1.2) guardRadius = Math.max(guardRadius, d + zone.radius);
+    }
+    arrivalGuardRef.current = guardRadius > 0
+      ? { level, x: spawn.x, y: spawn.y, radius: guardRadius }
       : null;
     trailRef.current = seedTeamTrail(spawn.x, spawn.y, backDir, Math.max(0, prev.party.length - 1));
     followPosRef.current = trailRef.current.map((p) => ({ ...p }));
@@ -2306,7 +2359,7 @@ export default function KongmingGame({
   /* Battle                                                              */
   /* ------------------------------------------------------------------ */
 
-  const makeBattleUnits = useCallback((configEnemies: string[], formation: string, battleName?: string) => {
+  const makeBattleUnits = useCallback((configEnemies: string[], formation: string, battleName?: string, wild = false) => {
     const d = currentData();
     const s = snapRef.current;
     const ch = d.content.chapters.find((c) => c.id === s.chapter) ?? d.content.chapters[0];
@@ -2352,9 +2405,12 @@ export default function KongmingGame({
       const chapterHp = hpList.length > 1
         ? hpList[Math.floor(Math.random() * (hpList.length - 1))]
         : (hpList[0] ?? 180);
-      // 敌方部将同样带星级：每场战斗随机 1–10★，基础属性按同一星级公式折算（不截断到 5★）；
-      // 兵力先按全局倍率（原版 ×10）再乘星级（1★ 50%，每星在当前基础上 +10%）。
-      const star = 1 + Math.floor(Math.random() * ENEMY_MAX_STAR);
+      // 敌方部将同样带星级：野外遭遇与普通敌兵随机 1–ENEMY_MAX_STAR；
+      // 非野外剧情战的敌方首领（第一个敌将 / 头像位）固定当前最高星级，随 ENEMY_MAX_STAR 自动提升。
+      // 基础属性按同一星级公式折算（不截断到 5★）；兵力先按全局倍率（原版 ×10）再乘星级。
+      const star = !wild && index === 0
+        ? ENEMY_MAX_STAR
+        : 1 + Math.floor(Math.random() * ENEMY_MAX_STAR);
       const baseHp = real && real.maxHp >= 0 ? real.maxHp : (real ? chapterHp : Math.max(chapterHp, hpFor(c, d.hpLevels, s.level)));
       const maxHp = Math.max(1, scaleByStar(baseHp * HP_MULT, star));
       // 原版敌方谋略不是从角色可学表里挑的：BattleCharacterData.enemySkills 指向
@@ -2465,7 +2521,7 @@ export default function KongmingGame({
   const runBattle = useCallback(async (enemyNames: string[], config?: { money?: number; exp?: number; name?: string; wild?: boolean }) => {
     const s = snapRef.current;
     const battleNames = enemyNames.length ? enemyNames : ["兵士", "兵士"];
-    const { players, enemies } = makeBattleUnits(battleNames, s.formation, config?.name);
+    const { players, enemies } = makeBattleUnits(battleNames, s.formation, config?.name, !!config?.wild);
     const units = [...players, ...enemies];
     const battleDef = config?.name
       ? (dataRef.current?.content.battles.find((b) => b.name === config.name) as
@@ -2473,7 +2529,11 @@ export default function KongmingGame({
           | undefined)
       : undefined;
     locked.current = true;
-    gameAudio.play("encounter");
+    // 原版 SceneManager.TransitionToBattle：先播 Battle_Start 环境音并显示遇敌动画 1.5s，
+    // 再切到战斗场景，黑幕继续盖 0.5s 后收幕。
+    gameAudio.playSe("/game-assets/kongming/se/Battle_Start.wav");
+    setBattleStartWipe(true);
+    await sleep(1500);
     mutate((prev) => ({
       ...prev,
       screen: "battle",
@@ -2493,6 +2553,8 @@ export default function KongmingGame({
         fx: null,
       },
     }));
+    await sleep(500);
+    setBattleStartWipe(false);
 
     for (const name of [...new Set(battleNames)]) {
       mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, log: [`${name} 出现了`] } } : prev);
@@ -3275,12 +3337,18 @@ export default function KongmingGame({
         cy -= step[1];
       }
       steps.reverse();
-      for (const [dx, dy] of steps) {
-        if (snapRef.current.screen !== "field" || locked.current) break;
-        await moveRef.current?.(dx, dy);
-        await new Promise((r) => setTimeout(r, 240));
-      }
-      return `${snapRef.current.x},${snapRef.current.y} steps=${steps.length}`;
+      const walkSceneLevel = snapRef.current.scene?.level;
+    const walkStart = snapRef.current.screen;
+    let stepsDone = 0;
+    for (const [dx, dy] of steps) {
+      const cur = snapRef.current;
+      if (cur.screen !== "field" || cur.scene?.level !== walkSceneLevel || locked.current) break;
+      await moveRef.current?.(dx, dy);
+      stepsDone += 1;
+      await new Promise((r) => setTimeout(r, 240));
+      if (snapRef.current.scene?.level !== walkSceneLevel) break;
+    }
+    return `${snapRef.current.x},${snapRef.current.y} steps=${stepsDone}/${steps.length} start=${walkSceneLevel}/${walkStart}`;
     };
     // 渡口/事件排查用：导出当前章节、坐标与旗标，避免靠截图猜状态。
     w.__kmState = () => {
@@ -3301,6 +3369,7 @@ export default function KongmingGame({
         panel: s.panel,
         dialogue: s.dialogue,
         flags: Object.keys(s.flags).sort(),
+        arrivalGuard: arrivalGuardRef.current,
         neighbors: scene
           ? [[0, 1], [0, -1], [1, 0], [-1, 0]].map(([dx, dy]) => ({
               at: [s.x + dx, s.y + dy],
@@ -3905,6 +3974,9 @@ export default function KongmingGame({
       if (dist(guard.x, guard.y, x, y) < guard.radius) arriving = true;
       else arrivalGuardRef.current = null;
     }
+    // 落脚点上的传送门和触发事件都归 arrival guard 管：刚进入场景先不触发，
+    // 等玩家真正离开入口区域后恢复正常（与原版进场景后不立刻回踩门格一致）。
+    if (arriving) return;
     const chapter = chapterName(s.chapter);
     // 原版 TeamMove 先 TriggerQuestEvent 再判定传送点：城门/洞口上叠着的剧情事件
     // 必须先执行（例如袁术战后「朱灵 路昭离队」与徐州城门同在 (101,41)）。
@@ -4876,9 +4948,14 @@ const useSkillInfo = useCallback((name: string) => {
     const nx = fromX + dx;
     const ny = fromY + dy;
     mutate((prev) => ({ ...prev, dir: [dx, dy] }));
+    // 进场景落脚点附近（arrival guard 范围内）暂不触发踩格事件；等离开入口区域后恢复。
+    const arrivalGuard = arrivalGuardRef.current;
+    const guardArriving = !!arrivalGuard
+      && arrivalGuard.level === s.scene.level
+      && dist(arrivalGuard.x, arrivalGuard.y, nx, ny) < arrivalGuard.radius;
     // 原版 TeamMove 在移动前先用 TriggerQuestEvent(vector, ...) 判定目标格：
     // 踩到 Trigger 事件格时脚本先执行，不会因为格上站着 NPC 而被阻挡。
-    const triggerEvent = s.scene.events
+    const triggerEvent = guardArriving ? undefined : s.scene.events
       .filter((e) => {
         if (!e.id || e.when !== 1) return false;
         if (!eventVisible(e, s.flags, chapterName(s.chapter))) return false;
@@ -4895,7 +4972,7 @@ const useSkillInfo = useCallback((name: string) => {
     // 原版 TeamMove.Move：先 TriggerQuestEvent(vector, When.InteractiveMove)，
     // 再判 Collider2D。when=3 的事件格经常压在不可通行的水面（渡口上船），
     // 必须先执行脚本，否则永远走不进那一格、也就永远上不了船。
-    const moveEvent = s.scene.events.find((e) => {
+    const moveEvent = guardArriving ? undefined : s.scene.events.find((e) => {
       if (!e.id || e.when !== 3) return false;
       if (!eventVisible(e, s.flags, chapterName(s.chapter))) return false;
       const walk = npcWalkRef.current[npcWalkKey(e)];
@@ -4967,11 +5044,13 @@ const useSkillInfo = useCallback((name: string) => {
     mutate((prev) => ({ ...prev, x: nx, y: ny }));
     moving.current = false;
     if (tryEncounter(s.scene, nx, ny)) return;
+    const beforeLevel = s.scene.level;
     void triggerOnEnter(s.scene, nx, ny);
     const held = [...heldKeys.current].reverse().find((k) => DIR_KEYS[k]);
-    if (held) {
+    // 场景切换 / 剧情事件会同步锁住输入或换场景，不能拿旧场景的方向继续走。
+    if (held && snapRef.current.scene?.level === beforeLevel && !locked.current && boxed()) {
       const [ndx, ndy] = DIR_KEYS[held];
-      if (!locked.current) void moveRef.current?.(ndx, ndy);
+      void moveRef.current?.(ndx, ndy);
     }
   }, [blockedAt, boxed, mutate, runEvent, toast, triggerOnEnter, tryEncounter]);
   moveRef.current = move;
@@ -5205,6 +5284,8 @@ const useSkillInfo = useCallback((name: string) => {
     }
     if (navToken.current !== token) return;
     const last = snapRef.current;
+    // 路上已经踩到传送门/剧情切走场景时，不能再用旧场景的门触发一次回程。
+    if (!last.scene || last.scene.level !== scene.level) return;
     // 点的是店门 / 城门：直接走门，别把旁边站着的 NPC 当成点选对象。
     const door = scene.transitions.find((t) => dist(t.pos[0], t.pos[1], gx, gy) < 2.2);
     if (door) {
@@ -7636,6 +7717,7 @@ const useSkillInfo = useCallback((name: string) => {
         {s.banner && <div className={styles.banner}>{s.banner}</div>}
         {s.toast && <div className={styles.toast}>{s.toast}</div>}
         {s.faded && <div className={styles.fade} />}
+        <BattleStartWipe active={battleStartWipe} />
         {(s.screen === "field" || s.screen === "battle" || s.screen === "title" || s.screen === "prologue") && (
           <div className={styles.touchControls} data-touch={touchMode ? "1" : "0"}>
             {(s.screen === "field" || s.screen === "battle" || s.screen === "title") && (

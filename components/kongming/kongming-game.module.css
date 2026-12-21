@@ -2802,6 +2802,19 @@
   background: #000;
 }
 
+/* 原版 SceneFader.battleStartCanvasGroup：遇敌动画帧图铺满整屏（preserveAspect=false）。 */
+.battleStartWipe {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  background-color: #000;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  image-rendering: pixelated;
+}
+
 @media (max-width: 720px) {
   .panel { width: 88%; max-height: 84%; }
   .shopBox { width: 78%; }
