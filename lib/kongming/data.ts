@@ -480,7 +480,7 @@ const COUPON_CLERK_MOTION: NpcMotion = {
   wait: 2,
   area: [0, 0],
   dirs: [0, 1, 2, 3],
-  base: [8, -2],
+  base: [7, 5],
   face: 0,
   strip: "中年",
 };
@@ -606,7 +606,7 @@ export function shopNpcFor(level: number | null | undefined): ShopNpc | null {
   if (isCouponRoomLevel(level)) {
     return {
       image: "/game-assets/kongming/shopkeepers/clerk-7.png",
-      pos: [2, -2],
+      pos: [-5, 5],
       name: "券商",
       event: String(99000 + (level - 171)),
     };

@@ -185,6 +185,19 @@ export const KONGMING_MALL_OFFERS: MallOffer[] = [
   },
 ];
 
+/** 装备档位按原价分档：100 / 300 / 800 / 2000 / 6000 / 10000 / 30000 / 60000 / 150000。 */
+const EQUIPMENT_TIER_MAX = [100, 300, 800, 2000, 6000, 10000, 30000, 60000, 150000];
+export function equipmentTierOfPrice(price: number): number {
+  const n = Math.max(0, Number(price) || 0);
+  const i = EQUIPMENT_TIER_MAX.findIndex((max) => n <= max);
+  return i < 0 ? EQUIPMENT_TIER_MAX.length + 1 : i + 1;
+}
+
+/** 武器店档位 = 该店最高价武器的价格档位；没有武器时按 1 档。 */
+export function weaponShopTierOf(maxWeaponPrice: number): number {
+  return maxWeaponPrice > 0 ? equipmentTierOfPrice(maxWeaponPrice) : 1;
+}
+
 export function mallOfferById(id: string): MallOffer | undefined {
   return KONGMING_MALL_OFFERS.find((o) => o.id === id);
 }

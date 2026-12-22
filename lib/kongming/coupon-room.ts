@@ -3,8 +3,8 @@ import type { Scene } from "./data";
 /**
  * 活动期自建的「券房」不进原版 scene 数据，而是按城镇复制出来：
  * - 每个有「城镇民房」门的城镇，把第一间民房改成该城的券房入口；
- * - 房间全部借用原版「武」武器店的 18×17 柜台地图与碰撞，外观、
- *   门口与柜台都和武器店一致，牌匾换成「券」；
+ * - 房间使用自绘的 25×18 大房间地图（level172.png），上方左右各一座
+ *   长柜台；柜台前景在 level172-fg.png，两位 NPC 站在柜台内；
  * - 房内券商事件由 `executeLua` 专门处理，不写进 Lua 包。
  *
  * 徐州仍是 level 172，其余城镇依次排到 173 之后，避免和原版 169 个场景撞号。
@@ -12,6 +12,9 @@ import type { Scene } from "./data";
 export const COUPON_ROOM_LEVEL = 172;
 export const COUPON_EVENT_ID = "99001";
 export const COUPON_ENTER_TAG = "徐州券房";
+export const COUPON_LEFT_CLERK: [number, number] = [-5, 5];
+export const COUPON_RIGHT_CLERK: [number, number] = [7, 5];
+export const COUPON_DOOR_POS: [number, number] = [1, -8.99];
 /** 券商事件 id 前缀：99001、99002……，`executeLua` 只按这个前缀识别。 */
 export const COUPON_EVENT_PREFIX = "990";
 const COUPON_EVENT_PATTERN = /^990\d{2}r?$/;
@@ -31,16 +34,24 @@ function buildRoom(level: number, name: string, cityName: string, eventId: strin
     id: `level${level}`,
     name,
     legacyName: undefined,
-    // 券房使用自绘的「券」字底图，不能沿用武器店的 Foreground 牌匾覆盖层。
-    map: { ...base.map!, src: "/game-assets/kongming/maps/level172.png", fg: undefined },
-    // 原版 `level5` 的 TilemapCollider 没有把中央柜台单独标成障碍，玩家能
-    // 直接跨到柜台后面。券房沿用同一地图，补一块和柜台等宽的阻挡盒。
-    boxes: [[6.5, 3.5, 3.4, 1.1]],
+    // 券房使用自绘的 25×18 大房间底图；左右柜台由 Foreground 层绘制，
+    // 盖住柜台内 NPC 的下半身，不再沿用武器店底图与牌匾。
+    map: {
+      src: "/game-assets/kongming/maps/level172.png",
+      fg: "/game-assets/kongming/maps/level172-fg.png",
+      x: -11,
+      y: -9,
+      w: 25,
+      h: 18,
+      scale: 32,
+    },
+    blockedMask: "////////////jx/8GAAAMAAAYAAAwAAAgAEAAAMAAAYAAAwAABgAADAAAGAAAMAAAIABAAD/j/8D",
+    boxes: [],
     events: [
       {
         id: eventId,
         when: 2,
-        pos: [2, -2],
+        pos: COUPON_LEFT_CLERK,
         go: 0,
         params: [],
         names: [{ name: "券商", profile: "券商" }],
@@ -56,7 +67,7 @@ function buildRoom(level: number, name: string, cityName: string, eventId: strin
         // 右柜台：寄存/取回物品 + 常驻武将招募（id 后缀 r，executeLua 据此分流）。
         id: `${eventId}r`,
         when: 2,
-        pos: [8, -2],
+        pos: COUPON_RIGHT_CLERK,
         go: 0,
         params: [],
         names: [{ name: "掌柜", profile: "券商" }],
@@ -71,11 +82,11 @@ function buildRoom(level: number, name: string, cityName: string, eventId: strin
     ],
     npcs: [],
     transitions: [
-      { pos: [4.43, -7.04], type: 3, scene: cityName, tag: returnTag, destTag: 0, when: 1 },
+      { pos: COUPON_DOOR_POS, type: 3, scene: cityName, tag: returnTag, destTag: 0, when: 1 },
     ],
-    destinations: [{ pos: [4, -5], tag: `${cityName}券房`, destTag: 0 }],
+    destinations: [{ pos: [1, -7], tag: `${cityName}券房`, destTag: 0 }],
     chests: [],
-    start: [4, 0],
+    start: [1, -7],
     previous: cityName,
     isWorld: false,
     isCave: false,

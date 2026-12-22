@@ -47,7 +47,7 @@ import {
   exchangeKongmingGoldForTcrAction,
   redeemKongmingGoldAction,
 } from "@/app/kongming/actions";
-import { KONGMING_MALL_OFFERS } from "@/lib/kongming/mall";
+import { KONGMING_MALL_OFFERS, equipmentTierOfPrice, weaponShopTierOf, type MallOffer } from "@/lib/kongming/mall";
 import type { ActivityCouponView } from "@/lib/activity/coupons";
 import { KongmingCouponPanel } from "./kongming-coupon-panel";
 import { gameAudio } from "@/lib/game/audio";
@@ -285,6 +285,36 @@ interface BattleState {
 /** 原版 Character.WeaponNames：剑1 刀2 枪4 斧8 弓16 */
 function weaponTypeNames(bits: number) {
   return `${bits & 1 ? "剑" : ""}${bits & 2 ? "刀" : ""}${bits & 4 ? "枪" : ""}${bits & 8 ? "斧" : ""}${bits & 16 ? "弓" : ""}` || "--";
+}
+
+/** 武器必须匹配武将可用的武器类型（Character.weapon 位掩码），防具/护具/盾牌不限。 */
+function canEquipWith(data: GameData, member: Member, equip: EquipmentData) {
+  if (equip.equipType !== 0) return true;
+  const c = data.characters.get(member.name);
+  if (!c || !c.weapon) return false;
+  return (c.weapon & equip.weaponType) !== 0;
+}
+
+/** 场景里 NPC 的实际显示位置：剧情 SetEventPosition 优先于漫步状态，避免脚本移动后仍卡在初始格。 */
+function sceneEventPos(
+  e: SceneEvent,
+  level: number | null | undefined,
+  eventPos: Record<string, [number, number]>,
+  walk?: { x: number; y: number } | null,
+): [number, number] {
+  if (e.id && eventPos[e.id]) return eventPos[e.id];
+  if (walk) return [walk.x, walk.y];
+  return npcMotionFor(level, e.id, e.pos)?.base ?? npcStartPos(level, e.id) ?? e.pos;
+}
+
+/** 商城装备最多只比已进入过的最高档武器店新一级。 */
+function mallOffersFor(data: GameData, shopTier: number): MallOffer[] {
+  const allowedTier = Math.max(1, shopTier || 1) + 1;
+  return KONGMING_MALL_OFFERS.filter((o) => {
+    if (o.kind !== "equipment" || !o.target) return true;
+    const eq = data.equipment.get(o.target);
+    return !eq || equipmentTierOfPrice(eq.price) <= allowedTier;
+  });
 }
 
 /** 原版 Character.TerrainNames：平2 山4 水8 */
@@ -686,6 +716,10 @@ interface SavePayload {
   party: Member[];
   /** 待命武将（招募获得 / 编外武将），最多可随时与队伍互换。 */
   reserve?: Member[];
+  /** 因剧情离队 / 换阵而暂时不在队中的武将，保留等级、星级、装备和随身物品，再入队时原样恢复。 */
+  archived?: Member[];
+  /** 已进入过的武器店进度（按可售最高武器档位计），限制商城装备最多领先一级。 */
+  shopTier?: number;
   /** 各武将的元神数量（抽卡重复转化 / 抽到元神）。 */
   souls?: SaveSouls;
   /** 常驻招募累计次数（距上次抽出 SSR+ 武将）；满 300 次下一抽必出 SSR 以上武将。 */
@@ -715,12 +749,16 @@ interface Snap {
   titleCursor: number;
   prologuePage: number;
   scene: Scene | null;
+  sceneEpoch: number;
   previousLevel: number;
   x: number;
   y: number;
   dir: [number, number];
   party: Member[];
   reserve: Member[];
+  archived: Member[];
+  /** 已进入过的最高档武器店级别（1 起），用于商城装备解锁。 */
+  shopTier: number;
   souls: Record<string, number>;
   gachaPity: number;
   storage: BagSlot[];
@@ -1089,12 +1127,34 @@ function repairStuckXingyangFlag(flags: Record<string, true>, sceneLevel: number
  */
 function repairStuckZhoucangSave(save: SavePayload) {
   if (!save.flags?.["12050_7"]) return { save, repaired: false };
-  const all = [...(Array.isArray(save.party) ? save.party : []), ...(Array.isArray(save.reserve) ? save.reserve : [])];
+  const all = [
+    ...(Array.isArray(save.party) ? save.party : []),
+    ...(Array.isArray(save.reserve) ? save.reserve : []),
+    ...(Array.isArray(save.archived) ? save.archived : []),
+  ];
   const hasZhoucang = all.some((m) => m && ((m as { id?: number }).id === 127 || m.name === "周仓"));
   if (hasZhoucang) return { save, repaired: false };
   const flags = { ...save.flags };
   delete flags["12050_7"];
   return { save: { ...save, flags, savedAt: Date.now() }, repaired: true };
+}
+
+/** 剧情离队时把完整武将记录放进档案区，保留装备 / 随身物品 / 星级 / 等级。 */
+function archiveMembers(archived: Member[], removed: Member[]): Member[] {
+  const next = Array.isArray(archived) ? archived.slice() : [];
+  for (const m of removed) {
+    if (!m) continue;
+    const i = next.findIndex((x) => x.name === m.name);
+    if (i >= 0) next[i] = m;
+    else next.push(m);
+  }
+  return next;
+}
+
+function takeArchivedMember(archived: Member[], name: string): { member: Member | null; archived: Member[] } {
+  const i = archived.findIndex((x) => x.name === name);
+  if (i < 0) return { member: null, archived };
+  return { member: archived[i], archived: archived.filter((_, idx) => idx !== i) };
 }
 
 /** All scene events by id, used to validate `show` prerequisite chains on every visibility check. */
@@ -1164,13 +1224,13 @@ export function maxMpForLevel(level: number) {
   return clamp(Math.floor((level - 1) * 4.5) + BASE_MAX_MP, 0, 255);
 }
 
-/** 原版 TeamManager.AdviserMinLer：智力不到 160 的武将不能出任军师。 */
-const ADVISER_MIN_LER = 160;
+/** 军师门槛：智力达到 100 即可出任军师并使用 SP。 */
+const ADVISER_MIN_LER = 100;
 
 /**
- * 原版 TeamManager.CalcMaxMp：军师按智力把等级上限折算成实际谋略点上限，
- * `clamp((int)(MaxMp * ler / 255), 0, MaxMp)`，智力低于 160 折算为 0。
- * 没有军师时原版 AdviserMaxMp 直接返回 MaxMp，所以 ler 传 null。
+ * 军师按智力把等级上限折算成实际谋略点上限：
+ * `clamp((int)(MaxMp * ler / 255), 0, MaxMp)`，智力低于 100 折算为 0。
+ * 没有军师时直接返回 MaxMp，所以 ler 传 null。
  */
 export function adviserMaxMpFor(maxMp: number, ler: number | null) {
   if (ler == null) return maxMp;
@@ -1183,12 +1243,15 @@ const EMPTY_SNAP: Snap = {  ready: false,
   titleCursor: 2,
   prologuePage: 0,
   scene: null,
+  sceneEpoch: 0,
   previousLevel: 0,
   x: 0,
   y: 0,
   dir: [0, -1],
   party: [],
   reserve: [],
+  archived: [],
+  shopTier: 1,
   souls: {},
   gachaPity: 0,
   storage: [],
@@ -1846,7 +1909,7 @@ export default function KongmingGame({
           for (let si = 0; si < bag.length; si++) {
             const s = bag[si];
             const e = d.equipment.get(s.name);
-            if (s.count > 0 && e && e.equipType === slot) {
+            if (s.count > 0 && e && e.equipType === slot && canEquipWith(d, m, e)) {
               found = { mi, si, name: s.name };
               break;
             }
@@ -1872,7 +1935,7 @@ export default function KongmingGame({
    * - TeamInitRoles / TeamInitCurrentCharacters：按脚本把剧情武将排到出战；原出战成员
    *   按原顺序整体转入待命区（含招募武将），待命区里被脚本点名的武将则重新上阵。
    */
-  const arrangeStoryParty = useCallback((prev: Pick<Snap, "party" | "reserve" | "level">, ids: number[], data: GameData, mode: "add" | "reset") => {
+  const arrangeStoryParty = useCallback((prev: Pick<Snap, "party" | "reserve" | "archived" | "level">, ids: number[], data: GameData, mode: "add" | "reset") => {
     const wanted: { name: string; id: number }[] = [];
     const seen = new Set<string>();
     for (const id of ids) {
@@ -1881,12 +1944,13 @@ export default function KongmingGame({
       seen.add(c.name);
       wanted.push({ name: c.name, id: c.id });
     }
-    if (wanted.length === 0) return { party: prev.party, reserve: prev.reserve, changed: false };
+    if (wanted.length === 0) return { party: prev.party, reserve: prev.reserve, archived: prev.archived, changed: false };
     const wantedNames = new Set(wanted.map((w) => w.name));
 
     if (mode === "reset") {
       const nextParty: Member[] = [];
       let availableReserve = [...prev.reserve];
+      let archived = [...prev.archived];
       for (const w of wanted) {
         let m: Member | undefined = prev.party.find((x) => x.name === w.name);
         if (!m) {
@@ -1895,6 +1959,10 @@ export default function KongmingGame({
             m = availableReserve[ri];
             availableReserve = availableReserve.filter((_, i) => i !== ri);
           }
+        }
+        if (!m) {
+          const restored = takeArchivedMember(archived, w.name);
+          if (restored.member) { m = restored.member; archived = restored.archived; }
         }
         if (!m) m = makeMember(w.name, prev.level, data) ?? undefined;
         if (m) nextParty.push({ ...m, recruited: false });
@@ -1906,12 +1974,14 @@ export default function KongmingGame({
       return {
         party: nextParty,
         reserve: [...displaced, ...keptReserve].filter((m) => m && !nextParty.some((p) => p.name === m.name)),
+        archived: archiveMembers(archived, []).filter((m) => !nextParty.some((p) => p.name === m.name)),
         changed: true,
       };
     }
 
     const party = prev.party.map((m) => ({ ...m }));
     let reserve = [...prev.reserve];
+    let archived = [...prev.archived];
     const benched: Member[] = [];
     const benchOne = (): boolean => {
       if (party.length < PARTY_LIMIT) return true;
@@ -1943,8 +2013,14 @@ export default function KongmingGame({
         member = { ...reserve[ri], recruited: false };
         reserve = reserve.filter((_, i) => i !== ri);
       } else {
-        const made = makeMember(w.name, prev.level, data);
-        if (made) member = { ...made, recruited: false };
+        const restored = takeArchivedMember(archived, w.name);
+        if (restored.member) {
+          member = { ...restored.member, recruited: false };
+          archived = restored.archived;
+        } else {
+          const made = makeMember(w.name, prev.level, data);
+          if (made) member = { ...made, recruited: false };
+        }
       }
       if (!member) continue;
       while (party.length >= PARTY_LIMIT) {
@@ -1954,7 +2030,7 @@ export default function KongmingGame({
       else reserve = [...reserve, member];
     }
     if (benched.length) reserve = [...benched, ...reserve];
-    return { party, reserve, changed: true };
+    return { party, reserve, archived, changed: true };
   }, [makeMember]);
 
   const addExp = useCallback((amount: number, level: number, exp: number) => {
@@ -2083,7 +2159,7 @@ export default function KongmingGame({
       };
     }
     setNpcWalk(initial);
-  }, [snap.scene?.level, snap.screen]);
+  }, [snap.scene?.level, snap.screen, snap.sceneEpoch]);
 
   /** 桌面版 NPC.Move：随机方向走一格，约 1±0.8 秒后再走；活动范围 5×3。 */
   useEffect(() => {
@@ -2100,6 +2176,7 @@ export default function KongmingGame({
           if (!event.id) continue;
           const motion = npcMotionFor(scene.level, event.id, event.pos);
           if (!motion || motion.speed <= 0 || movementAreaEmpty(motion.area)) continue;
+          if (current.eventPos?.[event.id]) continue;
           const key = npcWalkKey(event);
           const state = prev[key];
           if (!state) continue;
@@ -2278,19 +2355,30 @@ export default function KongmingGame({
    * 队伍会一直满 5 人，陈登只能触发对话却进不了队。这里按已完成的剧情旗标
    * 把客将清出、补回陈登，避免老档继续卡在「徐州曹操战」循环里。
    */
-  const repairStoryParty = useCallback((party: Member[], flags: Record<string, true>, level: number, data: GameData) => {
+  const repairStoryParty = useCallback((party: Member[], archivedIn: Member[] | undefined, flags: Record<string, true>, level: number, data: GameData) => {
     let next = party;
+    let archived = Array.isArray(archivedIn) ? archivedIn : [];
+    const retire = (list: Member[]) => {
+      const removed = list.filter((m) => GUEST_ROLE_IDS.includes(m.id));
+      if (removed.length) archived = archiveMembers(archived, removed);
+      return list.filter((m) => !GUEST_ROLE_IDS.includes(m.id));
+    };
     if (flags["11010"] || flags["11012"] || flags["11013"]) {
-      next = next.filter((m) => !GUEST_ROLE_IDS.includes(m.id));
+      next = retire(next);
     }
     if (flags["11012"] && !next.some((m) => m.id === CHENDENG_ID)) {
-      next = next.filter((m) => !GUEST_ROLE_IDS.includes(m.id));
-      if (next.length >= PARTY_LIMIT) return next;
-      const c = [...data.characters.values()].find((x) => x.id === CHENDENG_ID);
-      const m = c ? makeMember(c.name, level, data) : null;
+      next = retire(next);
+      if (next.length >= PARTY_LIMIT) return { party: next, archived };
+      // 陈登若曾待命 / 进过档案区，仍沿用原记录，不重新造人覆盖装备。
+      let m: Member | null = archived.find((x) => x.id === CHENDENG_ID) ?? null;
+      if (m) archived = archived.filter((x) => x.id !== CHENDENG_ID);
+      else {
+        const c = [...data.characters.values()].find((x) => x.id === CHENDENG_ID);
+        m = c ? makeMember(c.name, level, data) : null;
+      }
       if (m) next = [...next, m];
     }
-    return next;
+    return { party: next, archived };
   }, [makeMember]);
 
   const loadScene = useCallback((level: number, tag?: string, keepPrevious = true, at?: { x: number; y: number; dir: [number, number] } | null) => {
@@ -2340,12 +2428,17 @@ export default function KongmingGame({
       : null;
     trailRef.current = seedTeamTrail(spawn.x, spawn.y, backDir, Math.max(0, prev.party.length - 1));
     followPosRef.current = trailRef.current.map((p) => ({ ...p }));
+    // 换场景立即清掉旧场景的 NPC 漫步表，避免首帧按旧坐标画出“初始位置残留”。
+    setNpcWalk({});
+    npcWalkRef.current = {};
     mutate((s) => {
       const flags = repairStuckXingyangFlag(pruneInvalidEventFlags(s.flags, d.scenes), level);
+      const storyParty = repairStoryParty(s.party, s.archived, flags, s.level, d);
       return {
       ...s,
       screen: "field",
       scene,
+      sceneEpoch: s.sceneEpoch + 1,
       previousLevel: keepPrevious && s.scene && s.scene.level !== level ? s.scene.level : s.previousLevel,
       x: spawn.x,
       y: spawn.y,
@@ -2354,7 +2447,8 @@ export default function KongmingGame({
       boat: null,
       eventPos: {},
       flags,
-      party: repairStoryParty(s.party, flags, s.level, d),
+      party: storyParty.party,
+      archived: storyParty.archived,
       dialogue: null,
       panel: null,
       shop: null,
@@ -2780,7 +2874,7 @@ export default function KongmingGame({
               // 原版 TeamManager.JoinTeam 只对新入队武将 AutoEquip，不抢走其他队员随身物品栏里的奖励装备。
               const newIds = new Set(ids.filter((id) => !prev.party.some((m) => m.id === id)));
               const equipped = autoEquip(res.party, false, newIds);
-              return { ...prev, party: equipped.party, reserve: res.reserve };
+              return { ...prev, party: equipped.party, reserve: res.reserve, archived: res.archived };
             });
             if (changed && names.length) {
               addLog(`${names.join("、")} 加入了队伍`);
@@ -3360,7 +3454,7 @@ export default function KongmingGame({
     const special =
       scene.events.some((e) => {
         const walk = npcWalkRef.current[npcWalkKey(e)];
-        const p = walk ? [walk.x, walk.y] : s.eventPos[e.id] ?? e.pos;
+        const p = sceneEventPos(e, scene.level, s.eventPos, walk);
         return dist(p[0], p[1], x, y) < 0.8;
       }) ||
       scene.transitions.some((t) => dist(t.pos[0], t.pos[1], x, y) < 0.8);
@@ -3434,9 +3528,7 @@ export default function KongmingGame({
           const isShop = shop?.event === String(e.id);
           const p = isShop && shop
             ? shop.pos
-            : walk
-              ? [walk.x, walk.y] as [number, number]
-              : s.eventPos[e.id] ?? npcStartPos(scene.level, e.id) ?? e.pos;
+            : sceneEventPos(e, scene.level, s.eventPos, walk);
           const dx = Math.abs(p[0] - s.x);
           const dy = Math.abs(p[1] - s.y);
           const d = Math.hypot(dx, dy);
@@ -3584,7 +3676,11 @@ export default function KongmingGame({
       if (!ev?.id) return;
       for (const target of positions) {
         if (!target || target.length < 2) continue;
-        const start = snapRef.current.eventPos[ev.id] ?? npcStartPos(snapRef.current.scene?.level, ev.id) ?? [ev.pos[0], ev.pos[1]];
+        const walkStart = npcWalkRef.current[npcWalkKey(ev)];
+        const start = snapRef.current.eventPos[ev.id]
+          ?? (walkStart ? [walkStart.x, walkStart.y] as [number, number] : undefined)
+          ?? npcStartPos(snapRef.current.scene?.level, ev.id)
+          ?? [ev.pos[0], ev.pos[1]];
         const tx = Number(target[0]);
         const ty = Number(target[1]);
         const span = Math.hypot(tx - start[0], ty - start[1]);
@@ -3738,18 +3834,25 @@ export default function KongmingGame({
               const res = arrangeStoryParty(prev, ids, d, "add");
               if (!res.changed) return prev;
               const equipped = autoEquip(res.party, false);
-              return { ...prev, party: equipped.party, reserve: res.reserve };
+              return { ...prev, party: equipped.party, reserve: res.reserve, archived: res.archived };
             });
             return undefined;
           }
           case "RemoveRole": {
             const ids = flattenArgs(args).map(Number).filter((n) => Number.isFinite(n));
-            mutate((prev) => ({
-              ...prev,
-              party: prev.party.filter((m) => !ids.includes(m.id)),
-              reserve: prev.reserve.filter((m) => !ids.includes(m.id)),
-              adviser: prev.adviser && ids.includes(prev.adviser) ? null : prev.adviser,
-            }));
+            mutate((prev) => {
+              const removed = [
+                ...prev.party.filter((m) => ids.includes(m.id)),
+                ...prev.reserve.filter((m) => ids.includes(m.id)),
+              ];
+              return {
+                ...prev,
+                party: prev.party.filter((m) => !ids.includes(m.id)),
+                reserve: prev.reserve.filter((m) => !ids.includes(m.id)),
+                archived: archiveMembers(prev.archived, removed),
+                adviser: prev.adviser && ids.includes(prev.adviser) ? null : prev.adviser,
+              };
+            });
             return undefined;
           }
           case "TeamInitRoles": {
@@ -3758,7 +3861,7 @@ export default function KongmingGame({
             if (allIds.length === 0) return undefined;
             mutate((prev) => {
               const res = arrangeStoryParty(prev, allIds, d, "reset");
-              return res.changed ? { ...prev, party: res.party, reserve: res.reserve } : prev;
+              return res.changed ? { ...prev, party: res.party, reserve: res.reserve, archived: res.archived } : prev;
             });
             return undefined;
           }
@@ -3767,7 +3870,7 @@ export default function KongmingGame({
             if (ids.length === 0) return undefined;
             mutate((prev) => {
               const res = arrangeStoryParty(prev, ids, d, "reset");
-              return res.changed ? { ...prev, party: res.party, reserve: res.reserve } : prev;
+              return res.changed ? { ...prev, party: res.party, reserve: res.reserve, archived: res.archived } : prev;
             });
             return undefined;
           }
@@ -4211,7 +4314,15 @@ const openShop = useCallback(async () => {
       const item = d.items.get(name);
       return { name, price: item?.price ?? 50, kind: "item" as const };
     });
-    mutate((prev) => ({ ...prev, shop: { title: shop!.name, items, cursor: 0, mode: "buy", sellCursor: 0, note: null } }));
+    const maxWeaponPrice = kind === "武器店"
+      ? Math.max(0, ...items.filter((it) => d.equipment.get(it.name)?.equipType === 0).map((it) => it.price))
+      : 0;
+    const visitedTier = kind === "武器店" ? weaponShopTierOf(maxWeaponPrice) : 1;
+    mutate((prev) => ({
+      ...prev,
+      shopTier: kind === "武器店" ? Math.max(prev.shopTier || 1, visitedTier) : prev.shopTier,
+      shop: { title: shop!.name, items, cursor: 0, mode: "buy", sellCursor: 0, note: null },
+    }));
     return new Promise<void>((resolve) => { shopResolve.current = resolve; });
   }, [currentData, mutate]);
 
@@ -4393,6 +4504,8 @@ const openShop = useCallback(async () => {
       dir: s.dir,
       party: s.party,
       reserve: s.reserve,
+      archived: s.archived,
+      shopTier: s.shopTier,
       souls: s.souls,
       gachaPity: s.gachaPity,
       storage: s.storage,
@@ -4439,7 +4552,7 @@ const openShop = useCallback(async () => {
     followPosRef.current = trailRef.current.map((p) => ({ ...p }));
     prevSceneRef.current = save.previousScene ?? null;
     returnPosRef.current = null;
-    let party: Member[] = repairStoryParty(save.party, repaired.flags, save.level, d).map((m) => {
+    let party: Member[] = repairStoryParty(save.party, save.archived, repaired.flags, save.level, d).party.map((m) => {
       // 旧档 / 手写存档可能没写 `model`，按原版 Character.modelTexture 补回，
       // 否则场景里的队伍和战斗站位都会退化成头像占位。
       const c = d.characters.get(m.name);
@@ -4480,6 +4593,17 @@ const openShop = useCallback(async () => {
         bag: normalizeBag(m.bag),
       });
     });
+    const storyArchived = repairStoryParty(save.party, save.archived, repaired.flags, save.level, d).archived;
+    const loadArchived = storyArchived.map((m) => {
+      const c = d.characters.get(m.name);
+      return rescaleLoadHp({
+        ...m,
+        profile: m.profile || c?.profile || m.name,
+        model: m.model ?? c?.modelTexture ?? null,
+        star: clampStar(m.star ?? 1),
+        bag: normalizeBag(m.bag),
+      });
+    });
     const loadSouls: Record<string, number> = {};
     for (const [k, v] of Object.entries(save.souls ?? {})) {
       const n = Math.floor(Number(v));
@@ -4489,16 +4613,21 @@ const openShop = useCallback(async () => {
     const levelMaxMp = maxMpForLevel(save.level);
     const loadAdviser = save.adviser ?? null;
     const spMax = adviserMaxMpOf(party, loadAdviser, levelMaxMp);
+    setNpcWalk({});
+    npcWalkRef.current = {};
     mutate((prev) => ({
       ...prev,
       screen: "field",
       scene,
+      sceneEpoch: prev.sceneEpoch + 1,
       previousLevel: save.previousLevel,
       x: save.x,
       y: save.y,
       dir: save.dir,
       party,
       reserve: loadReserve,
+      archived: loadArchived,
+      shopTier: Math.max(1, Math.floor(Number(save.shopTier) || 1)),
       souls: loadSouls,
       gachaPity: Math.max(0, Math.min(GACHA_SSR_PITY - 1, Math.floor(Number(save.gachaPity) || 0))),
       storage: loadStorage,
@@ -4630,6 +4759,11 @@ const openShop = useCallback(async () => {
     const targetIdx = memberIndex ?? s.panel?.member ?? 0;
     const target = s.party[targetIdx];
     if (!target) return;
+    const targetChar = d.characters.get(target.name);
+    if (!canEquipWith(d, target, equip)) {
+      toast(`${target.name}不能使用${name}（可用武器：${weaponTypeNames(targetChar?.weapon ?? 0)}）`);
+      return;
+    }
     const slot = equip.equipType;
     mutate((prev) => {
       const t = prev.party[targetIdx];
@@ -4826,6 +4960,11 @@ const closeGachaRolls = useCallback(() => {
 const buyMallOffer = useCallback(async (offerId: string) => {
   const offer = KONGMING_MALL_OFFERS.find((o) => o.id === offerId);
   if (!offer) return;
+  const preData = currentData();
+  if (offer.kind === "equipment" && !mallOffersFor(preData, snapRef.current.shopTier).some((o) => o.id === offer.id)) {
+    toast("商城装备尚未解锁：先探索更高一级的武器店");
+    return;
+  }
   if (!activity) { toast("请先登录并在孔明传活动开启后兑换"); return; }
   if (activity.status !== "active") { toast("孔明传活动未开启或不在活动期内"); return; }
   if (couponTickets < offer.tickets) {
@@ -5049,8 +5188,11 @@ const useSkillInfo = useCallback((name: string) => {
       screen: "prologue",
       prologuePage: 0,
       scene: null,
+      sceneEpoch: prev.sceneEpoch + 1,
       party: equipped.party,
       reserve: [],
+      archived: [],
+      shopTier: 1,
       souls: {},
       gachaPity: 0,
       storage: [],
@@ -5103,6 +5245,7 @@ const useSkillInfo = useCallback((name: string) => {
   const move = useCallback(async (dx: number, dy: number) => {
     const s = snapRef.current;
     if (!boxed() || !s.scene || locked.current || moving.current) return;
+    const scene = s.scene;
     const fromX = s.x;
     const fromY = s.y;
     const nx = fromX + dx;
@@ -5115,13 +5258,13 @@ const useSkillInfo = useCallback((name: string) => {
       && dist(arrivalGuard.x, arrivalGuard.y, nx, ny) < arrivalGuard.radius;
     // 原版 TeamMove 在移动前先用 TriggerQuestEvent(vector, ...) 判定目标格：
     // 踩到 Trigger 事件格时脚本先执行，不会因为格上站着 NPC 而被阻挡。
-    const triggerEvent = guardArriving ? undefined : s.scene.events
+    const triggerEvent = guardArriving ? undefined : scene.events
       .filter((e) => {
         if (!e.id || e.when !== 1) return false;
         if (!eventVisible(e, s.flags, chapterName(s.chapter))) return false;
         if (e.hideAfter && e.names.some((n) => n.name && s.party.some((m) => m.name === n.name))) return false;
         const walk = npcWalkRef.current[npcWalkKey(e)];
-        const p = walk ? [walk.x, walk.y] as [number, number] : s.eventPos[e.id] ?? e.pos;
+        const p = sceneEventPos(e, scene.level, s.eventPos, walk);
         return dist(p[0], p[1], nx, ny) < 0.8;
       })
       .sort((a, b) => dist(a.pos[0], a.pos[1], nx, ny) - dist(b.pos[0], b.pos[1], nx, ny))[0];
@@ -5132,21 +5275,21 @@ const useSkillInfo = useCallback((name: string) => {
     // 原版 TeamMove.Move：先 TriggerQuestEvent(vector, When.InteractiveMove)，
     // 再判 Collider2D。when=3 的事件格经常压在不可通行的水面（渡口上船），
     // 必须先执行脚本，否则永远走不进那一格、也就永远上不了船。
-    const moveEvent = guardArriving ? undefined : s.scene.events.find((e) => {
+    const moveEvent = guardArriving ? undefined : scene.events.find((e) => {
       if (!e.id || e.when !== 3) return false;
       if (!eventVisible(e, s.flags, chapterName(s.chapter))) return false;
       const walk = npcWalkRef.current[npcWalkKey(e)];
-      const p = walk ? [walk.x, walk.y] as [number, number] : s.eventPos[e.id] ?? e.pos;
+      const p = sceneEventPos(e, scene.level, s.eventPos, walk);
       return dist(p[0], p[1], nx, ny) < 0.8;
     });
     if (moveEvent) {
       void runEvent(moveEvent);
       return;
     }
-    if (blockedAt(s.scene, nx, ny)) {
+    if (blockedAt(scene, nx, ny)) {
       return;
     }
-    const blockingNpc = s.scene.events.find((e) => {
+    const blockingNpc = scene.events.find((e) => {
       if (!e.id || e.when !== 2) return false;
       // startHide 的 NPC 还没出现在脚本里，不能占住格子；徐州南门的陈登
       // 在第一章尚未登场，却会挡住唯一的出城通道。
@@ -5154,11 +5297,11 @@ const useSkillInfo = useCallback((name: string) => {
       if (e.hideAfter && e.names.some((n) => n.name && s.party.some((m) => m.name === n.name))) return false;
       // 店铺店主是独立 GameObject，身体和阴影在 shop.pos（柜台后），事件格则
       // 落在柜台前沿。阻挡用柜台后实体位置，对话锚点用事件格，两者分开。
-      const shop = shopNpcFor(s.scene?.level);
+      const shop = shopNpcFor(scene.level);
       const walk = npcWalkRef.current[npcWalkKey(e)];
       const p = shop?.event === String(e.id)
         ? shop.pos
-        : walk ? [walk.x, walk.y] as [number, number] : s.eventPos[e.id] ?? npcStartPos(s.scene?.level, e.id) ?? e.pos;
+        : sceneEventPos(e, scene.level, s.eventPos, walk);
       return dist(p[0], p[1], nx, ny) < 0.72;
     });
     if (blockingNpc) {
@@ -5203,9 +5346,9 @@ const useSkillInfo = useCallback((name: string) => {
     followPosRef.current = followTargets.map((p) => ({ ...p }));
     mutate((prev) => ({ ...prev, x: nx, y: ny }));
     moving.current = false;
-    if (tryEncounter(s.scene, nx, ny)) return;
-    const beforeLevel = s.scene.level;
-    void triggerOnEnter(s.scene, nx, ny);
+    if (tryEncounter(scene, nx, ny)) return;
+    const beforeLevel = scene.level;
+    void triggerOnEnter(scene, nx, ny);
     const held = [...heldKeys.current].reverse().find((k) => DIR_KEYS[k]);
     // 场景切换 / 剧情事件会同步锁住输入或换场景，不能拿旧场景的方向继续走。
     if (held && snapRef.current.scene?.level === beforeLevel && !locked.current && boxed()) {
@@ -5292,7 +5435,7 @@ const useSkillInfo = useCallback((name: string) => {
     const shop = shopNpcFor(scene.level);
     const at = (e: SceneEvent) => {
       const walk = npcWalkRef.current[npcWalkKey(e)];
-      return walk ? [walk.x, walk.y] as [number, number] : s.eventPos[e.id] ?? npcStartPos(scene.level, e.id) ?? e.pos;
+      return sceneEventPos(e, scene.level, s.eventPos, walk);
     };
 
     // 原版 `TeamMove.ConfirmHandler` 先看脚下格有没有宝箱，再 `FaceToNPC(前方一格)`。
@@ -5370,7 +5513,7 @@ const useSkillInfo = useCallback((name: string) => {
       const walk = npcWalkRef.current[npcWalkKey(e)];
       const p = shop?.event === String(e.id)
         ? shop.pos
-        : walk ? [walk.x, walk.y] as [number, number] : st.eventPos[e.id] ?? npcStartPos(scene.level, e.id) ?? e.pos;
+        : sceneEventPos(e, scene.level, st.eventPos, walk);
       return dist(p[0], p[1], x, y) < 0.72;
     });
   }, []);
@@ -5890,11 +6033,12 @@ const useSkillInfo = useCallback((name: string) => {
       }
       if (p.kind === "mall") {
         if (key === "KeyK") { openPanel("root"); return; }
-        // 商城页：用当期孔明券兑换元神 / 道具 / 装备。
-        const count = Math.max(1, KONGMING_MALL_OFFERS.length);
+        // 商城页：用当期孔明券兑换元神 / 道具 / 装备，装备受已探索武器店档位限制。
+        const mallOffers = dataRef.current ? mallOffersFor(dataRef.current, s.shopTier) : [];
+        const count = Math.max(1, mallOffers.length);
         if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? count - 1 : 1)) % count, note: null } } : prev);
         if (key === "KeyJ") {
-          const offer = KONGMING_MALL_OFFERS[p.cursor];
+          const offer = mallOffers[p.cursor];
           if (offer) void buyMallOffer(offer.id);
         }
         return;
@@ -5980,9 +6124,13 @@ const useSkillInfo = useCallback((name: string) => {
       }
       if (p.kind === "equipment") {
         const eqTotals = new Map<string, number>();
+        const eqTarget = s.party[clamp(p.member ?? 0, 0, Math.max(0, s.party.length - 1))];
         for (const m of s.party) {
           for (const it of normalizeBag(m.bag)) {
-            if (dataRef.current?.equipment.has(it.name)) eqTotals.set(it.name, (eqTotals.get(it.name) ?? 0) + it.count);
+            const eq = dataRef.current?.equipment.get(it.name);
+            if (eq && eqTarget && dataRef.current && canEquipWith(dataRef.current, eqTarget, eq)) {
+              eqTotals.set(it.name, (eqTotals.get(it.name) ?? 0) + it.count);
+            }
           }
         }
         const equipmentInv = [...eqTotals.entries()].map(([name, count]) => ({ name, count }));
@@ -6321,11 +6469,16 @@ const useSkillInfo = useCallback((name: string) => {
   const battleCommands = pendingUnit?.key === battleLeaderKey
     ? ["攻击", "总攻", "谋略", "部将", "宝物", "撤退"]
     : ["攻击", "防御", "谋略", "部将", "宝物", ""];
+  const visibleMallOffers = mallOffersFor(data, s.shopTier);
   const equipmentInv = (() => {
+    const eqTarget = s.party[clamp(s.panel?.member ?? 0, 0, Math.max(0, s.party.length - 1))];
     const totals = new Map<string, number>();
     for (const m of s.party) {
       for (const it of normalizeBag(m.bag)) {
-        if (data.equipment.has(it.name)) totals.set(it.name, (totals.get(it.name) ?? 0) + it.count);
+        const eq = data.equipment.get(it.name);
+        if (eq && eqTarget && canEquipWith(data, eqTarget, eq)) {
+          totals.set(it.name, (totals.get(it.name) ?? 0) + it.count);
+        }
       }
     }
     return [...totals.entries()].map(([name, count]) => ({ name, count }));
@@ -6449,7 +6602,7 @@ const useSkillInfo = useCallback((name: string) => {
                 const walk = npcWalk[npcWalkKey(e)];
                 const shop = shopNpcFor(scene?.level);
                 const isShopNpc = Boolean(shop && String(e.id) === shop.event);
-                const p = isShopNpc && shop ? shop.pos : walk ? [walk.x, walk.y] as [number, number] : s.eventPos[e.id] ?? npcStartPos(scene?.level, e.id) ?? e.pos;
+                const p = isShopNpc && shop ? shop.pos : sceneEventPos(e, scene?.level, s.eventPos, walk);
                 const ex = sx(p[0]);
                 const ey = sy(p[1]);
                 if (ex < -80 || ex > viewW + 80 || ey < -100 || ey > viewH + 80) return null;
@@ -7243,7 +7396,7 @@ const useSkillInfo = useCallback((name: string) => {
                       所持 <b>{activity ? `${couponName} ${couponTickets} 张` : "未登录 / 无活动券"}</b>
                       <span className={styles.formationHint}>J 兑换</span>
                     </div>
-                    {KONGMING_MALL_OFFERS.map((offer, i) => {
+                    {visibleMallOffers.map((offer, i) => {
                       const short = couponTickets < offer.tickets;
                       return (
                         <div
@@ -7435,6 +7588,7 @@ const useSkillInfo = useCallback((name: string) => {
                             );
                           })}
                         </div>
+                        <p className={styles.formationHint}>可用武器：{weaponTypeNames(data.characters.get(m.name)?.weapon ?? 0)}</p>
                         <div className={styles.invTitle}>可装备</div>
                         {equipmentInv.map((it, i) => (
                           <div
