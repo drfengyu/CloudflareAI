@@ -857,6 +857,41 @@ function readSaves(prefix: string): Saves {
   return out;
 }
 
+function isSaveLike(value: unknown): value is SavePayload {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const save = value as Partial<SavePayload>;
+  return (
+    Number.isFinite(Number(save.savedAt)) &&
+    Array.isArray(save.party) &&
+    typeof save.sceneName === "string" &&
+    typeof save.sceneLevel === "number"
+  );
+}
+
+/**
+ * 账号云端存档合并：每个槽位独立比较 savedAt，较新的胜出并写回本地；
+ * 本地比云端新（或云端缺省）的槽位返回给调用方上传，避免一台设备覆盖另一台的新进度。
+ */
+function mergeCloudSaves(
+  local: Saves,
+  remote: Record<string, unknown> | undefined,
+): { merged: Saves; uploadSlots: number[] } {
+  const merged: Saves = { 0: null, 1: null, 2: null };
+  const uploadSlots: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    const l = local[i] ?? null;
+    const rRaw = remote?.[String(i)];
+    const r = isSaveLike(rRaw) ? rRaw : null;
+    if (r && (!l || Number(r.savedAt) >= Number(l.savedAt))) {
+      merged[i] = r;
+    } else if (l) {
+      merged[i] = l;
+      if (!r || Number(l.savedAt) > Number(r.savedAt)) uploadSlots.push(i);
+    }
+  }
+  return { merged, uploadSlots };
+}
+
 function saveLabel(save: SavePayload | null) {
   if (!save) return "存档为空";
   const d = new Date(save.savedAt);
@@ -1044,6 +1079,22 @@ function repairStuckXingyangFlag(flags: Record<string, true>, sceneLevel: number
   const next = { ...flags };
   delete next["12057"];
   return next;
+}
+
+/**
+ * 修复旧版周仓战打完却没入队的卡关档：旧版 FinishEvents("12050_7") 已写旗标，
+ * 但 BattleAddRoleDynamicScript 没执行导致周仓未入队；关定家要求 HasRole(127)，
+ * 而周仓战事件又被 12050_7 隐藏。读档时若旗标存在且队伍/待命都没有周仓，
+ * 清除旗标让大地图周仓战重新出现。已有周仓的存档不受影响。
+ */
+function repairStuckZhoucangSave(save: SavePayload) {
+  if (!save.flags?.["12050_7"]) return { save, repaired: false };
+  const all = [...(Array.isArray(save.party) ? save.party : []), ...(Array.isArray(save.reserve) ? save.reserve : [])];
+  const hasZhoucang = all.some((m) => m && ((m as { id?: number }).id === 127 || m.name === "周仓"));
+  if (hasZhoucang) return { save, repaired: false };
+  const flags = { ...save.flags };
+  delete flags["12050_7"];
+  return { save: { ...save, flags, savedAt: Date.now() }, repaired: true };
 }
 
 /** All scene events by id, used to validate `show` prerequisite chains on every visibility check. */
@@ -1363,6 +1414,7 @@ export default function KongmingGame({
   }, []);
   const dataRef = useRef<GameData | null>(null);
   const savesRef = useRef<Saves>({ 0: null, 1: null, 2: null });
+  const [, setSavesRev] = useState(0);
   const dialogResolve = useRef<((value: boolean) => void) | null>(null);
   const battleResolve = useRef<((value: BattleAction) => void) | null>(null);
   const battleEndResolve = useRef<(() => void) | null>(null);
@@ -1442,6 +1494,49 @@ export default function KongmingGame({
     if (bannerTimer.current) clearTimeout(bannerTimer.current);
     bannerTimer.current = setTimeout(() => mutate((s) => ({ ...s, banner: null })), 2600);
   }, [mutate]);
+
+  /** 登录账号写入云端槽位；失败时保留本地存档，后续合并会重试上传。 */
+  const pushCloudSave = useCallback(async (slot: number, payload: SavePayload, quiet = false): Promise<boolean> => {
+    if (!userId) return true;
+    try {
+      const res = await fetch("/api/kongming/saves", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slot, save: payload }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return true;
+    } catch (error) {
+      console.warn("[kongming] cloud save sync failed", error);
+      if (!quiet) toast(`已保存到本地存档 ${slot + 1}，云端同步失败`);
+      return false;
+    }
+  }, [toast, userId]);
+
+  /** 拉取账号云存档并按槽位 savedAt 合并：新档覆盖旧档，另一台设备缺的本地档补传。 */
+  const syncCloudSaves = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const res = await fetch("/api/kongming/saves", { method: "GET", cache: "no-store" });
+      if (!res.ok) return;
+      const body = (await res.json()) as { slots?: Record<string, unknown> };
+      const local = readSaves(savePrefix);
+      const { merged, uploadSlots } = mergeCloudSaves(local, body?.slots);
+      for (let i = 0; i < 3; i++) {
+        const entry = merged[i];
+        if (!entry) continue;
+        localStorage.setItem(savePrefix + i, JSON.stringify(entry));
+      }
+      savesRef.current = merged;
+      setSavesRev((v) => v + 1);
+      for (const slot of uploadSlots) {
+        const payload = merged[slot];
+        if (payload) void pushCloudSave(slot, payload, true);
+      }
+    } catch (error) {
+      console.warn("[kongming] cloud save pull failed", error);
+    }
+  }, [pushCloudSave, savePrefix, userId]);
 
   /**
    * 活动券兑来的金：已在游戏里就直接入账；还在封面 / 加载页就先落
@@ -1552,6 +1647,21 @@ export default function KongmingGame({
         toast("游戏数据加载失败，请刷新重试");
       });
   }, [mutate, toast, savePrefix]);
+
+  useEffect(() => {
+    if (!data || !userId) return;
+    void syncCloudSaves();
+    const onFocus = () => void syncCloudSaves();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void syncCloudSaves();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [data, syncCloudSaves, userId]);
 
   const currentData = useCallback(() => {
     const d = dataRef.current;
@@ -4301,20 +4411,28 @@ const openShop = useCallback(async () => {
     };
     localStorage.setItem(savePrefix + slot, JSON.stringify(payload));
     savesRef.current = { ...savesRef.current, [slot]: payload };
+    setSavesRev((v) => v + 1);
     toast(`已保存到存档 ${slot + 1}`);
-  }, [mutate, toast, savePrefix]);
+    if (userId) void pushCloudSave(slot, payload);
+  }, [mutate, toast, savePrefix, pushCloudSave, userId]);
 
   const loadSave = useCallback((save: SavePayload, slot?: number) => {
     const d = currentData();
     const scene = d.scenes.find((x) => x.level === save.sceneLevel) ?? d.scenes[0];
     if (!scene) return;
-    const repaired = {
-      ...save,
-      flags: repairStuckXingyangFlag(pruneInvalidEventFlags(save.flags, d.scenes), save.sceneLevel),
-    };
-    if (slot !== undefined && Object.keys(repaired.flags).length !== Object.keys(save.flags).length) {
+    const repairedFlags = repairStuckXingyangFlag(
+      pruneInvalidEventFlags(save.flags, d.scenes),
+      save.sceneLevel,
+    );
+    const zhoucangFix = repairStuckZhoucangSave({ ...save, flags: repairedFlags });
+    const flagsChanged = Object.keys(zhoucangFix.save.flags).length !== Object.keys(save.flags).length;
+    const saveChanged = flagsChanged || zhoucangFix.repaired;
+    const repaired = saveChanged ? { ...zhoucangFix.save, savedAt: Date.now() } : zhoucangFix.save;
+    if (slot !== undefined && saveChanged) {
       localStorage.setItem(savePrefix + slot, JSON.stringify(repaired));
       savesRef.current = { ...savesRef.current, [slot]: repaired };
+      setSavesRev((v) => v + 1);
+      if (userId) void pushCloudSave(slot, repaired);
     }
     save = repaired;
     trailRef.current = seedTeamTrail(save.x, save.y, save.dir, Math.max(0, save.party.length - 1));
@@ -4392,7 +4510,7 @@ const openShop = useCallback(async () => {
       adviser: party.some((m) => m.id === loadAdviser) ? loadAdviser : null,
       level: save.level,
       exp: save.exp,
-      flags: repairStuckXingyangFlag(pruneInvalidEventFlags(save.flags, d.scenes), save.sceneLevel),
+      flags: save.flags,
       openedChests: save.openedChests,
       formation: save.formation,
       chapter: save.chapter,
@@ -4404,13 +4522,13 @@ const openShop = useCallback(async () => {
       shop: null,
       coupon: null,
       room: null,
-      toast: "读档完成",
+      toast: zhoucangFix.repaired ? "已重置周仓战，可回大地图重新触发" : "读档完成",
     }));
-    toast("读档完成");
+    toast(zhoucangFix.repaired ? "已重置周仓战，可回大地图重新触发" : "读档完成");
     const spawn = { x: save.x, y: save.y };
     currentSceneToken.current++;
     setTimeout(() => runAutoEvents(scene, spawn, currentSceneToken.current), 520);
-  }, [adviserMaxMpOf, currentData, giveItemToParty, mutate, recalcHp, repairStoryParty, runAutoEvents, toast]);
+  }, [adviserMaxMpOf, currentData, giveItemToParty, mutate, pushCloudSave, recalcHp, repairStoryParty, runAutoEvents, savePrefix, toast, userId]);
 
   /**
    * 军帐 · 物品使用：单体道具（赤心丹 / 铜仙丹 / 银仙丹 / 金仙丹 / 招魂丹）需要先选目标，

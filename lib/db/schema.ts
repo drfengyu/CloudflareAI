@@ -1057,3 +1057,20 @@ export const messages = sqliteTable(
 );
 
 export type MessageRow = typeof messages.$inferSelect;
+
+/** 诸葛孔明传账号云存档：同一账号 3 个槽位，跨设备按 savedAt 合并。 */
+export const kongmingSaves = sqliteTable(
+  "kongming_save",
+  {
+    userId: text("userId")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    slot: integer("slot").notNull(),
+    payload: text("payload").notNull(),
+    savedAt: integer("savedAt").notNull(),
+    updatedAt: integer("updatedAt").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.slot] })],
+);
+
+export type KongmingSaveRow = typeof kongmingSaves.$inferSelect;
