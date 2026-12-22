@@ -9,6 +9,7 @@ import {
   chapterName,
   deathSpriteForModel,
   equipmentSlot,
+  eventChildrenFor,
   eventSpawnsOnTrigger,
   faceForProfile,
   hpFor,
@@ -28,6 +29,7 @@ import {
   type CharacterData,
   type Content,
   type EquipmentData,
+  type EventChild,
   type FormationData,
   type GameData,
   type ItemData,
@@ -298,6 +300,26 @@ function canEquipWith(data: GameData, member: Member, equip: EquipmentData) {
   const c = data.characters.get(member.name);
   if (!c || !c.weapon) return false;
   return (c.weapon & equip.weaponType) !== 0;
+}
+
+/** 原版 `SceneManager.GetDestination(tag, destinationTag)`：tag 精确匹配，其次 destinationTag，最后唯一的入口。 */
+function destinationFor(
+  scene: Scene | null | undefined,
+  tag?: string | null,
+  destTag?: number | null,
+) {
+  if (!scene) return undefined;
+  const wanted = tag?.trim();
+  if (wanted) {
+    const exact = scene.destinations.find((d) => d.tag === wanted);
+    if (exact) return exact;
+  }
+  if (destTag != null && Number.isFinite(destTag)) {
+    const byTag = scene.destinations.find((d) => d.destTag === destTag);
+    if (byTag) return byTag;
+  }
+  if (scene.destinations.length === 1) return scene.destinations[0];
+  return undefined;
 }
 
 /** 场景里 NPC 的实际显示位置：剧情 SetEventPosition 优先于漫步状态，避免脚本移动后仍卡在初始格。 */
@@ -830,6 +852,8 @@ interface Snap {
   /** 坐船演出：原版 `TeamMove` 的船 NPC（`visible`）与 `IsBoating`（`active`，队伍隐藏）。 */
   boat: { x: number; y: number; active: boolean; visible: boolean; dirX?: number; dirY?: number } | null;
   eventPos: Record<string, [number, number]>;
+  /** 多子 NPC 剧情演出：键为 `${事件id}#${子序号}`，保存脚本移动/转向/显隐后的状态。 */
+  eventActors: Record<string, { x?: number; y?: number; dir?: [number, number]; active?: boolean }>;
   dialogue: DialogueState | null;
   panel: PanelState | null;
   shop: ShopState | null;
@@ -1076,9 +1100,39 @@ function frameForDir(dir: [number, number], phase = 0) {
   return base + (phase % 2);
 }
 
+/** 原版 QuestEvent 子 NPC：把桌面版 Sprite 名（袁绍_0 / 兵士_0 / 书生_0…）映射回行走条带。 */
+function eventChildVisual(child: EventChild, data: GameData): { strip: string | null; sprite: string | null } | null {
+  const base = (child.sprite || "").replace(/_\d+$/, "");
+  if (!base || base === "占位" || base === "船" || /^(大地图|吞2)/.test(base)) return null;
+  if (/^(袁绍|书生|青年|女子|中年|小孩3)$/.test(base)) {
+    return {
+      strip: `/game-assets/kongming/units_field_walk/npc-${base}.png`,
+      sprite: `/game-assets/kongming/units_field/npc-${base}.png`,
+    };
+  }
+  if (base === "妇女2" || base === "女子3") {
+    return { strip: `/game-assets/kongming/npc_walk/${base}.png`, sprite: null };
+  }
+  if (base === "兵士") {
+    return { strip: walkStripForModel("52"), sprite: spriteForModel("52") };
+  }
+  const clean = child.name.replace(/^NPC\([^)]*\)\s*/, "").trim();
+  const ch = data.characters.get(clean);
+  if (ch) return { strip: walkStripForModel(ch.modelTexture), sprite: spriteForModel(ch.modelTexture) };
+  return null;
+}
+
 /** Desktop TeamMove keeps every member on the previous head tile, one step behind the leader. */
-function seedTeamTrail(x: number, y: number, dir: [number, number], count: number) {
+function seedTeamTrail(
+  x: number,
+  y: number,
+  dir: [number, number],
+  count: number,
+  perm = true,
+) {
   const [dx, dy] = dir;
+  // 原版 TeamMove.MoveTo：isPermutation=false 时所有队员叠在入口同一格，只统一朝向。
+  if (!perm) return Array.from({ length: Math.max(0, count) }, () => ({ x, y, dir }));
   return Array.from({ length: Math.max(0, count) }, (_, i) => ({
     x: x - dx * (i + 1),
     y: y - dy * (i + 1),
@@ -1319,6 +1373,7 @@ const EMPTY_SNAP: Snap = {  ready: false,
   meetStep: 0,
   boat: null,
   eventPos: {},
+  eventActors: {},
   dialogue: null,
   panel: null,
   shop: null,
@@ -2302,23 +2357,25 @@ export default function KongmingGame({
     return () => window.clearInterval(timer);
   }, [snap.screen, snap.scene?.level, blockedAt]);
 
-  const spawnFor = useCallback((scene: Scene, tag?: string) => {
+  const spawnFor = useCallback((scene: Scene, tag?: string, destTag?: number | null) => {
+    const fallbackDir: [number, number] = scene.level === 12 ? [0, 1] : [0, -1];
+    const dest = destinationFor(scene, tag, destTag);
     const raw = (() => {
-      const wanted = tag?.trim();
-      if (wanted) {
-        const exact = scene.destinations.find((d) => d.tag === wanted);
-        if (exact) return { x: exact.pos[0], y: exact.pos[1] };
-      }
+      if (dest) return { x: dest.pos[0], y: dest.pos[1] };
       if (scene.start) return { x: scene.start[0], y: scene.start[1] };
       const first = scene.destinations[0];
       if (first) return { x: first.pos[0], y: first.pos[1] };
       if (scene.map) {
-        const dest = scene.destinations.find((d) => d.tag);
-        if (dest) return { x: dest.pos[0], y: dest.pos[1] };
         return { x: scene.map.x + Math.floor(scene.map.w / 2), y: scene.map.y + Math.floor(scene.map.h / 2) };
       }
       return { x: 0, y: 0 };
     })();
+    const dir: [number, number] = (() => {
+      const d = dest?.dir;
+      if (d && (d[0] !== 0 || d[1] !== 0)) return [d[0], d[1]];
+      return fallbackDir;
+    })();
+    const perm = dest?.perm ?? true;
     // 入口点可能来自原版里未启用的旧坐标，裁边后会落到图外十几格；
     // 先夹回地图边界内，再向外找最近的可走格，避免读档 / 切场景后角色
     // 站在黑底里，连传送点都踩不到。
@@ -2328,7 +2385,7 @@ export default function KongmingGame({
           y: Math.min(Math.max(raw.y, scene.map.y + 0.2), scene.map.y + scene.map.h - 1.2),
         }
       : raw;
-    if (!blockedAt(scene, base.x, base.y)) return base;
+    if (!blockedAt(scene, base.x, base.y)) return { ...base, dir, perm };
     let best: { x: number; y: number } | null = null;
     let bestScore = -Infinity;
     for (let r = 1; r <= 8; r++) {
@@ -2347,9 +2404,10 @@ export default function KongmingGame({
           }
         }
       }
-      if (best) return best;
+      const found = best as unknown as { x: number; y: number } | null;
+      if (found) return { x: found.x, y: found.y, dir, perm };
     }
-    return base;
+    return { ...base, dir, perm };
   }, [blockedAt]);
 
   const chooseScene = useCallback((name: string, tag?: string, preferredLevel?: number, previousLevel?: number) => {
@@ -2436,7 +2494,7 @@ export default function KongmingGame({
     return { party: next, archived };
   }, [makeMember]);
 
-  const loadScene = useCallback((level: number, tag?: string, keepPrevious = true, at?: { x: number; y: number; dir: [number, number] } | null) => {
+  const loadScene = useCallback((level: number, tag?: string, keepPrevious = true, at?: { x: number; y: number; dir: [number, number] } | null, destTag?: number | null) => {
     arrivalGuardRef.current = null;
     const d = currentData();
     const scene = d.scenes.find((s) => s.level === level) ?? d.scenes[0];
@@ -2452,36 +2510,25 @@ export default function KongmingGame({
         tag: (tag ?? "").trim(),
       };
     }
-    const spawn = at ? { x: at.x, y: at.y } : spawnFor(scene, tag);
-    const backDir: [number, number] = at && (at.dir[0] !== 0 || at.dir[1] !== 0)
-      ? [-at.dir[0] as number, -at.dir[1] as number]
-      : (scene.level === 12 ? [0, 1] : [0, -1]);
+    const placed = at
+      ? {
+          x: at.x,
+          y: at.y,
+          dir: (at.dir[0] !== 0 || at.dir[1] !== 0)
+            ? at.dir
+            : ([scene.level === 12 ? 0 : 0, scene.level === 12 ? 1 : -1] as [number, number]),
+          perm: true,
+        }
+      : spawnFor(scene, tag, destTag);
+    const spawn = { x: placed.x, y: placed.y };
+    const faceDir: [number, number] = placed.dir;
+    const perm = placed.perm;
     const token = ++currentSceneToken.current;
     autoEventToken.current = token;
-    // 刚进入场景时落在传送点 / 事件格上：传送门 when=1 与触发事件 when=1/3 都要一起压住，
-    // 否则出城回到大地图会立刻被同格的剧情事件或回城传送再拉回城。
-    const guardZones = [
-      ...scene.transitions
-        .filter((t) => t.when === 1)
-        .map((t) => ({ x: t.pos[0], y: t.pos[1], radius: t.scene === "大地图" ? 1.6 : 0.8 })),
-      ...scene.events
-        .filter((e) => e.id && (e.when === 1 || e.when === 3)
-          && !prev.flags[e.id]
-          && eventVisible(e, prev.flags, chapterName(prev.chapter))
-          && !(e.hideAfter && e.names.some((n) => n.name && prev.party.some((m) => m.name === n.name))))
-        .map((e) => ({ x: e.pos[0], y: e.pos[1], radius: 0.8 })),
-    ];
-    let guardRadius = 0;
-    for (const zone of guardZones) {
-      const d = dist(zone.x, zone.y, spawn.x, spawn.y);
-      // 落脚点被障碍挤到门格旁边一格时（大地图徐州门 [101,41] 会被挪到 [100,41]）
-      // 也要把这道门/事件纳入 guard，否则出门后往门的方向走一步就会被传回城。
-      if (d < zone.radius + 1.2) guardRadius = Math.max(guardRadius, d + zone.radius);
-    }
-    arrivalGuardRef.current = guardRadius > 0
-      ? { level, x: spawn.x, y: spawn.y, radius: guardRadius }
-      : null;
-    trailRef.current = seedTeamTrail(spawn.x, spawn.y, backDir, Math.max(0, prev.party.length - 1));
+    // 原版进场景后 `IsCanTriggerDoor=false`，但第一次 Move 完成即恢复，所以这里不再用
+    // 围绕入口的大范围静默区（它会把小房间的出口永远盖住）；传送点触发半径收窄到一格。
+    arrivalGuardRef.current = null;
+    trailRef.current = seedTeamTrail(spawn.x, spawn.y, faceDir, Math.max(0, prev.party.length - 1), perm);
     followPosRef.current = trailRef.current.map((p) => ({ ...p }));
     // 换场景立即清掉旧场景的 NPC 漫步表，避免首帧按旧坐标画出“初始位置残留”。
     setNpcWalk({});
@@ -2497,10 +2544,11 @@ export default function KongmingGame({
       previousLevel: keepPrevious && s.scene && s.scene.level !== level ? s.scene.level : s.previousLevel,
       x: spawn.x,
       y: spawn.y,
-      dir: backDir,
+      dir: faceDir,
       meetStep: 0,
       boat: null,
       eventPos: {},
+      eventActors: {},
       flags,
       party: storyParty.party,
       archived: storyParty.archived,
@@ -2520,21 +2568,22 @@ export default function KongmingGame({
     }
   }, [currentData, mutate, runAutoEvents, spawnFor]);
 
-  const loadSceneByName = useCallback((name: string, tag: string | undefined, type: number) => {
+  const loadSceneByName = useCallback((name: string, tag: string | undefined, type: number, destTag?: number | null) => {
     const current = snapRef.current;
     if (type === 2) {
       // 原版 TransitionPoint.TransitionType.SameScene（=2）：不换场景，只在当前场景里按 tag
       // 找 SceneTransitionDestination 再 `TeamMove.MoveTo` 过去。12006 战败回「冀州门前」
       // 走的就是这条（大地图 (99,139) 的那个传送点）。
-      const dest = (current.scene?.destinations ?? []).find((x) => (x.tag ?? "").trim() === (tag ?? "").trim());
+      const dest = destinationFor(current.scene, tag, destTag);
       if (!dest) {
         toast(`找不到传送点：${tag ?? ""}`);
         return;
       }
-      const backDir: [number, number] = [0, -1];
-      trailRef.current = seedTeamTrail(dest.pos[0], dest.pos[1], backDir, Math.max(0, current.party.length - 1));
+      const faceDir: [number, number] = dest.dir && (dest.dir[0] !== 0 || dest.dir[1] !== 0) ? dest.dir : [0, -1];
+      const perm = dest.perm ?? true;
+      trailRef.current = seedTeamTrail(dest.pos[0], dest.pos[1], faceDir, Math.max(0, current.party.length - 1), perm);
       followPosRef.current = trailRef.current.map((p) => ({ ...p }));
-      mutate((s) => ({ ...s, x: dest.pos[0], y: dest.pos[1], dir: backDir, meetStep: 0, boat: null, toast: null }));
+      mutate((s) => ({ ...s, x: dest.pos[0], y: dest.pos[1], dir: faceDir, meetStep: 0, boat: null, toast: null }));
       return;
     }
     if (type === 3) {
@@ -2558,8 +2607,8 @@ export default function KongmingGame({
         toast(`找不到场景：${prevName || "上一场景"}`);
         return;
       }
-      // 有对应入口门就用门格（原版 GetDestination(tag)），没有才退回离开时的坐标。
-      const hasGate = !!prevTag && !!target?.destinations.some((d) => d.tag === prevTag);
+      // 有对应入口门（含唯一入口兜底）就用门格，否则退回离开时的坐标。
+      const hasGate = !!destinationFor(target, prevTag || undefined);
       loadScene(
         level,
         prevTag || undefined,
@@ -2574,7 +2623,7 @@ export default function KongmingGame({
       toast(`找不到场景：${name}`);
       return;
     }
-    loadScene(target.level, tag);
+    loadScene(target.level, tag, true, null, destTag);
   }, [chooseScene, currentData, loadScene, toast]);
 
   /* ------------------------------------------------------------------ */
@@ -3671,6 +3720,8 @@ export default function KongmingGame({
         shopTier: s.shopTier,
         x: s.x,
         y: s.y,
+        dir: s.dir,
+        eventActors: s.eventActors ?? {},
         locked: locked.current,
         moving: moving.current,
         panel: s.panel,
@@ -3733,7 +3784,31 @@ export default function KongmingGame({
     const addFlag = (key: string) => mutate((prev) => ({ ...prev, flags: { ...prev.flags, [key]: true } }));
     const setEventPosition = (x: number, y: number) => {
       if (!ev?.id) return;
-      mutate((prev) => ({ ...prev, eventPos: { ...prev.eventPos, [ev.id]: [x, y] } }));
+      const level = snapRef.current.scene?.level;
+      const childRoot = eventChildrenFor(level, ev.id)?.root ?? null;
+      const old: [number, number] = snapRef.current.eventPos[ev.id]
+        ?? childRoot
+        ?? npcStartPos(level, ev.id)
+        ?? [ev.pos[0], ev.pos[1]];
+      const dx = x - old[0];
+      const dy = y - old[1];
+      mutate((prev) => {
+        let actors = prev.eventActors ?? {};
+        const prefix = `${ev.id}#`;
+        if ((dx !== 0 || dy !== 0) && Object.keys(actors).some((k) => k.startsWith(prefix))) {
+          const shifted: Snap["eventActors"] = {};
+          for (const [k, a] of Object.entries(actors)) {
+            if (!k.startsWith(prefix)) { shifted[k] = a; continue; }
+            shifted[k] = {
+              ...a,
+              ...(typeof a.x === "number" ? { x: a.x + dx } : {}),
+              ...(typeof a.y === "number" ? { y: a.y + dy } : {}),
+            };
+          }
+          actors = shifted;
+        }
+        return { ...prev, eventPos: { ...prev.eventPos, [ev.id!]: [x, y] }, eventActors: actors };
+      });
     };
     const moveCurrentEvent = async (positions: number[][]) => {
       if (!ev?.id) return;
@@ -3760,6 +3835,52 @@ export default function KongmingGame({
         });
         setEventPosition(tx, ty);
       }
+    };
+    const actorKey = (idx: number) => `${ev?.id ?? ""}#${idx}`;
+    const setEventActor = (idx: number, patch: { x?: number; y?: number; dir?: [number, number]; active?: boolean }) => {
+      if (!ev?.id) return;
+      const key = actorKey(idx);
+      mutate((prev) => ({
+        ...prev,
+        eventActors: {
+          ...(prev.eventActors ?? {}),
+          [key]: { ...((prev.eventActors ?? {})[key] ?? {}), ...patch },
+        },
+      }));
+    };
+    const moveEventChild = async (idx: number, positions: number[][], lastHidden = false) => {
+      if (!ev?.id) return;
+      const level = snapRef.current.scene?.level;
+      const actor = snapRef.current.eventActors?.[actorKey(idx)];
+      const childSet = eventChildrenFor(level, ev.id);
+      const rootNow = snapRef.current.eventPos[ev.id] ?? childSet?.root ?? [ev.pos[0], ev.pos[1]];
+      const childBase = childSet?.children[idx]?.pos ?? [ev.pos[0], ev.pos[1]];
+      const initialRoot = childSet?.root ?? [0, 0];
+      const initial: [number, number] = [
+        childBase[0] + (rootNow[0] - initialRoot[0]),
+        childBase[1] + (rootNow[1] - initialRoot[1]),
+      ];
+      let from: [number, number] = [actor?.x ?? initial[0], actor?.y ?? initial[1]];
+      for (const target of positions) {
+        if (!target || target.length < 2) continue;
+        const tx = Number(target[0]);
+        const ty = Number(target[1]);
+        const span = Math.hypot(tx - from[0], ty - from[1]);
+        const duration = Math.min(900, Math.max(120, span * 65));
+        const began = performance.now();
+        await new Promise<void>((resolve) => {
+          const tick = (now: number) => {
+            const t = Math.min(1, (now - began) / duration);
+            setEventActor(idx, { x: from[0] + (tx - from[0]) * t, y: from[1] + (ty - from[1]) * t });
+            if (t < 1) requestAnimationFrame(tick);
+            else resolve();
+          };
+          requestAnimationFrame(tick);
+        });
+        setEventActor(idx, { x: tx, y: ty });
+        from = [tx, ty];
+      }
+      if (lastHidden) setEventActor(idx, { active: false });
     };
     /**
      * 原版 `LuaBridge.BoatMoveTo`：隐藏整支队伍，镜头改跟 CurrentNPC（渡口那条船），
@@ -3937,7 +4058,17 @@ export default function KongmingGame({
             });
             return undefined;
           }
-          case "SetActive":
+          case "SetActive": {
+            const active = Boolean(args[0]);
+            const idx = typeof args[1] === "number" ? args[1] : null;
+            if (ev?.id && idx != null && idx >= 0) {
+              const kids = eventChildrenFor(snapRef.current.scene?.level, ev.id)?.children;
+              if (kids && idx < kids.length) {
+                setEventActor(idx, { active });
+              }
+            }
+            return undefined;
+          }
           case "SetTeamActive":
           case "SetCameraTeamMode":
           case "SetCameraFreeMode":
@@ -3955,7 +4086,6 @@ export default function KongmingGame({
             return undefined;
           }
           // 这几个是演出/音频指令，网页版没有对应表现，直接吞掉，绝不能落到泊船赋值上。
-          case "ChangeDirection":
           case "TeamChangeDirection":
           case "SetNPCModel":
           case "SwitchAudio":
@@ -3977,12 +4107,18 @@ export default function KongmingGame({
           case "MoveTo":
           case "MoveToAsync": {
             const positions = flattenArgs(args).filter((x) => Array.isArray(x)) as number[][];
+            const childIndex = typeof args[1] === "number" ? args[1] : -1;
+            const lastHidden = args[2] === true;
+            const hasNpcIndex = childIndex >= 0;
             // 冀州门卫 12153 有四个同 id 实例（两个把门、两个在门洞候位），第二个参数是
             // 实例序号；网页端 eventPos 按 id 共享，若照搬会把所有门卫一起拖走。
-            // 12153_1 的静态候位门卫本来就在终点，跳过按序号的移动即可。
-            const hasNpcIndex = args.some((a, i) => i > 0 && typeof a === "number");
             if (ev.id === "12153" && hasNpcIndex) return undefined;
-            await moveCurrentEvent(positions);
+            const kids = eventChildrenFor(snapRef.current.scene?.level, ev.id)?.children;
+            if (childIndex >= 0 && kids && childIndex < kids.length) {
+              await moveEventChild(childIndex, positions, lastHidden);
+            } else {
+              await moveCurrentEvent(positions);
+            }
             return undefined;
           }
           case "BoatMoveTo": {
@@ -4007,7 +4143,12 @@ export default function KongmingGame({
           }
           case "SetPosition": {
             const pos = args.find((a) => Array.isArray(a)) as number[] | undefined;
-            if (pos && pos.length >= 2) setEventPosition(Number(pos[0]), Number(pos[1]));
+            const idx = typeof args[1] === "number" ? args[1] : -1;
+            if (pos && pos.length >= 2) {
+              const kids = ev?.id ? eventChildrenFor(snapRef.current.scene?.level, ev.id)?.children : null;
+              if (idx >= 0 && kids && idx < kids.length) setEventActor(idx, { x: Number(pos[0]), y: Number(pos[1]) });
+              else setEventPosition(Number(pos[0]), Number(pos[1]));
+            }
             return undefined;
           }
           case "SetTeamPosition":
@@ -4159,7 +4300,10 @@ export default function KongmingGame({
           case "GeneralName":
             return leader()?.name ?? "刘备";
           case "NextExp": {
-            const row = d.content.exp.levels[s.level - 1];
+            // 与 addExp 同口径：原版 ExpData.Level(Lv) 取 deltas[Lv]，
+            // 第 0 行只是占位，1 级升 2 级应取第 1 行；超出表尾沿用最后一行。
+            const rows = d.content.exp.levels;
+            const row = rows[Math.min(Math.max(1, s.level), rows.length - 1)];
             return row?.next ?? 0;
           }
           case "ParametersInScene": {
@@ -4199,6 +4343,17 @@ export default function KongmingGame({
                 dead: false,
               })),
             }));
+            return undefined;
+          }
+          case "ChangeDirection": {
+            // 原版 ChangeDirection(Direction dir, int childIndex)：子 NPC 转身。
+            const direction = Number(args[0]);
+            const idx = typeof args[1] === "number" ? args[1] : -1;
+            const vec = DIR_VECTORS[direction];
+            if (vec && ev?.id && idx >= 0) {
+              const kids = eventChildrenFor(snapRef.current.scene?.level, ev.id)?.children;
+              if (kids && idx < kids.length) setEventActor(idx, { dir: vec });
+            }
             return undefined;
           }
           case "SetTeamCharactersCount":
@@ -4291,15 +4446,8 @@ export default function KongmingGame({
   const triggerOnEnter = useCallback(async (scene: Scene, x: number, y: number) => {
     if (locked.current) return;
     const s = snapRef.current;
-    const guard = arrivalGuardRef.current;
-    let arriving = false;
-    if (guard && guard.level === scene.level) {
-      if (dist(guard.x, guard.y, x, y) < guard.radius) arriving = true;
-      else arrivalGuardRef.current = null;
-    }
-    // 落脚点上的传送门和触发事件都归 arrival guard 管：刚进入场景先不触发，
-    // 等玩家真正离开入口区域后恢复正常（与原版进场景后不立刻回踩门格一致）。
-    if (arriving) return;
+    // 与到达保护同口径：不再按入口半径静默，传送点统一按一格判定。
+    arrivalGuardRef.current = null;
     const chapter = chapterName(s.chapter);
     // 原版 TeamMove 先 TriggerQuestEvent 再判定传送点：城门/洞口上叠着的剧情事件
     // 必须先执行（例如袁术战后「朱灵 路昭离队」与徐州城门同在 (101,41)）。
@@ -4310,18 +4458,15 @@ export default function KongmingGame({
       await runEvent(ev);
       return;
     }
-    const trans = arriving ? undefined : scene.transitions
+    const trans = scene.transitions
       .filter((t) => {
         if (t.when !== 1) return false;
-        // 城门是整排墙，原版铺的触发点带小数；放宽到一格半，避免必须踩中
-        // 某个 0.1 格的精确点才能出门。
-        const radius = t.scene === "大地图" ? 1.6 : 0.8;
-        return dist(t.pos[0], t.pos[1], x, y) < radius;
+        return dist(t.pos[0], t.pos[1], x, y) < 0.8;
       })
       .sort((a, b) => dist(a.pos[0], a.pos[1], x, y) - dist(b.pos[0], b.pos[1], x, y))[0];
     if (trans) {
       locked.current = true;
-      loadSceneByName(trans.scene, trans.tag || undefined, trans.type);
+      loadSceneByName(trans.scene, trans.tag || undefined, trans.type, trans.destTag);
       locked.current = false;
     }
   }, [loadSceneByName, runEvent]);
@@ -4713,6 +4858,7 @@ const openShop = useCallback(async () => {
       chapter: save.chapter,
       meetStep: 0,
       eventPos: {},
+      eventActors: {},
       panel: null,
       dialogue: null,
       battle: null,
@@ -5328,6 +5474,7 @@ const useSkillInfo = useCallback((name: string) => {
       chapter: 1,
       meetStep: 0,
       eventPos: {},
+      eventActors: {},
       dialogue: null,
       panel: null,
       shop: null,
@@ -5368,11 +5515,8 @@ const useSkillInfo = useCallback((name: string) => {
     const nx = fromX + dx;
     const ny = fromY + dy;
     mutate((prev) => ({ ...prev, dir: [dx, dy] }));
-    // 进场景落脚点附近（arrival guard 范围内）暂不触发踩格事件；等离开入口区域后恢复。
-    const arrivalGuard = arrivalGuardRef.current;
-    const guardArriving = !!arrivalGuard
-      && arrivalGuard.level === s.scene.level
-      && dist(arrivalGuard.x, arrivalGuard.y, nx, ny) < arrivalGuard.radius;
+    // 踩格事件与传送门不再按入口大范围静默；只有离开入口后的实际落脚格才判定触发。
+    const guardArriving = false;
     // 原版 TeamMove 在移动前先用 TriggerQuestEvent(vector, ...) 判定目标格：
     // 踩到 Trigger 事件格时脚本先执行，不会因为格上站着 NPC 而被阻挡。
     const triggerEvent = guardArriving ? undefined : scene.events
@@ -5626,7 +5770,7 @@ const useSkillInfo = useCallback((name: string) => {
 
     const trans = scene.transitions.find((t) => t.when === 2 && dist(t.pos[0], t.pos[1], s.x, s.y) < 1.2);
     if (trans) {
-      loadSceneByName(trans.scene, trans.tag || undefined, trans.type);
+      loadSceneByName(trans.scene, trans.tag || undefined, trans.type, trans.destTag);
       return;
     }
   }, [loadSceneByName, mutate, runEvent]);
@@ -5736,7 +5880,7 @@ const useSkillInfo = useCallback((name: string) => {
     if (door) {
       const near = scene.transitions.find((t) => dist(t.pos[0], t.pos[1], last.x, last.y) < 1.4);
       if (near) {
-        void loadSceneByName(near.scene, near.tag || undefined, near.type);
+        void loadSceneByName(near.scene, near.tag || undefined, near.type, near.destTag);
         return;
       }
       return;
@@ -6579,7 +6723,10 @@ const useSkillInfo = useCallback((name: string) => {
   const fieldEvents = (scene?.events ?? []).filter((e) => {
     if (!e.id || !eventVisible(e, s.flags, currentChapter)) return false;
     // 脚本以 SetActive(true, 0) 开头：进场景时 NPC 不在场上，由事件放出来再走位（徐州张飞就是这样）。
-    if (eventSpawnsOnTrigger(scene?.level, e.id) && !s.flags[e.id] && !s.eventPos[e.id]) return false;
+    const spawnedByChildActor = Object.entries(s.eventActors ?? {}).some(
+      ([k, actor]) => k.startsWith(`${e.id}#`) && actor.active === true,
+    );
+    if (eventSpawnsOnTrigger(scene?.level, e.id) && !s.flags[e.id] && !s.eventPos[e.id] && !spawnedByChildActor) return false;
     if (e.hideAfter && e.names.some((n) => n.name && s.party.some((m) => m.name === n.name))) return false;
     const k = `${e.id}:${e.pos[0]}:${e.pos[1]}`;
     if (seenEvents.has(k)) return false;
@@ -6815,6 +6962,54 @@ const useSkillInfo = useCallback((name: string) => {
                         preserveAspectRatio="xMidYMid meet"
                         className={styles.pixel}
                       />
+                    </g>
+                  );
+                }
+                const childVisuals = (eventChildrenFor(scene?.level, e.id)?.children ?? [])
+                  .map((child, index) => ({ child, index, visual: eventChildVisual(child, data) }))
+                  .filter((x) => x.visual);
+                if (childVisuals.length > 0) {
+                  const childRoot = eventChildrenFor(scene?.level, e.id)?.root ?? [0, 0];
+                  const rootNow = s.eventPos[e.id];
+                  const rootDx = rootNow ? rootNow[0] - childRoot[0] : 0;
+                  const rootDy = rootNow ? rootNow[1] - childRoot[1] : 0;
+                  const eventName = e.names[0]?.name?.trim() || npcNameFor(scene?.level, e.id, e.pos) || "";
+                  return (
+                    <g key={`${e.id}-${i}-children`}>
+                      {childVisuals.map(({ child, index: childIndex, visual }) => {
+                        const actor = s.eventActors?.[`${e.id}#${childIndex}`];
+                        const active = actor?.active ?? child.active;
+                        if (!active) return null;
+                        const px = actor?.x ?? child.pos[0] + rootDx;
+                        const py = actor?.y ?? child.pos[1] + rootDy;
+                        const cx = sx(px);
+                        const cy = sy(py);
+                        if (cx < -80 || cx > viewW + 80 || cy < -100 || cy > viewH + 80) return null;
+                        const cleanName = child.name.replace(/^NPC\([^)]*\)\s*/, "").trim();
+                        const role = e.names[Math.min(childIndex, Math.max(0, e.names.length - 1))];
+                        const pal: ModelPalette | null =
+                          data.palettes.get(cleanName)
+                          ?? data.palettes.get(role?.name?.trim() ?? "")
+                          ?? data.palettes.get(role?.profile ?? "")
+                          ?? data.palettes.get(eventName)
+                          ?? null;
+                        const dir = actor?.dir ?? ([0, -1] as [number, number]);
+                        const animFrame = frameForDir(dir, 0);
+                        const strip = visual!.strip;
+                        const sprite = visual!.sprite;
+                        if (!strip && !sprite) return null;
+                        return (
+                          <g key={`${e.id}-${childIndex}`}>
+                            <svg x={cx - WALK_CELL / 2} y={cy - WALK_FOOT} width={WALK_CELL} height={WALK_CELL} viewBox={`0 0 ${WALK_CELL} ${WALK_CELL}`} preserveAspectRatio="xMidYMid meet" overflow="hidden">
+                              {strip ? (
+                                <TintedSvgSprite src={strip} palette={pal} x={-animFrame * WALK_CELL} y={0} width={WALK_CELL * 8} height={WALK_CELL} className={styles.pixel} />
+                              ) : (
+                                <TintedSvgSprite src={sprite!} palette={pal} x={0} y={0} width={WALK_CELL} height={WALK_CELL} className={styles.pixel} />
+                              )}
+                            </svg>
+                          </g>
+                        );
+                      })}
                     </g>
                   );
                 }

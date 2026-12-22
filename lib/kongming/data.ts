@@ -1,5 +1,6 @@
 import attackFrameCounts from "./attack-frames.json";
 import battleSpriteData from "./battle-sprites.json";
+import eventChildData from "./event-children.json";
 import eventSpawnData from "./event-spawn.json";
 import npcMotionData from "./npc-motion.json";
 import npcNameData from "./npc-names.json";
@@ -265,7 +266,15 @@ export interface Scene {
   events: SceneEvent[];
   npcs: { pos: [number, number]; name: string; profile: string; model: string | null }[];
   transitions: { pos: [number, number]; type: number; scene: string; tag: string; destTag: number; when: number }[];
-  destinations: { pos: [number, number]; tag: string; destTag: number }[];
+  destinations: {
+    pos: [number, number];
+    tag: string;
+    destTag: number;
+    /** 原版 SceneTransitionDestination.direction（入场朝向）。 */
+    dir?: [number, number];
+    /** 原版 SceneTransitionDestination.isPermutation（队伍是否纵向排开）。 */
+    perm?: boolean;
+  }[];
   chests: { id: string; pos: [number, number]; money: number; items: { name: string; count: number }[]; show: boolean; refresh: boolean }[];
   start: [number, number] | null;
   previous: string;
@@ -603,6 +612,29 @@ export function eventSpawnsOnTrigger(
   if (level == null || !eventId) return false;
   const table = eventSpawnData as unknown as Record<string, string[]>;
   return (table[String(level)] ?? []).includes(String(eventId));
+}
+
+export interface EventChild {
+  pos: [number, number];
+  sprite: string;
+  name: string;
+  active: boolean;
+  kids?: number;
+}
+
+export interface EventChildSet {
+  root: [number, number];
+  children: EventChild[];
+}
+
+/** 原版 QuestEvent 根节点下的子 NPC（用于 MoveTo/SetActive/ChangeDirection 的 childIndex）。 */
+export function eventChildrenFor(
+  level: number | null | undefined,
+  eventId: string | null | undefined,
+): EventChildSet | null {
+  if (level == null || !eventId) return null;
+  const table = eventChildData as unknown as Record<string, Record<string, EventChildSet>>;
+  return table[String(level)]?.[String(eventId)] ?? null;
 }
 
 export interface ShopNpc {
