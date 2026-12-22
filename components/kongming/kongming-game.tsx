@@ -149,6 +149,7 @@ type PanelKind =
   | "skills"
   | "formations"
   | "souls"
+  | "codex"
   | "mall"
   | "save"
   | "load"
@@ -165,12 +166,13 @@ const ROOT_ITEMS: PanelKind[] = [
   "skills",
   "formations",
   "souls",
+  "codex",
   "mall",
   "story",
   "save",
   "settings",
 ];
-const ROOT_LABELS = ["部将", "武将", "队列", "装备", "物品", "谋略", "阵形", "元神", "商城", "剧情", "保存", "设置"];
+const ROOT_LABELS = ["部将", "武将", "队列", "装备", "物品", "谋略", "阵形", "元神", "图鉴", "商城", "剧情", "保存", "设置"];
 
 interface PanelState {
   kind: PanelKind;
@@ -499,6 +501,50 @@ function gachaPoolOf(d: GameData): string[] {
 
 function gachaRarityOfName(d: GameData, name: string): Rarity {
   return rarityOfStats(d.characters.get(name)?.stats);
+}
+
+/** 常驻武将图鉴条目：收集状态 + 原版基础属性 + 元神进度。 */
+interface CodexEntry {
+  name: string;
+  rarity: Rarity;
+  str: number;
+  ler: number;
+  spd: number;
+  star: number;
+  where: "party" | "reserve" | null;
+  soulCount: number;
+}
+
+const CODEX_RARITY_ORDER: Record<Rarity, number> = { Ultra: 0, SSR: 1, SR: 2, R: 3, A: 4, B: 5 };
+
+/** 图鉴按稀有度 → 原版武智和 → 姓名排序，所有常驻池武将都列出（含未拥有）。 */
+function codexEntriesOf(
+  d: GameData,
+  party: Member[],
+  reserve: Member[],
+  souls: Record<string, number>,
+): CodexEntry[] {
+  const ownedParty = new Map(party.map((m) => [m.name, m] as const));
+  const ownedReserve = new Map(reserve.map((m) => [m.name, m] as const));
+  return gachaPoolOf(d).map((name) => {
+    const st = d.characters.get(name)?.stats ?? [];
+    const active = ownedParty.get(name);
+    const backup = active ? undefined : ownedReserve.get(name);
+    const owned = active ?? backup;
+    return {
+      name,
+      rarity: gachaRarityOfName(d, name),
+      str: Number(st[4] ?? 0) || 0,
+      ler: Number(st[5] ?? 0) || 0,
+      spd: Number(st[6] ?? 0) || 0,
+      star: owned ? clampStar(owned.star ?? 1) : 0,
+      where: active ? "party" : backup ? "reserve" : null,
+      soulCount: Math.max(0, Number(souls[name] ?? 0) || 0),
+    } satisfies CodexEntry;
+  }).sort((a, b) =>
+    CODEX_RARITY_ORDER[a.rarity] - CODEX_RARITY_ORDER[b.rarity]
+    || (b.str + b.ler) - (a.str + a.ler)
+    || a.name.localeCompare(b.name, "zh"));
 }
 
 /** 元神抽取：按稀有度阶梯权重递减（Ultra 最低、B 最高），再从该稀有度池中随机一名。 */
@@ -5947,25 +5993,27 @@ const useSkillInfo = useCallback((name: string) => {
 
       if (p.kind === "generals") {
         if (key === "KeyK") { openPanel("root"); return; }
+        const owned = [...s.party, ...s.reserve];
         if (key === "KeyA" || key === "KeyD") {
           mutate((prev) => prev.panel ? {
             ...prev,
             panel: {
               ...prev.panel,
-              member: ((prev.panel.member ?? 0) + (key === "KeyA" ? prev.party.length - 1 : 1)) % Math.max(1, prev.party.length),
+              member: ((prev.panel.member ?? 0) + (key === "KeyA" ? Math.max(1, owned.length) - 1 : 1)) % Math.max(1, owned.length),
               cursor: 0,
             },
           } : prev);
           return;
         }
         if (key === "KeyJ") {
-          const m = s.party[p.member ?? 0];
-          if (m) appointAdviser(m);
+          const idx = clamp(p.member ?? 0, 0, Math.max(0, owned.length - 1));
+          if (idx < s.party.length) appointAdviser(owned[idx]);
+          else toast("待命武将需先在「武将」页上阵后才能任命军师");
           return;
         }
         if (key === "KeyL") {
-          const m = s.party[p.member ?? 0];
-          if (m) upgradeMemberStar(m.name);
+          const idx = clamp(p.member ?? 0, 0, Math.max(0, owned.length - 1));
+          if (owned[idx]) upgradeMemberStar(owned[idx].name);
           return;
         }
         return;
@@ -6028,6 +6076,22 @@ const useSkillInfo = useCallback((name: string) => {
         if (key === "KeyJ") {
           const e = entries[p.cursor];
           if (e) { if (e.owned) upgradeMemberStar(e.name); else synthesizeMember(e.name); }
+        }
+        return;
+      }
+      if (p.kind === "codex") {
+        if (key === "KeyK") { openPanel("root"); return; }
+        const entries = dataRef.current ? codexEntriesOf(dataRef.current, s.party, s.reserve, s.souls) : [];
+        const count = Math.max(1, entries.length);
+        if (key === "KeyW" || key === "KeyS") {
+          mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? count - 1 : 1)) % count } } : prev);
+        }
+        if (key === "KeyJ") {
+          const e = entries[clamp(p.cursor, 0, Math.max(0, entries.length - 1))];
+          if (e) {
+            if (e.where) upgradeMemberStar(e.name);
+            else synthesizeMember(e.name);
+          }
         }
         return;
       }
@@ -6433,6 +6497,7 @@ const useSkillInfo = useCallback((name: string) => {
     skills: "谋略",
     formations: "阵形",
     souls: "元神",
+    codex: "图鉴",
     mall: "商城",
     story: "剧情",
     save: "保存进度",
@@ -7211,10 +7276,13 @@ const useSkillInfo = useCallback((name: string) => {
               )}
 
               {panel.kind === "generals" && (() => {
-                const m = s.party[panel.member ?? 0];
+                const owned = [...s.party, ...s.reserve];
+                const current = clamp(panel.member ?? 0, 0, Math.max(0, owned.length - 1));
+                const m = owned[current];
                 if (!m) {
                   return <div className={styles.panelBody}><p className={styles.emptyText}>尚无武将</p></div>;
                 }
+                const inParty = s.party.some((x) => x.key === m.key);
                 const combat = memberCombatStats(m, s.level);
                 const skills = memberSkillsAtLevel(m, s.level);
                 const face = faceForProfile(m.profile);
@@ -7227,9 +7295,10 @@ const useSkillInfo = useCallback((name: string) => {
                   <div className={`${styles.panelBody} ${styles.generalBody}`} data-km-scroll="1">
                     <div className={styles.memberTabs}>
                       {s.party.map((member, i) => (
-                        <span key={member.key} className={(panel.member ?? 0) === i ? styles.tabOn : undefined}>{member.name}{starText(member.star)}{member.id === s.adviser ? "·军师" : ""}</span>
+                        <span key={member.key} className={inParty && (panel.member ?? 0) === i ? styles.tabOn : undefined}>{member.name}{starText(member.star)}{member.id === s.adviser ? "·军师" : ""}</span>
                       ))}
-                      <small>A/D 切换　J 任军师／卸任　L 升星（元神见军帐·元神页）</small>
+                      {!inParty && <span key={m.key} className={styles.tabOn}>待命·{m.name}{starText(m.star)}</span>}
+                      <small>A/D 切换（出战 + 待命 {owned.length}）　J 任军师／卸任（仅出战）　L 升星</small>
                     </div>
                     <div className={styles.moneyLine}>
                       军师 <b>{adviser ? `${adviser.name}　剩余 SP ${s.mp} / ${spMax}` : "未设置　J 任命"}</b>
@@ -7239,7 +7308,7 @@ const useSkillInfo = useCallback((name: string) => {
                         {face ? <img src={face} alt="" /> : <span>{m.name[0]}</span>}
                         <strong>{m.name} <small>{starText(m.star)}</small></strong>
                         <div className={styles.rarityBadge} data-rarity={rarity}>{rarity}</div>
-                        <em>Lv {m.level} · 兵 {m.hp}/{combat.maxHp}</em>
+                        <em>Lv {m.level} · 兵 {m.hp}/{combat.maxHp} · {inParty ? "出战" : "待命"}</em>
                         <button
                           type="button"
                           className={styles.soulButton}
@@ -7384,6 +7453,53 @@ const useSkillInfo = useCallback((name: string) => {
                       );
                     })}
                     <p className={styles.partyHint}>W/S 选择　J 升星／合成 1★　K 返回</p>
+                  </div>
+                );
+              })()}
+
+              {panel.kind === "codex" && (() => {
+                const entries = codexEntriesOf(data, s.party, s.reserve, s.souls);
+                const ownedCount = entries.filter((e) => e.where).length;
+                const byRarity = (["Ultra", "SSR", "SR", "R", "A", "B"] as Rarity[]).map((r) => {
+                  const all = entries.filter((e) => e.rarity === r);
+                  return `${r} ${all.filter((e) => e.where).length}/${all.length}`;
+                }).join(" · ");
+                return (
+                  <div className={styles.panelBody} data-km-scroll="1">
+                    <div className={styles.moneyLine}>
+                      常驻图鉴 <b>{ownedCount} / {entries.length}</b>
+                      <span className={styles.formationHint}>{byRarity}</span>
+                    </div>
+                    {entries.map((e, i) => {
+                      const action = e.where
+                        ? e.star >= MAX_STAR
+                          ? "已满星"
+                          : e.soulCount >= (STAR_UP_COST[e.star] ?? 0)
+                            ? `◆ J 升星 ${e.star}★→${e.star + 1}★（需 ${STAR_UP_COST[e.star]}）`
+                            : `升星需 ${STAR_UP_COST[e.star]} 元神（现有 ${e.soulCount}）`
+                        : e.soulCount >= SOUL_SYNTH_COST
+                          ? `◆ J 合成 1★（需 ${SOUL_SYNTH_COST}）`
+                          : `合成需 ${SOUL_SYNTH_COST} 元神（现有 ${e.soulCount}）`;
+                      return (
+                        <div
+                          key={e.name}
+                          data-km-cursor={panel.cursor === i ? "1" : undefined}
+                          className={`${styles.listRow} ${panel.cursor === i ? styles.rowOn : ""}`}
+                          onClick={() => {
+                            mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev);
+                            fireKey("KeyJ");
+                          }}
+                        >
+                          <span>
+                            {e.name}
+                            <i className={styles.rarityBadge} data-rarity={e.rarity}>{e.rarity}</i>
+                            {e.where ? `${e.where === "party" ? "出战" : "待命"} ${starText(e.star)}` : "未拥有"}
+                          </span>
+                          <span>武 {e.str} · 智 {e.ler} · 速 {e.spd}　元神 ×{e.soulCount}　{action}</span>
+                        </div>
+                      );
+                    })}
+                    <p className={styles.partyHint}>W/S 浏览全部 {entries.length} 名常驻武将　J 升星／10 元神合成 1★　K 返回</p>
                   </div>
                 );
               })()}
