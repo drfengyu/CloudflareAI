@@ -7,6 +7,8 @@ import npcPaletteData from "./npc-palette.json";
 import npcPositionData from "./npc-positions.json";
 import shopNpcData from "./shop-npcs.json";
 import { installCouponRoom, isCouponRoomLevel } from "./coupon-room";
+import { EXTRA_EQUIPMENT, extraEquipmentOfTier } from "./extra-equipment";
+import { equipmentTierOfPrice } from "./mall";
 import { patchMissingStoryEvents } from "./missing-events";
 import { patchSceneLinks } from "./scene-links";
 
@@ -319,6 +321,20 @@ export function loadGameData(): Promise<GameData> {
     // Later entries from sharedassets0 win (they contain the playable leader data).
     for (const c of content.characters) if (c.name) characters.set(c.name, c);
     const equipment = new Map(content.equipment.map((e) => [e.name, e]));
+    // 新增部位装备（护腕 / 战靴 / 佩饰）及其暴击、闪避加成。
+    content.equipment.push(...EXTRA_EQUIPMENT);
+    for (const e of EXTRA_EQUIPMENT) equipment.set(e.name, e);
+    // 各区域武器店按自身装备档位补入对应档位的新部位装备，形成区域递升。
+    for (const shop of content.shops) {
+      if (!/武器店$/.test(shop.name)) continue;
+      const prices = shop.items.map((n) => equipment.get(n)?.price ?? 0);
+      const maxPrice = Math.max(0, ...prices);
+      const tier = maxPrice > 0 ? equipmentTierOfPrice(maxPrice) : 2;
+      for (const type of [5, 6, 7]) {
+        const extra = extraEquipmentOfTier(type, tier);
+        if (extra && !shop.items.includes(extra.name)) shop.items.push(extra.name);
+      }
+    }
     const items = new Map(content.items.map((i) => [i.name, i]));
     const skills = new Map(content.skills.map((s) => [s.name, s]));
     const formations = new Map(content.formations.map((f) => [f.name, f]));

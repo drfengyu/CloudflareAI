@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
 import { auth } from "@/auth";
-import { db, d1Run } from "@/lib/db/d1-http";
-import { kongmingSaves } from "@/lib/db/schema";
+import { d1All, d1Run } from "@/lib/db/d1-http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,9 +13,11 @@ let ensureTablePromise: Promise<void> | null = null;
 /** 线上尚未手动执行迁移 030 时，首个云存档请求自动补建表（幂等，失败后下次重试）。 */
 function ensureKongmingSavesTable(): Promise<void> {
   if (!ensureTablePromise) {
+    // 不挂 user(id) 外键：线上 D1 的 user 表命名/迁移状态偶有差异，而外键并不是
+    // 云存档同步的必要条件；去掉后可避免建表报错导致整个同步接口 500。
     ensureTablePromise = d1Run(
       `CREATE TABLE IF NOT EXISTS kongming_save (
-        userId TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+        userId TEXT NOT NULL,
         slot INTEGER NOT NULL,
         payload TEXT NOT NULL,
         savedAt INTEGER NOT NULL,
@@ -60,11 +60,10 @@ export async function GET() {
 
   try {
     await ensureKongmingSavesTable();
-    const rows = await db
-      .select()
-      .from(kongmingSaves)
-      .where(eq(kongmingSaves.userId, userId))
-      .all();
+    const rows = await d1All<{ slot: number; payload: string }>(
+      "SELECT slot, payload FROM kongming_save WHERE userId = ? ORDER BY slot",
+      [userId],
+    );
     const slots: Record<string, unknown> = {};
     for (const row of rows) {
       try {
@@ -79,7 +78,10 @@ export async function GET() {
     return NextResponse.json({ slots });
   } catch (error) {
     console.error("[kongming] load cloud saves failed:", error);
-    return NextResponse.json({ error: "Failed to load cloud saves" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to load cloud saves", detail: error instanceof Error ? error.message : String(error) },
+      { status: 500 },
+    );
   }
 }
 
@@ -118,16 +120,23 @@ export async function PUT(request: Request) {
   const now = Date.now();
   try {
     await ensureKongmingSavesTable();
-    await db
-      .insert(kongmingSaves)
-      .values({ userId, slot, payload, savedAt, updatedAt: now })
-      .onConflictDoUpdate({
-        target: [kongmingSaves.userId, kongmingSaves.slot],
-        set: { payload, savedAt, updatedAt: now },
-      });
+    // 直接用原始写入拿 D1 meta.changes；drizzle sqlite-proxy 的 INSERT 会被
+    // 包装成只读查询路径，且拿不到写入回执，容易在 5 秒读超时后误报同步失败。
+    await d1Run(
+      `INSERT INTO kongming_save (userId, slot, payload, savedAt, updatedAt)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(userId, slot) DO UPDATE SET
+         payload = excluded.payload,
+         savedAt = excluded.savedAt,
+         updatedAt = excluded.updatedAt`,
+      [userId, slot, payload, savedAt, now],
+    );
     return NextResponse.json({ ok: true, slot, savedAt });
   } catch (error) {
     console.error("[kongming] save cloud save failed:", error);
-    return NextResponse.json({ error: "Failed to save cloud save" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to save cloud save", detail: error instanceof Error ? error.message : String(error) },
+      { status: 500 },
+    );
   }
 }

@@ -48,6 +48,7 @@ import {
   redeemKongmingGoldAction,
 } from "@/app/kongming/actions";
 import { KONGMING_MALL_OFFERS, equipmentTierOfPrice, weaponShopTierOf, type MallOffer } from "@/lib/kongming/mall";
+import { EQUIP_SLOT_COUNT, EQUIP_TYPE_LABELS, equipCrit, equipDodge, equipSummary } from "@/lib/kongming/extra-equipment";
 import type { ActivityCouponView } from "@/lib/activity/coupons";
 import { KongmingCouponPanel } from "./kongming-coupon-panel";
 import { gameAudio } from "@/lib/game/audio";
@@ -178,7 +179,7 @@ interface PanelState {
   kind: PanelKind;
   cursor: number;
   member?: number;
-  stage?: "member" | "item" | "target";
+  stage?: "member" | "item" | "target" | "transfer";
   /** 物品页选目标阶段：正在使用的道具名。 */
   item?: string | null;
   /** 面板底部提示（如商城兑换结果）。 */
@@ -217,6 +218,8 @@ interface BattleUnit {
   hitRate: number;
   critRate: number;
   critPower: number;
+  /** 闪避率（%）：抵消攻击方命中率，基础值 + 装备加成。 */
+  dodge?: number;
   /** 原版 `BattleCharacterData.enemySkills.formations` → `BattleCharacter.Formations`：敌方 AI 可摆的阵形。 */
   formations?: string[];
   /** 原版 `Character.Id`：优先攻击目标按这个匹配。 */
@@ -1836,7 +1839,7 @@ export default function KongmingGame({
 
   const equipmentStats = useCallback((m: Member) => {
     const d = dataRef.current;
-    const out = { atk: 0, def: 0, str: 0, ler: 0, spd: 0 };
+    const out = { atk: 0, def: 0, str: 0, ler: 0, spd: 0, crit: 0, dodge: 0 };
     if (!d) return out;
     for (const slot of Object.keys(m.equipment)) {
       const name = m.equipment[Number(slot)];
@@ -1847,6 +1850,8 @@ export default function KongmingGame({
       out.str += e.stats[4] ?? 0;
       out.ler += e.stats[5] ?? 0;
       out.spd += e.stats[6] ?? 0;
+      out.crit += equipCrit(e);
+      out.dodge += equipDodge(e);
     }
     return out;
   }, []);
@@ -1857,13 +1862,17 @@ export default function KongmingGame({
     const c = d?.characters.get(m.name);
     const eq = equipmentStats(m);
     const st = m.star ?? 1;
+    const baseSpd = c?.stats[6] ?? 50;
     return {
       maxHp: Math.max(1, scaleByStar(memberBaseHp(c, d, level) * HP_MULT, st)),
       atk: scaleByStar(c?.stats[2] ?? 0, st) + eq.atk,
       def: scaleByStar(c?.stats[3] ?? 0, st) + eq.def,
       str: scaleByStar(c?.stats[4] ?? 60, st) + eq.str,
       ler: scaleByStar(c?.stats[5] ?? 40, st) + eq.ler,
-      spd: scaleByStar(c?.stats[6] ?? 50, st) + eq.spd,
+      spd: scaleByStar(baseSpd, st) + eq.spd,
+      // 暴击率原版默认 10%；闪避基础值随速度成长（5 + 速度/30），装备另加。
+      crit: Math.round((c?.critRate ?? 10) + eq.crit),
+      dodge: Math.max(0, Math.round(5 + Math.floor(baseSpd / 30) + eq.dodge)),
     };
   }, [equipmentStats]);
 
@@ -1947,7 +1956,7 @@ export default function KongmingGame({
     let members: Member[] = party.map((m) => ({ ...m, equipment: { ...m.equipment }, bag: normalizeBag(m.bag) }));
     const targets = targetIds ? members.filter((m) => targetIds.has(m.id)) : onlyLeader ? members.slice(0, 1) : members;
     for (const m of targets) {
-      for (let slot = 0; slot <= 3; slot++) {
+      for (let slot = 0; slot < EQUIP_SLOT_COUNT; slot++) {
         if (m.equipment[slot]) continue;
         let found: { mi: number; si: number; name: string } | null = null;
         for (let mi = 0; mi < members.length && !found; mi++) {
@@ -2642,8 +2651,9 @@ export default function KongmingGame({
         defending: false,
         attackTimes: weapon?.attackCount ?? ((weaponType & 16) !== 0 ? 2 : 1),
         hitRate: 92,
-        critRate: c?.critRate ?? 10,
+        critRate: st.crit,
         critPower: c?.critPower ?? 1.2,
+        dodge: st.dodge,
         star: clampStar(m.star ?? 1),
       };
     });
@@ -2696,6 +2706,7 @@ export default function KongmingGame({
         hitRate: 92,
         critRate: c?.critRate ?? 10,
         critPower: c?.critPower ?? 1.2,
+        dodge: Math.max(0, Math.round(5 + Math.floor((c?.stats[6] ?? 30) / 30))),
         // 原版 `BattleCharacterData.cs:66`：EnemyFormations 优先取 enemySkills.formations，
         // 没有配表才退回 BattleCharacterData.formations。AI 的随机变阵就从这里挑。
         formations: (enemySkillSet?.formations ?? (real as { formations?: string[] } | null)?.formations ?? [])
@@ -3080,10 +3091,10 @@ export default function KongmingGame({
       for (let hitIndex = 0; hitIndex < attackTimes; hitIndex++) {
         if (finished || !target || target.hp <= 0) break;
         await playAttackFx(attacker, target);
-        const isMiss = Math.random() * 100 >= attacker.hitRate;
+        const isMiss = Math.random() * 100 >= Math.max(20, attacker.hitRate - (target.dodge ?? 0));
         if (isMiss) {
           gameAudio.play("miss");
-          addLog(`${attacker.name} 攻击 ${target.name}，失败`);
+          addLog(`${attacker.name} 攻击 ${target.name}，${(target.dodge ?? 0) > 0 ? `${target.name}闪避` : "失败"}`);
           await sleep(180 / Math.max(0.5, snapRef.current.speed));
           continue;
         }
@@ -3651,7 +3662,13 @@ export default function KongmingGame({
         previousLevel: s.previousLevel,
         chapter: s.chapter,
         chapterName: chapterName(s.chapter),
-        party: s.party.map((m) => ({ name: m.name, id: m.id, hp: m.hp, maxHp: m.maxHp, dead: m.dead, star: m.star ?? 1 })),
+        party: s.party.map((m) => ({
+          name: m.name, id: m.id, hp: m.hp, maxHp: m.maxHp, dead: m.dead, star: m.star ?? 1,
+          bag: m.bag, equipment: m.equipment, level: m.level,
+        })),
+        reserve: s.reserve.map((m) => ({ name: m.name, star: m.star ?? 1, bag: m.bag, equipment: m.equipment })),
+        money: s.money,
+        shopTier: s.shopTier,
         x: s.x,
         y: s.y,
         locked: locked.current,
@@ -3960,6 +3977,11 @@ export default function KongmingGame({
           case "MoveTo":
           case "MoveToAsync": {
             const positions = flattenArgs(args).filter((x) => Array.isArray(x)) as number[][];
+            // 冀州门卫 12153 有四个同 id 实例（两个把门、两个在门洞候位），第二个参数是
+            // 实例序号；网页端 eventPos 按 id 共享，若照搬会把所有门卫一起拖走。
+            // 12153_1 的静态候位门卫本来就在终点，跳过按序号的移动即可。
+            const hasNpcIndex = args.some((a, i) => i > 0 && typeof a === "number");
+            if (ev.id === "12153" && hasNpcIndex) return undefined;
             await moveCurrentEvent(positions);
             return undefined;
           }
@@ -4842,6 +4864,55 @@ const openShop = useCallback(async () => {
     });
   }, [currentData, mutate, toast]);
 
+  /** 卸下已装备的装备并放回该武将物品栏（8 格满则提示）。 */
+  const unequipItem = useCallback((slot: number, memberIndex?: number) => {
+    const s = snapRef.current;
+    const targetIdx = memberIndex ?? s.panel?.member ?? 0;
+    const t = s.party[targetIdx];
+    const name = t?.equipment?.[slot];
+    if (!t || !name) return;
+    const bag = normalizeBag(t.bag);
+    if (!bagHasRoom(bag, name)) { toast(`${t.name} 的物品栏已满，无法卸下${name}`); return; }
+    mutate((prev) => {
+      const m = prev.party[targetIdx];
+      if (!m || !m.equipment?.[slot]) return prev;
+      const nextBag = addToBag(normalizeBag(m.bag), name, 1).bag;
+      return {
+        ...prev,
+        party: prev.party.map((x, i) => i === targetIdx
+          ? { ...x, equipment: { ...x.equipment, [slot]: null }, bag: nextBag }
+          : x),
+      };
+    });
+    toast(`${t.name} 卸下了 ${name}`);
+  }, [mutate, toast]);
+
+  /** 把物品栏里的道具 / 未装备装备转交 1 个给另一名出战武将。 */
+  const transferItem = useCallback((name: string, fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx) { toast("不能转交给自己"); return; }
+    let msg: string | null = null;
+    mutate((prev) => {
+      const from = prev.party[fromIdx];
+      const to = prev.party[toIdx];
+      if (!from || !to) return prev;
+      if (countInBag(from.bag, name) <= 0) { msg = `${from.name} 没有 ${name}`; return prev; }
+      const toBag = normalizeBag(to.bag);
+      if (!bagHasRoom(toBag, name)) { msg = `${to.name} 的物品栏已满`; return prev; }
+      const removed = removeFromBag(from.bag, name, 1);
+      const added = addToBag(toBag, name, 1);
+      msg = `${from.name} 把 ${name} 转交给 ${to.name}`;
+      return {
+        ...prev,
+        party: prev.party.map((m, i) => {
+          if (i === fromIdx) return { ...m, bag: removed.bag };
+          if (i === toIdx) return { ...m, bag: added.bag };
+          return m;
+        }),
+      };
+    });
+    if (msg) toast(msg);
+  }, [mutate, toast]);
+
   /* ---------------------- 武将星级 / 元神 / 招募 ---------------------- */
 
 /** 升星：消耗该武将元神，1→2 20、2→3 50、3→4 120、4→5 250；每星在当前基础属性上 ×1.1（+10%）。 */
@@ -5337,6 +5408,10 @@ const useSkillInfo = useCallback((name: string) => {
     }
     const blockingNpc = scene.events.find((e) => {
       if (!e.id || e.when !== 2) return false;
+      // 冀州门卫（12153）会把城门通道整个堵死：即便玩家已经听过袁绍吩咐，
+      // 老存档缺 12152 旗标或演出没播完时也无法通过。门卫保留对话，但不做
+      // 硬阻挡，保证城门永远走得出去。
+      if (e.id === "12153") return false;
       // startHide 的 NPC 还没出现在脚本里，不能占住格子；徐州南门的陈登
       // 在第一章尚未登场，却会挡住唯一的出城通道。
       if (!eventVisible(e, s.flags, chapterName(s.chapter))) return false;
@@ -5369,7 +5444,17 @@ const useSkillInfo = useCallback((name: string) => {
     const duration = 180;
     const started = performance.now();
     await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      // 标签页被切到后台时 rAF 会暂停；加一个兜底计时器，避免 moving 永久为 true
+      // 导致角色再也走不动（表现就是走到某处后卡死）。
+      const fallback = window.setTimeout(done, duration + 350);
       const step = (now: number) => {
+        if (settled) return;
         const t = Math.min(1, (now - started) / duration);
         followPosRef.current = followTargets.map((target, i) => {
           const start = followStart[i] ?? target;
@@ -5385,7 +5470,10 @@ const useSkillInfo = useCallback((name: string) => {
           y: fromY + (ny - fromY) * t,
         }));
         if (t < 1) requestAnimationFrame(step);
-        else resolve();
+        else {
+          window.clearTimeout(fallback);
+          done();
+        }
       };
       requestAnimationFrame(step);
     });
@@ -5617,7 +5705,15 @@ const useSkillInfo = useCallback((name: string) => {
   const walkToCell = useCallback(async (gx: number, gy: number) => {
     const st = snapRef.current;
     if (!st.scene || !boxed()) return;
-    while (moving.current && boxed()) await new Promise((resolve) => setTimeout(resolve, 50));
+    const waitBegan = performance.now();
+    while (moving.current && boxed()) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // 极端情况下（动画回调丢失 / 标签页挂起）不让自动寻路死等。
+      if (performance.now() - waitBegan > 4000) {
+        moving.current = false;
+        break;
+      }
+    }
     if (!boxed()) return;
     const scene = st.scene;
     const path = findWalkPath(snapRef.current, scene, gx, gy);
@@ -6164,8 +6260,28 @@ const useSkillInfo = useCallback((name: string) => {
         }
         return;
       }
+      if (p.kind === "inventory" && p.stage === "transfer" && p.item) {
+        if (key === "KeyK") {
+          mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, stage: "member", item: null, cursor: 0, note: null } } : prev);
+          return;
+        }
+        const fromIdx = clamp(p.member ?? 0, 0, Math.max(0, s.party.length - 1));
+        const targets = s.party.map((_, i) => i).filter((i) => i !== fromIdx);
+        if (key === "KeyW" || key === "KeyS") {
+          mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? Math.max(1, targets.length) - 1 : 1)) % Math.max(1, targets.length) } } : prev);
+          return;
+        }
+        if (key === "KeyJ") {
+          const toIdx = targets[clamp(p.cursor, 0, Math.max(0, targets.length - 1))];
+          if (toIdx != null) {
+            transferItem(p.item, fromIdx, toIdx);
+            mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, stage: "member", item: null, cursor: 0 } } : prev);
+          }
+        }
+        return;
+      }
       if (p.kind === "inventory") {
-        // 每名武将单独的 8 格随身物品栏：A/D 切武将，W/S 选格子，J 对该武将使用。
+        // 每名武将单独的 8 格随身物品栏：A/D 切武将，W/S 选格子，J 对该武将使用，L 转交。
         const memberIdx = clamp(p.member ?? 0, 0, Math.max(0, s.party.length - 1));
         const bag = normalizeBag(s.party[memberIdx]?.bag);
         if (key === "KeyA" || key === "KeyD") {
@@ -6183,6 +6299,12 @@ const useSkillInfo = useCallback((name: string) => {
         if (key === "KeyJ") {
           const it = bag[p.cursor];
           if (it) beginInventoryItem(it.name, memberIdx);
+        }
+        if (key === "KeyL") {
+          const it = bag[p.cursor];
+          if (!it) return;
+          if (s.party.length < 2) { toast("只有一名武将，无法转交"); return; }
+          mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, stage: "transfer", item: it.name, cursor: 0, note: null } } : prev);
         }
         return;
       }
@@ -6209,10 +6331,20 @@ const useSkillInfo = useCallback((name: string) => {
           } : prev);
           return;
         }
+        const eqListCount = EQUIP_SLOT_COUNT + equipmentInv.length;
         if (key === "KeyW" || key === "KeyS") {
-          mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? Math.max(1, equipmentInv.length) - 1 : 1)) % Math.max(1, equipmentInv.length) } } : prev);
+          mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? Math.max(1, eqListCount) - 1 : 1)) % Math.max(1, eqListCount) } } : prev);
         }
-        if (key === "KeyJ") { const it = equipmentInv[p.cursor]; if (it) equipItem(it.name, clamp(p.member ?? 0, 0, Math.max(0, s.party.length - 1))); }
+        if (key === "KeyJ") {
+          const memberIdx = clamp(p.member ?? 0, 0, Math.max(0, s.party.length - 1));
+          if (p.cursor < EQUIP_SLOT_COUNT) {
+            // 光标在已装备栏：J 卸下放回物品栏。
+            if (eqTarget?.equipment[p.cursor]) unequipItem(p.cursor, memberIdx);
+          } else {
+            const it = equipmentInv[p.cursor - EQUIP_SLOT_COUNT];
+            if (it) equipItem(it.name, memberIdx);
+          }
+        }
         return;
       }
       if (p.kind === "skills") {
@@ -6282,7 +6414,7 @@ const useSkillInfo = useCallback((name: string) => {
       else if (key === "KeyJ") void interact();
       else if (key === "KeyK") openPanel("root");
     }
-  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, saveGame, sellShopItem, startNewGame, swapReserveWithParty, synthesizeMember, toast, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
+  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, saveGame, sellShopItem, startNewGame, swapReserveWithParty, synthesizeMember, toast, transferItem, unequipItem, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
 
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
@@ -7017,6 +7149,7 @@ const useSkillInfo = useCallback((name: string) => {
               const e = enemies[battle.cursor];
               const rows: [string, number][] = [
                 ["武", e.str], ["智", e.ler], ["速", e.spd], ["攻", e.atk], ["防", e.def], ["谋", e.mp],
+                ["暴", e.critRate], ["闪", e.dodge ?? 0],
               ];
               return (
                 <div className={styles.battleEnemyPage}>
@@ -7164,7 +7297,7 @@ const useSkillInfo = useCallback((name: string) => {
                       return (
                         <div key={m.key} data-km-cursor={battle.cursor === i ? "1" : undefined} className={battle.cursor === i ? styles.commandOn : undefined}>
                           <span className={battle.cursor === i ? styles.commandCursor : undefined} />{m.name} {starText(m.star)}
-                          <em>武 {mu?.str ?? "-"}　智 {mu?.ler ?? "-"}　兵 {mu?.hp ?? m.hp}</em>
+                          <em>武 {mu?.str ?? "-"}　智 {mu?.ler ?? "-"}　兵 {mu?.hp ?? m.hp}　暴 {mu?.critRate ?? "-"}%　闪 {mu?.dodge ?? "-"}%</em>
                         </div>
                       );
                     })}
@@ -7290,6 +7423,7 @@ const useSkillInfo = useCallback((name: string) => {
                 const rows: [string, number][] = [
                   ["武力", combat.str], ["智力", combat.ler], ["速度", combat.spd],
                   ["攻击", combat.atk], ["防御", combat.def], ["兵力", combat.maxHp],
+                  ["暴击", combat.crit], ["闪避", combat.dodge],
                 ];
                 return (
                   <div className={`${styles.panelBody} ${styles.generalBody}`} data-km-scroll="1">
@@ -7339,9 +7473,9 @@ const useSkillInfo = useCallback((name: string) => {
                       <section>
                         <h3>装备</h3>
                         <div className={styles.generalEquip}>
-                          {[0, 1, 2, 3].map((slot) => (
+                          {Array.from({ length: EQUIP_SLOT_COUNT }, (_, slot) => (
                             <div key={slot}>
-                              <span>{["武器", "防具", "护具", "盾牌"][slot]}</span>
+                              <span>{EQUIP_TYPE_LABELS[slot]}</span>
                               <b>{m.equipment[slot] ?? "—"}</b>
                             </div>
                           ))}
@@ -7611,6 +7745,39 @@ const useSkillInfo = useCallback((name: string) => {
                 const memberIdx = clamp(panel.member ?? 0, 0, Math.max(0, s.party.length - 1));
                 const m = s.party[memberIdx];
                 const bag = normalizeBag(m?.bag);
+                if (panel.stage === "transfer" && panel.item) {
+                  const targets = s.party.map((_, i) => i).filter((i) => i !== memberIdx);
+                  const cursor = clamp(panel.cursor, 0, Math.max(0, targets.length - 1));
+                  return (
+                    <div className={styles.panelBody} data-km-scroll="1">
+                      <div className={styles.invTitle}>
+                        {m?.name} 的「{panel.item}」· 选择接收武将（转交 1 个）
+                      </div>
+                      {targets.length === 0 && <p className={styles.emptyText}>没有其他武将可转交</p>}
+                      {targets.map((partyIdx, i) => {
+                        const t = s.party[partyIdx];
+                        if (!t) return null;
+                        return (
+                          <div
+                            key={t.key}
+                            data-km-cursor={cursor === i ? "1" : undefined}
+                            className={`${styles.partyRow} ${cursor === i ? styles.rowOn : ""}`}
+                            onClick={() => {
+                              mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev);
+                              fireKey("KeyJ");
+                            }}
+                          >
+                            <span>{partyIdx + 1}</span>
+                            <b>{t.name}{starText(t.star)}</b>
+                            <span>物品 {normalizeBag(t.bag).length}/{BAG_SIZE} 格</span>
+                            <span>{t.dead ? "阵亡" : "存活"}</span>
+                          </div>
+                        );
+                      })}
+                      <small>W/S 选择接收武将　J 确认转交　K 返回物品</small>
+                    </div>
+                  );
+                }
                 if (panel.stage === "target" && panel.item) {
                   const item = data.items.get(panel.item);
                   const kind = itemEffectKind(item);
@@ -7673,7 +7840,7 @@ const useSkillInfo = useCallback((name: string) => {
                           </div>
                         ))}
                         {bag.length === 0 && <p className={styles.emptyText}>该武将囊中空空</p>}
-                        <small>W/S 选择　J 使用（单品道具先选武将）　K 返回</small>
+                        <small>W/S 选择　J 使用（单品道具先选武将）　L 转交　K 返回</small>
                       </>
                     )}
                   </div>
@@ -7693,33 +7860,49 @@ const useSkillInfo = useCallback((name: string) => {
                     if (!m) return <p className={styles.emptyText}>尚无武将</p>;
                     return (
                       <>
-                        <div className={styles.equipSlots}>
-                          {[0, 1, 2, 3].map((slot) => {
-                            const name = m.equipment[slot];
-                            return (
-                              <div key={slot}>
-                                <span>{["武器", "防具", "护具", "盾牌"][slot]}</span>
-                                <b>{name ?? "—"}</b>
-                              </div>
-                            );
-                          })}
-                        </div>
+                        <div className={styles.invTitle}>已装备（选择后按 J 卸下）</div>
+                        {Array.from({ length: EQUIP_SLOT_COUNT }, (_, slot) => {
+                          const name = m.equipment[slot];
+                          const e = name ? data.equipment.get(name) : null;
+                          return (
+                            <div
+                              key={slot}
+                              data-km-cursor={panel.cursor === slot ? "1" : undefined}
+                              className={`${styles.listRow} ${panel.cursor === slot ? styles.rowOn : ""}`}
+                              onClick={() => {
+                                mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: slot } } : prev);
+                                fireKey("KeyJ");
+                              }}
+                            >
+                              <span>{EQUIP_TYPE_LABELS[slot]}</span>
+                              <b>{name ? `${name}${e ? `（${equipSummary(e)}）` : ""}` : "—"}</b>
+                              <span>{name ? "J 卸下" : ""}</span>
+                            </div>
+                          );
+                        })}
                         <p className={styles.formationHint}>可用武器：{weaponTypeNames(data.characters.get(m.name)?.weapon ?? 0)}</p>
-                        <div className={styles.invTitle}>可装备</div>
-                        {equipmentInv.map((it, i) => (
-                          <div
-                            key={it.name}
-                            data-km-cursor={panel.cursor === i ? "1" : undefined}
-                            className={`${styles.listRow} ${panel.cursor === i ? styles.rowOn : ""}`}
-                            onClick={() => {
-                              mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev);
-                              fireKey("KeyJ");
-                            }}
-                          >
-                            <span>{it.name}</span><span>× {it.count}</span>
-                          </div>
-                        ))}
+                        <div className={styles.invTitle}>可装备（J 装备）</div>
+                        {equipmentInv.map((it, i) => {
+                          const idx = EQUIP_SLOT_COUNT + i;
+                          const e = data.equipment.get(it.name);
+                          return (
+                            <div
+                              key={it.name}
+                              data-km-cursor={panel.cursor === idx ? "1" : undefined}
+                              className={`${styles.listRow} ${panel.cursor === idx ? styles.rowOn : ""}`}
+                              onClick={() => {
+                                mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: idx } } : prev);
+                                fireKey("KeyJ");
+                              }}
+                            >
+                              <span>{it.name}</span>
+                              <em>{e ? equipSummary(e) : ""}</em>
+                              <span>× {it.count}</span>
+                            </div>
+                          );
+                        })}
                         {equipmentInv.length === 0 && <p className={styles.emptyText}>没有可换装备</p>}
+                        <small>W/S 选择　J 装备 / 卸下　A/D 切换武将　K 返回</small>
                       </>
                     );
                   })()}
@@ -7834,7 +8017,7 @@ const useSkillInfo = useCallback((name: string) => {
                         fireKey("KeyJ");
                       }}
                     >
-                      <span>{it.name}</span><span>{it.price} 金</span>
+                      <span>{it.name}{data.equipment.get(it.name) ? `（${equipSummary(data.equipment.get(it.name))}）` : ""}</span><span>{it.price} 金</span>
                     </div>
                   )) : sellList.length > 0 ? sellList.map((entry, i) => (
                     <div

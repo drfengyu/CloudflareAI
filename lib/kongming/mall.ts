@@ -8,6 +8,8 @@
 
 export type MallOfferKind = "soul-random" | "item" | "equipment";
 
+import { EQUIP_TYPE_LABELS, equipSummary, EXTRA_EQUIPMENT } from "./extra-equipment";
+
 export interface MallOffer {
   id: string;
   /** 分类标签，用于列表分组显示。 */
@@ -183,6 +185,17 @@ export const KONGMING_MALL_OFFERS: MallOffer[] = [
     tickets: 20,
     desc: "武器 · 剑（原价 2000 金）",
   },
+  // 护腕 / 战靴 / 佩饰：按原价档位分区域递进，商城仅开放到已进入武器店档位 +1。
+  ...EXTRA_EQUIPMENT.map((e) => ({
+    id: `equip-${e.name}-1`,
+    category: "装备" as const,
+    kind: "equipment" as const,
+    label: `${e.name} ×1`,
+    target: e.name,
+    amount: 1,
+    tickets: Math.min(180, Math.max(1, Math.round(e.price / 100))),
+    desc: `${EQUIP_TYPE_LABELS[e.equipType] ?? "装备"} · ${equipSummary(e)}（原价 ${e.price} 金）`,
+  })),
 ];
 
 /** 装备档位按原价分档：100 / 300 / 800 / 2000 / 6000 / 10000 / 30000 / 60000 / 150000。 */
