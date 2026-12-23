@@ -29,6 +29,7 @@ import {
   type CharacterData,
   type Content,
   type EnemyStat,
+  type EnemySkillData,
   type EquipmentData,
   type EventChild,
   type FormationData,
@@ -362,6 +363,98 @@ function towerBonusForFloor(floor: number) {
   const dodge = Math.min(32, 3 + Math.floor(f * 0.3) + equipLevel);
   return { equipLevel, hpMul, atkMul, defMul, crit, dodge };
 }
+/** 千层塔敌方等级：第 1 层与当前队伍等级持平，之后每层 +1 级（封顶 99 级）。 */
+function towerEnemyLevel(playerLevel: number, floor: number) {
+  return Math.min(99, Math.max(1, Math.floor(playerLevel || 1) + Math.max(0, Math.floor(floor || 1) - 1)));
+}
+/** 千层塔按等级取基准兵力：对原版全部 hpLevel 成长曲线取平均（未乘 HP_MULT 与星级）。 */
+function towerLevelHpBase(d: GameData, level: number) {
+  const lv = Math.max(1, Math.floor(level));
+  let sum = 0;
+  let count = 0;
+  for (const h of d.hpLevels.values()) {
+    const deltas = h.deltas ?? [];
+    if (deltas.length === 0) continue;
+    const tens = Math.floor(lv / 10);
+    let hp = h.lv1 - deltas[0];
+    for (let i = 0; i < tens; i++) hp += 10 * (deltas[Math.min(i, deltas.length - 1)] ?? 0);
+    hp += (lv % 10) * (deltas[Math.min(tens, deltas.length - 1)] ?? 0);
+    sum += Math.max(0, hp);
+    count++;
+  }
+  return count > 0 ? sum / count : 120 + lv * 12;
+}
+/**
+ * 千层塔敌方按层数适配：以楼层换算出的等级成长曲线为基准，再按该武将在原版敌方表里的
+ * 相对定位（高兵力 / 高攻 / 高防）给 0.65~1.35 的个体修正，最后乘星级与层数加成。
+ * 这样低层不会直接搬用后期敌将的 9999 兵 / 250 攻防，高层仍随层数稳定变强。
+ */
+function towerEnemyAdaptedStats(
+  d: GameData,
+  c: CharacterData | undefined,
+  real: EnemyStat | null,
+  level: number,
+  star: number,
+  bonus: ReturnType<typeof towerBonusForFloor>,
+) {
+  const rawHp = real && real.maxHp > 0 ? real.maxHp : 600;
+  const hpFactor = clamp(rawHp / 1500, 0.65, 1.35);
+  const rawAtk = real && real.atk >= 0 ? real.atk : (c?.stats?.[4] ? Math.min(250, c.stats[4] * 0.6) : 20);
+  const rawDef = real && real.def >= 0 ? real.def : 15;
+  const atkFactor = clamp(rawAtk / 120, 0.7, 1.35);
+  const defFactor = clamp(rawDef / 100, 0.7, 1.35);
+  const hp = Math.max(
+    1,
+    Math.round(scaleByStar(towerLevelHpBase(d, level) * HP_MULT * hpFactor, star) * 0.55 * bonus.hpMul),
+  );
+  const atk = Math.max(1, Math.round(scaleByStar(5 + level * 1.15, star) * atkFactor * bonus.atkMul));
+  const def = Math.max(4, Math.round(scaleByStar(5 + level * 0.7, star) * defFactor * bonus.defMul));
+  return { hp, atk, def };
+}
+/**
+ * 千层塔谋略 / 阵形适配：智力 > 100 的敌将即使原版 `EnemySkills` 没有配表，
+ * 也从「我方等级 +5」以内的可习得池中补齐计策与阵形，并按智力给足谋略点。
+ */
+function towerCasterKit(
+  d: GameData,
+  c: CharacterData | undefined,
+  towerCap: { skills: string[]; formations: string[] } | null,
+  enemySkillSet: EnemySkillData | undefined,
+) {
+  const intel = Math.max(0, Number(c?.stats?.[5] ?? 0));
+  const learnedSkills = (towerCap?.skills ?? []).filter((n) => d.skills.has(n));
+  const learnedForms = (towerCap?.formations ?? []).filter((n) => d.formations.has(n));
+  const baseSkills = (enemySkillSet?.skills ?? []).filter((sk) => d.skills.has(sk) && (!towerCap || learnedSkills.includes(sk)));
+  const baseForms = (enemySkillSet?.formations ?? []).filter((f) => d.formations.has(f) && (!towerCap || learnedForms.includes(f)));
+  if (intel < 100) {
+    return { skills: baseSkills, formations: baseForms, mp: enemySkillSet?.maxMp ?? 0 };
+  }
+  const limit = intel >= 180 ? 5 : intel >= 130 ? 4 : 3;
+  const bestByProperty = new Map<number, SkillData>();
+  for (const name of learnedSkills) {
+    const sk = d.skills.get(name);
+    if (!sk) continue;
+    const prev = bestByProperty.get(sk.property);
+    if (!prev || sk.lv > prev.lv) bestByProperty.set(sk.property, sk);
+  }
+  const pickedSkills = [...baseSkills];
+  const ranked = [...bestByProperty.values()].sort((a, b) => b.lv - a.lv || b.cost - a.cost);
+  for (const sk of ranked) {
+    if (pickedSkills.length >= Math.max(limit, baseSkills.length)) break;
+    if (!pickedSkills.includes(sk.name)) pickedSkills.push(sk.name);
+  }
+  const pickedForms = [...baseForms];
+  const formSlots = intel >= 180 ? 3 : intel >= 130 ? 2 : 1;
+  const advanced = learnedForms
+    .filter((f) => f !== "散开阵")
+    .sort((a, b) => (d.formations.get(a)?.cost ?? 0) - (d.formations.get(b)?.cost ?? 0));
+  for (const f of advanced) {
+    if (pickedForms.length >= Math.max(formSlots + 1, baseForms.length)) break;
+    if (!pickedForms.includes(f)) pickedForms.push(f);
+  }
+  const mp = Math.max(enemySkillSet?.maxMp ?? 0, Math.min(255, 40 + Math.round((intel - 100) * 1.2)));
+  return { skills: pickedSkills, formations: pickedForms, mp };
+}
 const GENERIC_ENEMY_NAMES = new Set(["兵士", "山贼", "海贼", "贼兵", "黄巾兵", "黄巾军", "杂兵"]);
 /** 合并进「部将」模块的页签：详情 / 上下阵 / 队列顺序 / 元神 / 图鉴。 */
 const GENERAL_MODULE_KINDS: PanelKind[] = ["generals", "roster", "party", "equipment", "souls", "codex"];
@@ -444,6 +537,8 @@ interface BattleUnit {
   dodge?: number;
   /** 千层塔敌方标记：用于塔内敌将计策 / 阵形按我方等级限制等逻辑。 */
   towerFloor?: number;
+  /** 千层塔敌方等级（第 1 层与队伍等级持平，每层 +1，最高 99）。 */
+  level?: number;
   /** 原版 `BattleCharacterData.enemySkills.formations` → `BattleCharacter.Formations`：敌方 AI 可摆的阵形。 */
   formations?: string[];
   /** 原版 `Character.Id`：优先攻击目标按这个匹配。 */
@@ -2991,13 +3086,12 @@ export default function KongmingGame({
         star: clampStar(m.star ?? 1),
       };
     });
-    // 千层塔不搞自适应反推：敌将基础属性按原版正常公式（enemyStats × 兵力倍率 × 星级）结算；
-    // 只按层数叠加兵力 / 攻防 / 暴击 / 闪避加成，伤害公式保持正常。
+    // 千层塔按层数换算敌方等级（第 1 层与队伍等级持平，每层 +1，最高 99），
+    // 兵力 / 攻防由该等级成长曲线 × 武将个体修正 × 星级 × 层数加成得到，伤害公式保持正常。
     const towerBonus = towerFloor > 0 ? towerBonusForFloor(towerFloor) : null;
-    // 塔内计策与阵形限制在我方等级 +5 以内可习得的内容，纯武力敌将则没有计策。
+    const towerLevel = towerFloor > 0 ? towerEnemyLevel(s.level, towerFloor) : null;
+    // 塔内计策与阵形限制在我方等级 +5 以内可习得的内容；智力 >100 的敌将会从该池补齐谋略与阵形。
     const towerCap = towerFloor > 0 ? learnedAtLevel(d.content, s.level + 5) : null;
-    const towerSkillSet = towerCap ? new Set(towerCap.skills) : null;
-    const towerFormationSet = towerCap ? new Set(towerCap.formations) : null;
     const enemies: BattleUnit[] = configEnemies.map((name, index) => {
       const storyReal = battleStats?.[index] ?? null;
       // 千层塔没有 battleName，按姓名回查原版 enemyStats，补齐敌将攻防、模型、谋略点、计策与可摆阵形。
@@ -3016,26 +3110,42 @@ export default function KongmingGame({
         : 1 + Math.floor(Math.random() * ENEMY_MAX_STAR);
       // 原版敌方谋略不是从角色可学表里挑的：BattleCharacterData.enemySkills 指向
       // EnemySkills 资产（含该敌将的谋略点与火 / 水 / 木 / 回复计策）。没有配表的
-      // 杂兵才退回角色自身可学计策里等级最低的几手。
+      // 杂兵才退回角色自身可学计策里等级最低的几手；千层塔智力 >100 的敌将统一走适配。
       const enemySkillSet = real?.enemySkills ? d.enemySkills.get(real.enemySkills) : undefined;
-      const skillNames = enemySkillSet
-        ? enemySkillSet.skills.filter((sk) => d.skills.has(sk) && (!towerSkillSet || towerSkillSet.has(sk)))
-        : (towerFloor > 0 ? [] : (c?.skills ?? []).filter((sk) => (d.skills.get(sk)?.lv ?? 99) <= 3).slice(0, 4));
+      let skillNames: string[];
+      let enemyForms: string[];
+      let enemyMp: number;
+      if (towerFloor > 0) {
+        const kit = towerCasterKit(d, c, towerCap, enemySkillSet);
+        skillNames = kit.skills;
+        enemyForms = kit.formations;
+        enemyMp = skillNames.length > 0 ? kit.mp : 0;
+      } else {
+        skillNames = enemySkillSet
+          ? enemySkillSet.skills.filter((sk) => d.skills.has(sk))
+          : (c?.skills ?? []).filter((sk) => (d.skills.get(sk)?.lv ?? 99) <= 3).slice(0, 4);
+        enemyForms = (enemySkillSet?.formations ?? (real as { formations?: string[] } | null)?.formations ?? [])
+          .filter((f) => d.formations.has(f));
+        enemyMp = skillNames.length > 0 ? (enemySkillSet?.maxMp ?? (c?.stats[1] ?? 0)) : 0;
+      }
       const str = scaleByStar(c?.stats[4] ?? ch?.str ?? 55, star);
       const ler = scaleByStar(c?.stats[5] ?? ch?.ler ?? 30, star);
       const spd = scaleByStar(c?.stats[6] ?? ch?.spd ?? 30, star);
-      // 剧情 / 野外 / 千层塔统一沿用原版 enemyStats 或章节兜底：兵力先 ×10 再乘星级，攻防同样只乘星级。
-      // 千层塔在此正常结果上再叠加层数加成（hpMul / atkMul / defMul），不改伤害计算公式。
+      // 剧情 / 野外沿用原版 enemyStats 或章节兜底：兵力先 ×10 再乘星级，攻防只乘星级。
+      // 千层塔改用 towerEnemyAdaptedStats：按敌方等级 + 武将个体定位计算后再叠层数加成。
+      const towerStats = towerBonus && towerLevel ? towerEnemyAdaptedStats(d, c, real, towerLevel, star, towerBonus) : null;
       const baseHp = real && real.maxHp >= 0 ? real.maxHp : (real ? chapterHp : Math.max(chapterHp, hpFor(c, d.hpLevels, s.level)));
-      const maxHp = Math.max(1, Math.round(scaleByStar(baseHp * HP_MULT, star) * (towerBonus?.hpMul ?? 1)));
+      const maxHp = towerStats
+        ? towerStats.hp
+        : Math.max(1, Math.round(scaleByStar(baseHp * HP_MULT, star)));
       const baseAtk = Math.round(scaleByStar(real && real.atk >= 0 ? real.atk : (c?.stats[2] || ch?.attack || 15), star));
-      const atkVal = Math.max(1, Math.round(baseAtk * (towerBonus?.atkMul ?? 1)));
+      const atkVal = towerStats ? towerStats.atk : Math.max(1, Math.round(baseAtk));
       const baseDef = Math.round(scaleByStar(real && real.def >= 0 ? real.def : (c?.stats[3] || ch?.defense || 10), star));
-      const defVal = Math.max(4, Math.round(baseDef * (towerBonus?.defMul ?? 1)));
+      const defVal = towerStats ? towerStats.def : Math.max(4, Math.round(baseDef));
       return {
         key: `e${index}`,
         side: "enemy",
-        name: real?.name && towerFloor <= 0 ? real.name : (cleanEnemyGeneralName(real?.name ?? name) || "兵士"),
+        name: towerFloor > 0 ? (c?.name ?? characterName ?? name ?? "兵士") : (real?.name ?? cleanEnemyGeneralName(name) ?? "兵士"),
         profile: c?.profile ?? characterName,
         model: real?.model ?? c?.modelTexture ?? null,
         star,
@@ -3046,7 +3156,7 @@ export default function KongmingGame({
         spd,
         atk: atkVal,
         def: defVal,
-        mp: skillNames.length > 0 ? (enemySkillSet?.maxMp ?? (c?.stats[1] ?? 0)) : 0,
+        mp: enemyMp,
         weaponBits: c?.weapon ?? 0,
         terrainBits: c?.terrain ?? 0,
         skills: skillNames,
@@ -3057,10 +3167,10 @@ export default function KongmingGame({
         critPower: c?.critPower ?? 1.2,
         dodge: Math.min(50, Math.max(0, Math.round(5 + Math.floor((c?.stats[6] ?? 30) / 30) + (towerBonus?.dodge ?? 0)))),
         towerFloor: towerFloor > 0 ? towerFloor : undefined,
+        level: towerLevel ?? undefined,
         // 原版 `BattleCharacterData.cs:66`：EnemyFormations 优先取 enemySkills.formations，
-        // 没有配表才退回 BattleCharacterData.formations。AI 的随机变阵就从这里挑；塔内限制为我方等级 +5 以内可习得阵形。
-        formations: (enemySkillSet?.formations ?? (real as { formations?: string[] } | null)?.formations ?? [])
-          .filter((f) => d.formations.has(f) && (!towerFormationSet || towerFormationSet.has(f))),
+        // 没有配表才退回 BattleCharacterData.formations。AI 的随机变阵就从这里挑。
+        formations: enemyForms,
         // 原版 `BattleCharacterData.ConvertToCharacter`：EnemyPriorityAttackTargets = attackTargets 的 CharacterData.id。
         priorityTargets: (real?.attackTargets ?? []).map((t) => t.id).filter((id) => Number.isFinite(id)),
       };
@@ -7970,9 +8080,9 @@ const useSkillInfo = useCallback((name: string) => {
               return (
                 <div className={styles.battleEnemyPage}>
                   <div className={styles.enemyPortrait}>
-                    {faceForProfile(e.profile) ? <img src={faceForProfile(e.profile)!} alt="" /> : <span>{e.name[0]}</span>}
-                    <strong>{e.name} <small>{starText(e.star)}</small></strong>
+                    {faceForProfile(e.profile) ? <img src={faceForProfile(e.profile)!} alt="" /> : <span>{(e.name ?? "敌")[0]}</span>}
                   </div>
+                  <strong className={styles.enemyName}>{e.name || "敌将"} <small>{starText(e.star)}</small></strong>
                   <div className={styles.enemyStats}>
                     {rows.map(([label, value]) => (
                       <div key={label}>
@@ -7983,10 +8093,12 @@ const useSkillInfo = useCallback((name: string) => {
                     ))}
                   </div>
                   <div className={styles.enemyMeta}>
-                    <span>兵 <b>{e.hp}</b></span>
+                    {e.level ? <span>等级 <b>Lv.{e.level}</b></span> : null}
+                    <span>兵力 <b>{e.hp}</b></span>
                     <span>星级 <b>{starText(e.star)}</b></span>
                     <span>武器 <b>{weaponTypeNames(e.weaponBits)}</b></span>
                     <span>地形 <b>{terrainTypeNames(e.terrainBits)}</b></span>
+                    <span>阵形 <b>{e.formations && e.formations.length > 0 ? e.formations.join(" / ") : "散开阵"}</b></span>
                   </div>
                   <section className={styles.enemySkillPanel}>
                     <h3>谋略</h3>
@@ -8419,6 +8531,7 @@ const useSkillInfo = useCallback((name: string) => {
                 const floor = towerFloorInSeason(s, season.id);
                 const best = towerBestInSeason(s, season.id);
                 const bonus = towerBonusForFloor(floor);
+                const enemyLevel = towerEnemyLevel(s.level, floor);
                 const lineup = data ? towerLineupForFloor(data, floor) : [];
                 const soulFloor = Math.ceil(floor / 10) * 10;
                 const soulName = data ? towerStorySoulForFloor(data, soulFloor) : null;
@@ -8440,7 +8553,7 @@ const useSkillInfo = useCallback((name: string) => {
                       </div>
                     </div>
                     <div className={styles.towerSection}>
-                      <h4>本层敌方阵容 <small>全员 {ENEMY_MAX_STAR}★ · 按原版正常属性与公式出战</small></h4>
+                      <h4>本层敌方阵容 <small>全员 {ENEMY_MAX_STAR}★ · 当前 Lv.{enemyLevel} · 按层数适配等级与属性</small></h4>
                       <div className={styles.towerLineup}>
                         {lineup.map((name, i) => {
                           const c = data?.characters.get(name);
@@ -8450,7 +8563,7 @@ const useSkillInfo = useCallback((name: string) => {
                             <div key={`${name}-${i}`} className={styles.towerEnemy}>
                               {face ? <img src={face} alt="" /> : <span>{name[0]}</span>}
                               <b>{name}</b>
-                              <em>{starText(ENEMY_MAX_STAR)}</em>
+                              <em>{starText(ENEMY_MAX_STAR)} · Lv.{enemyLevel}</em>
                               <i className={styles.rarityBadge} data-rarity={rarity}>{rarity}</i>
                             </div>
                           );
@@ -8460,6 +8573,7 @@ const useSkillInfo = useCallback((name: string) => {
                     <div className={styles.towerSection}>
                       <h4>本层敌方加成 <small>随层数递升 · 伤害公式仍按正常计算</small></h4>
                       <div className={styles.towerBonusGrid}>
+                        <span>敌方等级 <b>Lv.{enemyLevel}</b></span>
                         <span>装备等级 <b>Lv {bonus.equipLevel}</b></span>
                         <span>兵力 <b>×{bonus.hpMul.toFixed(2)}</b></span>
                         <span>攻击 <b>×{bonus.atkMul.toFixed(2)}</b></span>
@@ -8471,8 +8585,9 @@ const useSkillInfo = useCallback((name: string) => {
                     <div className={styles.towerSection}>
                       <h4>敌方规则 <small>千层塔不搞特殊化</small></h4>
                       <div className={styles.towerBonusGrid}>
-                        <span>基础属性 <b>原版公式 ×星级 ×层数加成</b></span>
+                        <span>基础属性 <b>等级成长 ×武将定位 ×星级 ×层数</b></span>
                         <span>可用计策 / 阵形 <b>我方等级 +5 以内</b></span>
+                        <span>智力 100 以上敌将 <b>适配谋略与阵形</b></span>
                         <span>纯武力敌将 <b>无谋略</b></span>
                       </div>
                     </div>

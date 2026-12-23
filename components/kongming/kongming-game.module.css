@@ -776,12 +776,28 @@
   font-size: 6cqh;
 }
 
-.enemyPortrait strong {
-  margin-top: 6%;
-  font-size: 4.6cqh;
-  font-weight: 500;
-  letter-spacing: 0.18em;
+.enemyName {
+  position: absolute;
+  left: 5.5%;
+  top: 34.4%;
+  width: 18%;
+  z-index: 2;
+  color: #fff;
+  font-size: 3.6cqh;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  text-align: center;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+}
+
+.enemyName small {
+  font-size: 0.78em;
+  color: #f0b25e;
+  margin-left: 0.2em;
 }
 
 .enemyStats {
@@ -4156,7 +4172,7 @@
 .battleEnemyPage .enemyStats span { width: 2.15em; flex: 0 0 auto; font-size: 0.94em; }
 .battleEnemyPage .enemyStats i { min-width: 1.4em; height: 1.9cqh; }
 .battleEnemyPage .enemyMeta { top: 36%; width: 32%; gap: 0.35em 0.8em; font-size: 3.45cqh; line-height: 1.35; }
-.battleEnemyPage .enemyPortrait strong { font-size: 3.7cqh; letter-spacing: 0.08em; max-width: 100%; text-align: center; overflow: hidden; text-overflow: ellipsis; }
+.battleEnemyPage .enemyName { top: 34.2%; font-size: 3.45cqh; }
 .battleEnemyPage .enemySkillPanel { top: 10%; height: 68%; }
 
 /* 召唤（常驻招募）面板 */
