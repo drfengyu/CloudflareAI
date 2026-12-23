@@ -3219,3 +3219,444 @@
 
 
 
+
+/* ------------------------------------------------------------------ */
+/* UI polish: dialogue / panels / shop / story                         */
+/* ------------------------------------------------------------------ */
+
+.panelLayer {
+  padding: 2.5%;
+  background:
+    radial-gradient(ellipse at 50% 28%, rgba(24, 31, 23, 0.58), rgba(0, 0, 0, 0.84) 72%);
+  backdrop-filter: blur(3px);
+  animation: kmOverlayIn 0.16s ease-out;
+}
+
+@keyframes kmOverlayIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.panel,
+.shopBox {
+  position: relative;
+  border-radius: 6px;
+  border: 1px solid rgba(214, 184, 112, 0.62);
+  background:
+    radial-gradient(120% 80% at 50% 0%, rgba(118, 88, 40, 0.16), transparent 58%),
+    linear-gradient(155deg, rgba(29, 34, 27, 0.995), rgba(8, 11, 9, 0.999));
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.9),
+    0 26px 80px rgba(0, 0, 0, 0.78),
+    inset 0 0 0 1px rgba(255, 233, 180, 0.06),
+    inset 0 0 46px rgba(0, 0, 0, 0.42);
+}
+
+.panel::before,
+.shopBox::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border: 1px solid rgba(214, 184, 112, 0.16);
+  border-radius: 3px;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.panelHead {
+  position: relative;
+  z-index: 5;
+  padding: 0.85em 1.35em 0.7em;
+  border-bottom: 1px solid rgba(214, 184, 112, 0.34);
+  background:
+    linear-gradient(90deg, rgba(126, 40, 31, 0.44), rgba(126, 40, 31, 0.12) 42%, rgba(0, 0, 0, 0.08));
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.55);
+}
+
+.panelHead h2 {
+  color: #f7e6c1;
+  font-weight: 700;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.85);
+}
+
+.panelHead h2::before {
+  content: "◆";
+  display: inline-block;
+  margin-right: 0.42em;
+  color: #d4523d;
+  font-size: 0.52em;
+  vertical-align: 0.32em;
+  text-shadow: 0 0 8px rgba(212, 82, 61, 0.45);
+}
+
+.panelHead span {
+  color: #d4c59f;
+  font-weight: 500;
+}
+
+.panelBody {
+  position: relative;
+  z-index: 2;
+  padding: 0.95em 1.25em 1.05em;
+  background: rgba(0, 0, 0, 0.12);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(184, 146, 78, 0.7) rgba(0, 0, 0, 0.28);
+}
+
+.panelBody::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.panelBody::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.panelBody::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #9d7133, #5d3c18);
+  border: 1px solid rgba(230, 202, 138, 0.35);
+  border-radius: 6px;
+}
+
+.panelFoot {
+  position: relative;
+  z-index: 5;
+  padding: 0.75em 1.35em;
+  color: #b8ac8e;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.48));
+  border-top: 1px solid rgba(214, 184, 112, 0.24);
+}
+
+.rootMenu {
+  padding: 1.05em 1.9em 1.35em;
+  gap: 0.4em;
+}
+
+.rootMenu li {
+  border-radius: 3px;
+  padding: 0.38em 0.55em;
+  transition: background 0.12s, color 0.12s, transform 0.12s;
+}
+
+.rootMenu li:hover {
+  color: #f3e2bd;
+  background: rgba(143, 42, 31, 0.16);
+}
+
+.rootMenu .menuOn {
+  border-left: 2px solid #cf4e3a;
+  border-radius: 2px;
+}
+
+.partyRow,
+.listRow,
+.saveRow,
+.settingRow {
+  border-bottom: 1px solid rgba(214, 184, 112, 0.14);
+  color: #d3c9af;
+}
+
+.listRow {
+  cursor: pointer;
+  padding: 0.72em 0.95em;
+  border-left: 2px solid transparent;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.listRow:hover {
+  color: #f5e5c2;
+  background: rgba(143, 42, 31, 0.16);
+}
+
+.rowOn {
+  border-left: 2px solid #d55741;
+  background: linear-gradient(90deg, rgba(158, 47, 35, 0.48), rgba(143, 42, 31, 0.08) 72%, transparent);
+  color: #ffefc9;
+}
+
+.emptyText {
+  color: #b7ad95;
+}
+
+/* Shop / trade window */
+.shopBox {
+  width: min(58%, 760px);
+  max-height: 80%;
+}
+
+.couponBox {
+  width: min(820px, 90%);
+  max-height: 86%;
+}
+
+.shopBox .panelBody {
+  min-height: 8.5em;
+  padding: 0.85em 1.15em 1em;
+}
+
+.memberTabs {
+  position: relative;
+  z-index: 4;
+  margin: 0;
+  padding: 0.68em 1.2em;
+  gap: 0.55em 0.8em;
+  border-bottom: 1px solid rgba(214, 184, 112, 0.2);
+  background: rgba(0, 0, 0, 0.24);
+  color: #b9ae94;
+}
+
+.memberTabs span {
+  padding: 0.32em 0.85em;
+  border-radius: 3px;
+  border: 1px solid rgba(190, 162, 104, 0.28);
+  background: rgba(12, 15, 12, 0.65);
+  cursor: pointer;
+  transition: color 0.12s, border-color 0.12s, background 0.12s;
+}
+
+.memberTabs span:hover {
+  color: #f5e5c2;
+  border-color: rgba(214, 170, 92, 0.65);
+}
+
+.memberTabs .tabOn {
+  color: #fff0cb;
+  border-color: rgba(214, 170, 92, 0.8);
+  background: linear-gradient(180deg, rgba(138, 48, 36, 0.72), rgba(74, 28, 22, 0.65));
+  box-shadow: 0 1px 0 rgba(255, 220, 160, 0.18) inset;
+}
+
+.memberTabs small {
+  color: #a99e84;
+}
+
+.shopBox .listRow {
+  margin: 0.18em 0;
+  border: 1px solid rgba(196, 168, 112, 0.14);
+  background: rgba(16, 20, 15, 0.58);
+}
+
+.shopBox .listRow:hover {
+  border-color: rgba(213, 87, 65, 0.45);
+}
+
+.shopBox .listRow.rowOn {
+  border-color: rgba(213, 87, 65, 0.65);
+}
+
+.shopBox .listRow span:last-child {
+  color: #f0d288;
+  font-weight: 600;
+}
+
+.couponColumns {
+  padding: 0.9em 1em 1em;
+  background: rgba(0, 0, 0, 0.15);
+}
+
+.couponColumn {
+  padding: 0.55em;
+  border-radius: 4px;
+}
+
+.couponColumnOn {
+  border-color: rgba(198, 77, 58, 0.5);
+  background: rgba(143, 42, 31, 0.12);
+  box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.25);
+}
+
+.couponOffer {
+  border-radius: 3px;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+
+.vendorButton {
+  border-radius: 3px;
+  transition: filter 0.12s, border-color 0.12s;
+}
+
+.vendorButton:hover:not(:disabled) {
+  filter: brightness(1.16);
+}
+
+/* Dialogue: always keep a dark readable backing even if border-image is slow */
+.dialogueLayer {
+  left: 13.5%;
+  right: 1.8%;
+  bottom: 1.6%;
+  min-height: 23%;
+  max-height: 44%;
+  filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.5));
+}
+
+.dialogueBox {
+  border: 2px solid rgba(214, 184, 112, 0.55);
+  border-image-source: url("/game-assets/kongming/ui/DialogueBox.png");
+  border-image-slice: 11 fill;
+  border-image-width: 6px;
+  border-image-repeat: stretch;
+  background:
+    linear-gradient(180deg, rgba(24, 27, 28, 0.975), rgba(8, 10, 11, 0.985));
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.9),
+    0 14px 40px rgba(0, 0, 0, 0.62),
+    inset 0 0 0 1px rgba(255, 236, 190, 0.08),
+    inset 0 0 40px rgba(0, 0, 0, 0.5);
+}
+
+.dialogueBox::after {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border: 1px solid rgba(214, 184, 112, 0.16);
+  pointer-events: none;
+}
+
+.dialoguePortrait {
+  border: 2px solid rgba(214, 184, 112, 0.55);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.62);
+}
+
+.dialogueName {
+  left: 15.4%;
+  top: 4.2%;
+  padding: 0.16em 0.58em 0.2em;
+  border: 1px solid rgba(214, 184, 112, 0.48);
+  border-radius: 2px;
+  background: linear-gradient(90deg, rgba(86, 30, 24, 0.9), rgba(28, 22, 16, 0.86));
+  color: #ffe8bb;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-shadow: 0 1px 2px #000;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.dialogueLayer:has(.noPortrait) .dialogueName {
+  left: 4%;
+}
+
+.dialogueTextBox {
+  left: 15.4%;
+  right: 2.6%;
+  top: 15%;
+  bottom: 9%;
+  padding: 0.15em 0.55em;
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.1) 68%, transparent);
+}
+
+.dialogueTextBox.noPortrait {
+  left: 4%;
+}
+
+.dialogueText {
+  color: #fff9e8;
+  font-weight: 600;
+  line-height: 1.5;
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.98),
+    0 0 6px rgba(0, 0, 0, 0.92),
+    0 0 2px rgba(0, 0, 0, 0.95);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(184, 146, 78, 0.65) transparent;
+}
+
+.dialogueNext {
+  filter: drop-shadow(0 1px 2px #000);
+}
+
+.choices {
+  gap: 1.1em;
+  margin-top: 0.22em;
+  color: #e8dfc8;
+}
+
+.choices span {
+  padding: 0.12em 0.55em;
+  border: 1px solid rgba(214, 184, 112, 0.34);
+  border-radius: 3px;
+  background: rgba(8, 10, 10, 0.65);
+  cursor: pointer;
+}
+
+.choices span:hover,
+.choices .choiceOn {
+  color: #ffe6ad;
+  border-color: rgba(224, 170, 88, 0.85);
+  background: rgba(112, 42, 30, 0.55);
+}
+
+/* Story / prologue window */
+.storyScreen {
+  color: #f6edd9;
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(42, 52, 44, 0.34), rgba(0, 0, 0, 0.96) 72%),
+    #000;
+}
+
+.storyScreen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at center, transparent 48%, rgba(0, 0, 0, 0.62) 100%);
+  box-shadow: inset 0 0 90px rgba(0, 0, 0, 0.7);
+}
+
+.storyViewport {
+  z-index: 3;
+}
+
+.storyPage {
+  padding: 5.5% 10% 4%;
+  gap: 2vh;
+}
+
+.storyText {
+  color: #f7eedc;
+  font-weight: 600;
+  text-shadow:
+    0 2px 5px rgba(0, 0, 0, 0.98),
+    0 0 12px rgba(0, 0, 0, 0.72);
+}
+
+.storyImage {
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.65));
+}
+
+/* Battle dialog / outcome readability */
+.battleDialogBox {
+  background: linear-gradient(180deg, #0b0e12, #05070a);
+  border: 2px solid #ead9ae;
+  border-radius: 3px;
+  box-shadow:
+    0 0 0 1px #000,
+    inset 0 0 0 1px rgba(222, 192, 122, 0.28),
+    0 10px 30px rgba(0, 0, 0, 0.6);
+  color: #fff7e3;
+  text-shadow: 0 1px 2px #000;
+}
+
+.battleIntroText {
+  color: #fff7e3;
+  font-weight: 600;
+  text-shadow: 0 1px 2px #000, 0 0 6px rgba(0, 0, 0, 0.85);
+}
+
+.battleOutcomePanel {
+  border-color: #ead9ae;
+  border-radius: 3px;
+  color: #fff7e3;
+}
+
+.toast {
+  color: #f6e8c6;
+  border-color: rgba(214, 184, 112, 0.55);
+  border-radius: 3px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+.storyScreen { position: relative; }
+

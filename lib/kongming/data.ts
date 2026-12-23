@@ -239,6 +239,8 @@ export interface SceneEvent {
   id: string;
   when: number;
   pos: [number, number];
+  /** 原版 `QuestEvent.gateway`（TransitionEntrance 入口对象）的世界坐标。 */
+  gateway?: [number, number];
   go: number;
   params: number[];
   names: { name: string; profile: string }[];

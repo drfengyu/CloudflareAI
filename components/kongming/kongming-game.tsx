@@ -2448,9 +2448,12 @@ export default function KongmingGame({
     const events = scene.events.filter((e) => {
       if (!e.id) return false;
       if (e.when !== 0 && e.when !== 5) return false;
-      // Auto 事件进场景即触发；TransitionEntrance(5) 只在该入口点上触发，
-      // 否则同场景里别的城门/洞口剧情会被提前吞掉（如徐州曹操战的 11013）。
-      if (e.when === 5 && dist(e.pos[0], e.pos[1], spawn.x, spawn.y) > 1.6) return false;
+      // Auto 事件进场景即触发；TransitionEntrance(5) 只在其原版 gateway 入口对象上触发，
+      // 入口对象位置可能与事件摆放位置不同（如荆州村子·二 13003 入口 (-2,-16)、何仪站位 (-2,-11)）。
+      if (e.when === 5) {
+        const gate = e.gateway ?? e.pos;
+        if (dist(gate[0], gate[1], spawn.x, spawn.y) > 1.6) return false;
+      }
       if (flags[e.id]) return false;
       return eventVisible(e, flags, chapter);
     });
