@@ -95,9 +95,36 @@ type Screen = "loading" | "title" | "prologue" | "field" | "battle" | "gameover"
  * 原版 level3 的 Water Tilemap 有 4 帧。这里只渲染这层水，不和整张大图
  * 一起重绘；网页按 0.8 秒一帧循环，避免 4fps 的机械闪烁。
  */
+type WorldBridgePatch = {
+  id: string;
+  cells: string[];
+  x0: number;
+  y0: number;
+  w: number;
+  h: number;
+  unlocked: (flags: Record<string, true>, chapter: number) => boolean;
+};
+
+/**
+ * 世界地图上原版 City And Door 的桥面格子（12px 瓦片）。水面动画层绘制在底图之上，
+ * 因此未解锁的桥会被水面盖住；解锁后这里再把桥面瓦片叠回水面之上，并放行碰撞。
+ * 新野桥：13005 刘表把新野送给刘备后才出现；荆州西桥：13007/13008 刘表病危、伊籍指路后才出现。
+ */
+const WORLD_BRIDGES: WorldBridgePatch[] = [
+  { id: "xinye", cells: ["20,19", "21,19"], x0: 20, y0: 19, w: 2, h: 1, unlocked: (f, ch) => ch >= 4 || Boolean(f["13005_1"] || f["13005"] || f["13006"]) },
+  { id: "west", cells: ["10,-1", "11,-1"], x0: 10, y0: -1, w: 2, h: 1, unlocked: (f, ch) => ch >= 4 || Boolean(f["13007"] || f["13008"] || f["13008SO"]) },
+  { id: "dock", cells: ["-95,-9"], x0: -95, y0: -9, w: 1, h: 1, unlocked: () => true },
+  { id: "long", cells: ["-103,13", "-102,13", "-101,13", "-100,13", "-99,13", "-98,13", "-97,13", "-96,13", "-95,13"], x0: -103, y0: 13, w: 9, h: 1, unlocked: () => true },
+  { id: "south", cells: ["-2,49", "-1,49", "0,49", "1,49"], x0: -2, y0: 49, w: 4, h: 1, unlocked: () => true },
+  { id: "north", cells: ["8,71"], x0: 8, y0: 71, w: 1, h: 1, unlocked: () => true },
+];
+
 function WaterOverlay({
-  src, x, y, width, height,
-}: { src: string; x: number; y: number; width: number; height: number }) {
+  src, x, y, width, height, bridges = [],
+}: {
+  src: string; x: number; y: number; width: number; height: number;
+  bridges?: { href: string; x: number; y: number; width: number; height: number }[];
+}) {
   const [frame, setFrame] = useState(0);
   const water = src.endsWith("level3.png");
   useEffect(() => {
@@ -107,16 +134,31 @@ function WaterOverlay({
   }, [water]);
   if (!water) return null;
   return (
-    <image
-      href={`${src.slice(0, -4)}-water-${frame}.png`}
-      x={x}
-      y={y}
-      width={width}
-      height={height}
-      className={styles.pixel}
-      preserveAspectRatio="none"
-      pointerEvents="none"
-    />
+    <>
+      <image
+        href={`${src.slice(0, -4)}-water-${frame}.png`}
+        x={x}
+        y={y}
+        width={width}
+        height={height}
+        className={styles.pixel}
+        preserveAspectRatio="none"
+        pointerEvents="none"
+      />
+      {bridges.map((b) => (
+        <image
+          key={b.href}
+          href={b.href}
+          x={b.x}
+          y={b.y}
+          width={b.width}
+          height={b.height}
+          className={styles.pixel}
+          preserveAspectRatio="none"
+          pointerEvents="none"
+        />
+      ))}
+    </>
   );
 }
 
@@ -2218,6 +2260,11 @@ export default function KongmingGame({
       return dist(t.pos[0], t.pos[1], x, y) < radius;
     });
     if (door) return false;
+    // 事件触发的桥：未解锁时仍由水面挡住，解锁后才放行桥面格。
+    if (scene.level === 3) {
+      const bridge = WORLD_BRIDGES.find((b) => b.cells.includes(`${x},${y}`));
+      if (bridge) return !bridge.unlocked(snapRef.current.flags, snapRef.current.chapter);
+    }
     if (x < map.x || x > map.x + map.w - 1 || y < map.y || y > map.y + map.h - 1) return true;
     for (const box of scene.boxes) {
       const [cx, cy, w, h] = box;
@@ -6960,7 +7007,22 @@ const useSkillInfo = useCallback((name: string) => {
                 className={styles.pixel}
                 preserveAspectRatio="none"
               />
-              <WaterOverlay src={map.src} x={-camX} y={-camY} width={mapW} height={mapH} />
+              <WaterOverlay
+                src={map.src}
+                x={-camX}
+                y={-camY}
+                width={mapW}
+                height={mapH}
+                bridges={scene.level === 3
+                  ? WORLD_BRIDGES.filter((b) => b.unlocked(s.flags, s.chapter)).map((b) => ({
+                      href: `${map.src.slice(0, -4)}-bridge-${b.id}.png`,
+                      x: -camX + (b.x0 - map.x) * cell,
+                      y: -camY + (map.y + map.h - b.y0 - b.h) * cell,
+                      width: b.w * cell,
+                      height: b.h * cell,
+                    }))
+                  : undefined}
+              />
               {fieldEvents.map((e, i) => {
                 const walk = npcWalk[npcWalkKey(e)];
                 const shop = shopNpcFor(scene?.level);
