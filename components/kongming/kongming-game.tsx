@@ -364,11 +364,12 @@ function towerBonusForFloor(floor: number) {
 }
 const GENERIC_ENEMY_NAMES = new Set(["兵士", "山贼", "海贼", "贼兵", "黄巾兵", "黄巾军", "杂兵"]);
 /** 合并进「部将」模块的页签：详情 / 上下阵 / 队列顺序 / 元神 / 图鉴。 */
-const GENERAL_MODULE_KINDS: PanelKind[] = ["generals", "roster", "party", "souls", "codex"];
+const GENERAL_MODULE_KINDS: PanelKind[] = ["generals", "roster", "party", "equipment", "souls", "codex"];
 const GENERAL_MODULE_TABS: { kind: PanelKind; label: string }[] = [
   { kind: "generals", label: "部将详情" },
   { kind: "roster", label: "武将上下阵" },
   { kind: "party", label: "队列顺序" },
+  { kind: "equipment", label: "装备" },
   { kind: "souls", label: "元神" },
   { kind: "codex", label: "图鉴" },
 ];
