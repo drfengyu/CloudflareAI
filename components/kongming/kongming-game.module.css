@@ -108,6 +108,13 @@
   flex: 0 0 auto;
 }
 
+/* 全屏时内容页同步放大，避免仍挤在 920px 小面板里。 */
+.frameWrapFull .panel,
+.frameWrap:fullscreen .panel {
+  width: min(92%, 1180px);
+  max-height: 94%;
+}
+
 .fullscreenButton {
   font: inherit;
   font-size: clamp(10px, 0.95vw, 14px);
@@ -131,11 +138,11 @@
   top: 10px;
   z-index: 40;
   font: inherit;
-  font-size: clamp(9px, 1.05cqh, 13px);
+  font-size: clamp(10px, 1.15cqw, 20px);
   color: rgba(255, 242, 204, 0.85);
   background: rgba(4, 7, 5, 0.55);
   border: 1px solid rgba(194, 165, 103, 0.42);
-  padding: 0.32em 0.7em;
+  padding: 0.32em 0.75em;
   letter-spacing: 0.1em;
   cursor: pointer;
   opacity: 0.75;
@@ -1981,6 +1988,43 @@
   font-size: clamp(8px, 0.8vw, 11px);
 }
 
+.generalTabs {
+  display: flex;
+  align-items: stretch;
+  gap: 0.35em;
+  flex: 0 0 auto;
+  padding: 0.45em 1.2em;
+  border-bottom: 1px solid rgba(194, 165, 103, 0.2);
+  background: rgba(4, 8, 10, 0.42);
+}
+
+.generalTabs button {
+  flex: 1;
+  min-width: 0;
+  padding: 0.38em 0.45em;
+  border: 1px solid rgba(197, 165, 95, 0.28);
+  border-radius: 0.28em;
+  background: linear-gradient(180deg, rgba(20, 27, 31, 0.82), rgba(7, 11, 14, 0.9));
+  color: #c7b48f;
+  font: inherit;
+  font-size: clamp(11px, 0.98vw, 15px);
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  transition: border-color 0.16s, color 0.16s, background 0.16s;
+}
+
+.generalTabs button:hover {
+  border-color: #e6c47f;
+  color: #fff2cc;
+}
+
+.generalTabs button.generalTabOn {
+  border-color: #e6c47f;
+  color: #fff2da;
+  background: linear-gradient(145deg, rgba(92, 69, 32, 0.85), rgba(18, 22, 24, 0.95));
+  box-shadow: inset 0 0 0.8em rgba(232, 184, 74, 0.16);
+}
+
 .generalBody {
   display: flex;
   flex-direction: column;
@@ -1989,26 +2033,30 @@
 
 .generalCard {
   display: flex;
-  gap: 0.9em;
-  align-items: flex-start;
-  margin-bottom: 0.65em;
-  padding: 0.6em;
+  gap: 0.75em;
+  align-items: center;
+  margin-bottom: 0.55em;
+  padding: 0.45em 0.55em;
   border: 1px solid rgba(185, 161, 109, 0.22);
   background: rgba(0, 0, 0, 0.18);
 }
 
 .generalPortrait {
-  flex: 0 0 15%;
-  min-width: 92px;
-  display: flex;
-  flex-direction: column;
+  flex: 0 0 250px;
+  min-width: 250px;
+  display: grid;
+  grid-template-columns: 66px minmax(0, 1fr);
   align-items: center;
-  gap: 0.22em;
+  gap: 0.12em 0.55em;
 }
 
 .generalPortrait img,
 .generalPortrait > span {
-  width: min(100%, 92px);
+  grid-column: 1;
+  grid-row: 1 / span 3;
+  width: 66px;
+  height: 66px;
+  max-height: 66px;
   aspect-ratio: 1;
   object-fit: cover;
   image-rendering: pixelated;
@@ -2019,22 +2067,57 @@
   display: grid;
   place-items: center;
   color: #ead9b6;
-  font-size: clamp(26px, 3.4vw, 48px);
+  font-size: 28px;
 }
 
 .generalPortrait strong {
+  grid-column: 2;
+  grid-row: 1;
   color: #f1dfb6;
-  font-size: clamp(14px, 1.35vw, 20px);
+  font-size: clamp(12px, 1vw, 15px);
   font-weight: 500;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.12em;
+  text-align: left;
+  white-space: nowrap;
 }
 
 .generalPortrait em {
+  grid-column: 2;
+  grid-row: 3;
   color: #8f8b78;
   font-style: normal;
-  font-size: clamp(9px, 0.88vw, 12px);
-  letter-spacing: 0.08em;
+  font-size: clamp(9px, 0.8vw, 11px);
+  letter-spacing: 0.04em;
   white-space: nowrap;
+  text-align: left;
+}
+
+.generalPortrait .rarityBadge {
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: start;
+  padding: 0 0.45em;
+  line-height: 1.35;
+  font-size: 0.68em;
+}
+
+.generalPortrait .soulButton {
+  grid-column: 1 / -1;
+  grid-row: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  margin-top: 0.3em;
+  padding: 0.24em 0.45em;
+  font-size: clamp(10px, 0.85vw, 12px);
+  white-space: nowrap;
+}
+
+.generalPortrait .soulButton small {
+  display: inline;
+  margin-top: 0;
+  opacity: 0.88;
 }
 
 .rarityBadge {
@@ -2095,35 +2178,39 @@
   flex: 1;
   min-width: 0;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  align-content: start;
-  gap: 0.32em 1.1em;
-  padding-top: 0.1em;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-content: center;
+  gap: 0.42em 0.9em;
+  padding-top: 0.05em;
 }
 
 .generalStats > div {
   display: flex;
   align-items: center;
-  gap: 0.5em;
-  font-size: clamp(10px, 1.02vw, 14px);
+  gap: 0.35em;
+  min-width: 0;
+  font-size: clamp(10px, 0.95vw, 13px);
 }
 
 .generalStats b {
-  width: 2.1em;
+  flex: 0 0 auto;
+  min-width: 2em;
   color: #a8a28c;
   font-weight: 500;
 }
 
 .generalStats span {
-  width: 2.6em;
+  flex: 0 0 auto;
+  min-width: 2.75em;
   color: #ead9b6;
   text-align: right;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .generalStats i {
   flex: 1;
-  min-width: 2em;
+  min-width: 1.1em;
   height: 0.62em;
   border: 1px solid #565244;
   background: #24251f;
@@ -3672,7 +3759,7 @@
   overflow: hidden;
   color: #f1e4c6;
   font-family: "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif;
-  font-size: clamp(9px, 0.95cqw, 14px);
+  font-size: clamp(13px, 1.3cqw, 30px);
   background:
     radial-gradient(ellipse at 16% 18%, rgba(148, 108, 48, 0.22), transparent 46%),
     radial-gradient(ellipse at 88% 80%, rgba(64, 94, 118, 0.16), transparent 50%),
@@ -3852,23 +3939,23 @@
 
 /* 探索时顶部资源条与底部功能栏 */
 .fieldHud { position: absolute; inset: 0; z-index: 9; pointer-events: none; font-family: "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif; }
-.fieldHudTop { position: absolute; top: 2%; left: 2%; right: calc(2% + 5em); display: flex; align-items: flex-start; justify-content: space-between; gap: 1em; }
+.fieldHudTop { position: absolute; top: 2%; left: 2%; right: calc(2% + 6em); display: flex; align-items: flex-start; justify-content: space-between; gap: 1em; }
 .fieldHudPlace { display: flex; flex-direction: column; gap: 0.18em; padding: 0.5em 0.95em; border-left: 2px solid #d6a64f; background: linear-gradient(90deg, rgba(5, 9, 11, 0.88), rgba(5, 9, 11, 0)); text-shadow: 0 0.12em 0.35em #000; }
-.fieldHudPlace small { color: #d2ae6b; font-size: clamp(8px, 0.95cqw, 12px); letter-spacing: 0.22em; }
-.fieldHudPlace strong { color: #f4e3bd; font-size: clamp(13px, 1.55cqw, 20px); font-weight: 600; letter-spacing: 0.16em; }
+.fieldHudPlace small { color: #d2ae6b; font-size: clamp(10px, 1.05cqw, 18px); letter-spacing: 0.22em; }
+.fieldHudPlace strong { color: #f4e3bd; font-size: clamp(16px, 1.75cqw, 30px); font-weight: 600; letter-spacing: 0.16em; }
 .fieldHudRes { display: flex; align-items: center; gap: 0.5em; pointer-events: auto; }
 .fieldHudRes span, .fieldHudRes button {
   display: inline-flex; align-items: center; gap: 0.35em; height: 2.2em; padding: 0 0.8em;
   border: 1px solid rgba(199, 166, 96, 0.4); border-radius: 999px;
   background: linear-gradient(180deg, rgba(22, 30, 34, 0.88), rgba(5, 9, 12, 0.9));
-  color: #f0cd81; font: inherit; font-size: clamp(9px, 1.02cqw, 13px);
+  color: #f0cd81; font: inherit; font-size: clamp(11px, 1.15cqw, 20px);
   box-shadow: 0 0.2em 0.5em rgba(0, 0, 0, 0.35);
 }
 .fieldHudRes span b { color: #f8e7bf; font-weight: 600; font-variant-numeric: tabular-nums; }
 .fieldHudRes button { width: 2.2em; padding: 0; justify-content: center; cursor: pointer; }
 .fieldHudRes button:hover { border-color: #f1d38a; color: #fff1c9; }
 .fieldHudNav {
-  position: absolute; left: 50%; bottom: 1.6%; transform: translateX(-50%);
+  position: absolute; left: 50%; bottom: 1.5%; transform: translateX(-50%);
   display: flex; align-items: stretch; gap: 0.1em; padding: 0.25em 0.45em;
   border: 1px solid rgba(199, 166, 96, 0.38); border-radius: 0.4em;
   background: linear-gradient(180deg, rgba(13, 19, 23, 0.78), rgba(4, 7, 10, 0.94));
@@ -3876,9 +3963,9 @@
   pointer-events: auto;
 }
 .fieldHudNav button {
-  display: flex; flex-direction: column; align-items: center; gap: 0.12em; min-width: 3.6em; padding: 0.28em 0.65em;
+  display: flex; flex-direction: column; align-items: center; gap: 0.12em; min-width: 3.9em; padding: 0.3em 0.9em;
   border: none; border-right: 1px solid rgba(199, 166, 96, 0.2); background: transparent;
-  color: #dfcca4; font: inherit; font-size: clamp(8px, 0.92cqw, 12px); letter-spacing: 0.08em; cursor: pointer;
+  color: #dfcca4; font: inherit; font-size: clamp(10px, 1.05cqw, 18px); letter-spacing: 0.08em; cursor: pointer;
   transition: color 0.15s, background 0.15s;
 }
 .fieldHudNav button:last-child { border-right: none; }

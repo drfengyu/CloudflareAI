@@ -207,35 +207,34 @@ type PanelKind =
 /** 军帐根菜单顺序；末尾“返回”不占 PanelKind。 */
 const ROOT_ITEMS: PanelKind[] = [
   "generals",
-  "roster",
-  "party",
   "equipment",
   "inventory",
   "skills",
   "formations",
-  "souls",
-  "codex",
   "mall",
-  "story",
   "save",
   "settings",
 ];
-const ROOT_LABELS = ["部将", "武将", "队列", "装备", "物品", "谋略", "阵形", "元神", "图鉴", "商城", "剧情", "保存", "设置"];
+const ROOT_LABELS = ["部将", "装备", "物品", "谋略", "阵形", "商城", "保存", "设置"];
 const ROOT_DESCS = [
-  "属性 · 星级 · 军师",
-  "常驻武将名录",
-  "出战与待命编成",
+  "属性 · 编成 · 元神 · 图鉴",
   "武器 · 防具 · 护具",
   "使用 · 转交 · 查看",
   "计策与谋略点",
   "阵形与站位加成",
-  "元神升星 · 合成",
-  "全武将收集图鉴",
   "券兑换 · 元神 · 装备",
-  "当前剧情与进度",
   "保存当前征程",
   "音效 · 画面 · 操作",
   "返回游戏",
+];
+/** 合并进「部将」模块的页签：详情 / 上下阵 / 队列顺序 / 元神 / 图鉴。 */
+const GENERAL_MODULE_KINDS: PanelKind[] = ["generals", "roster", "party", "souls", "codex"];
+const GENERAL_MODULE_TABS: { kind: PanelKind; label: string }[] = [
+  { kind: "generals", label: "部将详情" },
+  { kind: "roster", label: "武将上下阵" },
+  { kind: "party", label: "队列顺序" },
+  { kind: "souls", label: "元神" },
+  { kind: "codex", label: "图鉴" },
 ];
 const ROOT_ICONS: Record<string, LucideIcon> = {
   root: Tent,
@@ -6329,6 +6328,14 @@ const useSkillInfo = useCallback((name: string) => {
         }
       }
 
+      // 部将模块页签：Q/E 在 详情 / 武将上下阵 / 队列顺序 / 元神 / 图鉴 间切换。
+      if (GENERAL_MODULE_KINDS.includes(p.kind) && (key === "KeyQ" || key === "KeyE")) {
+        const idx = GENERAL_MODULE_KINDS.indexOf(p.kind);
+        const next = (idx + (key === "KeyQ" ? GENERAL_MODULE_KINDS.length - 1 : 1)) % GENERAL_MODULE_KINDS.length;
+        openPanel(GENERAL_MODULE_KINDS[next]);
+        return;
+      }
+
       if (p.kind === "generals") {
         if (key === "KeyK") { openPanel("root"); return; }
         const owned = [...s.party, ...s.reserve];
@@ -6924,12 +6931,11 @@ const useSkillInfo = useCallback((name: string) => {
     }
     return [...totals.entries()].map(([name, count]) => ({ name, count }));
   })();
-  const lobbyNavItems: { kind: PanelKind; label: string; Icon: LucideIcon }[] = [
+  /** 底部快捷栏（探索 / 军帐通用）：保留商城 / 部将 / 背包，不再单列「军帐」按钮。 */
+  const hubNavItems: { kind: PanelKind; label: string; Icon: LucideIcon }[] = [
     { kind: "mall", label: "商城", Icon: ShoppingBag },
     { kind: "generals", label: "部将", Icon: Users },
     { kind: "inventory", label: "背包", Icon: Backpack },
-    { kind: "root", label: "军帐", Icon: Tent },
-    { kind: "souls", label: "元神", Icon: Sparkles },
   ];
 
   return (
@@ -7339,7 +7345,7 @@ const useSkillInfo = useCallback((name: string) => {
                   </div>
                 </div>
                 <nav className={styles.fieldHudNav}>
-                  {lobbyNavItems.map(({ kind, label, Icon }) => (
+                  {hubNavItems.map(({ kind, label, Icon }) => (
                     <button key={kind} type="button" onClick={() => openPanel(kind)}>
                       <Icon size="1.05em" /><span>{label}</span>
                     </button>
@@ -7789,17 +7795,20 @@ const useSkillInfo = useCallback((name: string) => {
             <div className={styles.hubBottomBar}>
               <span className={styles.hubFoot}>© 本宮ひろ志 / M&amp;M / 集英社 / CAPCOM 1991</span>
               <nav className={styles.hubNav}>
-                {lobbyNavItems.map(({ kind, label, Icon }) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    className={kind === "root" ? styles.hubNavOn : undefined}
-                    onClick={() => { if (kind !== "root") openPanel(kind); }}
-                  >
-                    <span className={styles.hubNavIcon}><Icon size="1.2em" /></span>
-                    <span>{label}</span>
-                  </button>
-                ))}
+                {hubNavItems.map(({ kind, label, Icon }) => {
+                  const active = panel.kind === kind || (kind === "generals" && GENERAL_MODULE_KINDS.includes(panel.kind));
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      className={active ? styles.hubNavOn : undefined}
+                      onClick={() => { if (!active) openPanel(kind); }}
+                    >
+                      <span className={styles.hubNavIcon}><Icon size="1.2em" /></span>
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
               </nav>
               <button type="button" className={styles.hubCloseBtn} onClick={closePanel}>返回探索 <b>K</b></button>
             </div>
@@ -7810,9 +7819,23 @@ const useSkillInfo = useCallback((name: string) => {
           <div className={styles.panelLayer}>
             <div className={styles.panel}>
               <div className={styles.panelHead}>
-                <h2>{panelTitle[panel.kind] ?? "军帐"}</h2>
-                <span>K 返回</span>
+                <h2>{GENERAL_MODULE_KINDS.includes(panel.kind) ? "部将" : panelTitle[panel.kind] ?? "军帐"}</h2>
+                <span>{GENERAL_MODULE_KINDS.includes(panel.kind) ? "Q/E 切换页签　K 返回" : "K 返回"}</span>
               </div>
+              {GENERAL_MODULE_KINDS.includes(panel.kind) && (
+                <nav className={styles.generalTabs} aria-label="部将功能页签">
+                  {GENERAL_MODULE_TABS.map(({ kind, label }) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      className={panel.kind === kind ? styles.generalTabOn : undefined}
+                      onClick={() => { if (panel.kind !== kind) openPanel(kind); }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </nav>
+              )}
 
               {panel.kind === "generals" && (() => {
                 const owned = [...s.party, ...s.reserve];
@@ -7826,10 +7849,10 @@ const useSkillInfo = useCallback((name: string) => {
                 const skills = memberSkillsAtLevel(m, s.level);
                 const face = faceForProfile(m.profile);
                 const rarity = rarityOfStats(data.characters.get(m.name)?.stats);
-                const rows: [string, number][] = [
-                  ["武力", combat.str], ["智力", combat.ler], ["速度", combat.spd],
-                  ["攻击", combat.atk], ["防御", combat.def], ["兵力", combat.maxHp],
-                  ["暴击", combat.crit], ["闪避", combat.dodge],
+                const rows: [string, number, string?][] = [
+                  ["武力", combat.str], ["智力", combat.ler], ["速度", combat.spd], ["兵力", combat.maxHp],
+                  ["攻击", combat.atk], ["防御", combat.def],
+                  ["暴击", combat.crit, `${combat.crit}%`], ["闪避", combat.dodge, `${combat.dodge}%`],
                 ];
                 return (
                   <div className={`${styles.panelBody} ${styles.generalBody}`} data-km-scroll="1">
@@ -7866,10 +7889,10 @@ const useSkillInfo = useCallback((name: string) => {
                         </button>
                       </div>
                       <div className={styles.generalStats}>
-                        {rows.map(([label, value]) => (
+                        {rows.map(([label, value, display]) => (
                           <div key={label}>
                             <b>{label}</b>
-                            <span>{value}</span>
+                            <span>{display ?? value}</span>
                             <i><em style={{ width: `${clamp(value / 255, 0, 1) * 100}%` }} /></i>
                           </div>
                         ))}
