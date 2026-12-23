@@ -258,6 +258,14 @@ function mondayOfWeek(d: Date) {
 const TOWER_SEASON_DAYS = 14;
 const TOWER_SEASON_ANCHOR = new Date(2026, 11, 1, 0, 0, 0, 0).getTime();
 const TOWER_DAY_MS = 24 * 60 * 60 * 1000;
+/** 千层塔最高层数：本期限定 100 层，敌将等级按层数从 1 级成长到 100 级。 */
+const TOWER_MAX_FLOOR = 100;
+/** 千层塔敌将起始星级：第 1 层起为 5★，随后随层数提升到 10★。 */
+const TOWER_MIN_STAR = 5;
+function clampTowerFloor(value: unknown) {
+  const n = Math.floor(Number(value) || 1);
+  return Math.min(TOWER_MAX_FLOOR, Math.max(1, n));
+}
 function towerSeasonNow(now = new Date()) {
   const step = TOWER_SEASON_DAYS * TOWER_DAY_MS;
   const elapsed = Math.max(0, now.getTime() - TOWER_SEASON_ANCHOR);
@@ -276,10 +284,10 @@ function towerSeasonNow(now = new Date()) {
   };
 }
 function towerFloorInSeason(s: { towerSeason: string; towerFloor: number }, seasonId: string) {
-  return s.towerSeason === seasonId ? Math.max(1, Math.floor(s.towerFloor || 1)) : 1;
+  return s.towerSeason === seasonId ? clampTowerFloor(s.towerFloor) : 1;
 }
 function towerBestInSeason(s: { towerSeason: string; towerBest: number }, seasonId: string) {
-  return s.towerSeason === seasonId ? Math.max(0, Math.floor(s.towerBest || 0)) : 0;
+  return s.towerSeason === seasonId ? Math.min(TOWER_MAX_FLOOR, Math.max(0, Math.floor(s.towerBest || 0))) : 0;
 }
 const TOWER_STORY_SOULS = ["刘备", "关羽", "张飞", "赵云", "诸葛亮", "庞统", "黄忠", "马超", "魏延", "姜维", "徐庶", "法正"];
 function towerStorySoulForFloor(d: GameData, floor: number): string | null {
@@ -363,9 +371,14 @@ function towerBonusForFloor(floor: number) {
   const dodge = Math.min(32, 3 + Math.floor(f * 0.3) + equipLevel);
   return { equipLevel, hpMul, atkMul, defMul, crit, dodge };
 }
-/** 千层塔敌方等级：第 1 层与当前队伍等级持平，之后每层 +1 级（封顶 99 级）。 */
-function towerEnemyLevel(playerLevel: number, floor: number) {
-  return Math.min(99, Math.max(1, Math.floor(playerLevel || 1) + Math.max(0, Math.floor(floor || 1) - 1)));
+/** 千层塔敌方等级：从第 1 层的 1 级开始，每层 +1，最高 100 层 / 100 级。 */
+function towerEnemyLevel(floor: number) {
+  return clampTowerFloor(floor);
+}
+/** 千层塔敌方星级：第 1 层从 5★ 起步，每 16 层提升 1★，第 81 层起达到当前最高星级（10★）。 */
+function towerEnemyStarForFloor(floor: number) {
+  const f = clampTowerFloor(floor);
+  return Math.min(ENEMY_MAX_STAR, TOWER_MIN_STAR + Math.floor((f - 1) / 16));
 }
 /** 千层塔按等级取基准兵力：对原版全部 hpLevel 成长曲线取平均（未乘 HP_MULT 与星级）。 */
 function towerLevelHpBase(d: GameData, level: number) {
@@ -537,7 +550,7 @@ interface BattleUnit {
   dodge?: number;
   /** 千层塔敌方标记：用于塔内敌将计策 / 阵形按我方等级限制等逻辑。 */
   towerFloor?: number;
-  /** 千层塔敌方等级（第 1 层与队伍等级持平，每层 +1，最高 99）。 */
+  /** 千层塔敌方等级（第 1 层为 Lv.1，逐层递增，最高 Lv.100）。 */
   level?: number;
   /** 原版 `BattleCharacterData.enemySkills.formations` → `BattleCharacter.Formations`：敌方 AI 可摆的阵形。 */
   formations?: string[];
@@ -3086,10 +3099,10 @@ export default function KongmingGame({
         star: clampStar(m.star ?? 1),
       };
     });
-    // 千层塔按层数换算敌方等级（第 1 层与队伍等级持平，每层 +1，最高 99），
-    // 兵力 / 攻防由该等级成长曲线 × 武将个体修正 × 星级 × 层数加成得到，伤害公式保持正常。
+    // 千层塔敌方等级从 Lv.1 开始逐层递增（最高 Lv.100），星级从 5★ 起步随层数提升，
+    // 兵力 / 攻防由等级成长曲线 × 武将个体修正 × 星级 × 层数加成得到，伤害公式保持正常。
     const towerBonus = towerFloor > 0 ? towerBonusForFloor(towerFloor) : null;
-    const towerLevel = towerFloor > 0 ? towerEnemyLevel(s.level, towerFloor) : null;
+    const towerLevel = towerFloor > 0 ? towerEnemyLevel(towerFloor) : null;
     // 塔内计策与阵形限制在我方等级 +5 以内可习得的内容；智力 >100 的敌将会从该池补齐谋略与阵形。
     const towerCap = towerFloor > 0 ? learnedAtLevel(d.content, s.level + 5) : null;
     const enemies: BattleUnit[] = configEnemies.map((name, index) => {
@@ -3104,10 +3117,12 @@ export default function KongmingGame({
         ? hpList[Math.floor(Math.random() * (hpList.length - 1))]
         : (hpList[0] ?? 180);
       // 敌方部将星级：野外遭遇随机 1–ENEMY_MAX_STAR；
-      // 非野外剧情战与千层塔试炼的敌方武将全部固定当前最高星级，随 ENEMY_MAX_STAR 自动提升。
-      const star = !wild || towerFloor > 0
-        ? ENEMY_MAX_STAR
-        : 1 + Math.floor(Math.random() * ENEMY_MAX_STAR);
+      // 非野外剧情战固定当前最高星级；千层塔从 5★ 起步，随层数提升至 10★。
+      const star = towerFloor > 0
+        ? towerEnemyStarForFloor(towerFloor)
+        : !wild
+          ? ENEMY_MAX_STAR
+          : 1 + Math.floor(Math.random() * ENEMY_MAX_STAR);
       // 原版敌方谋略不是从角色可学表里挑的：BattleCharacterData.enemySkills 指向
       // EnemySkills 资产（含该敌将的谋略点与火 / 水 / 木 / 回复计策）。没有配表的
       // 杂兵才退回角色自身可学计策里等级最低的几手；千层塔智力 >100 的敌将统一走适配。
@@ -3909,8 +3924,8 @@ export default function KongmingGame({
     if (won && towerFloor > 0 && d) {
       const season = towerSeasonNow();
       towerSeasonId = season.id;
-      towerFloorNext = towerFloor + 1;
-      towerBestNext = Math.max(towerFloor, towerBestInSeason(snapRef.current, season.id));
+      towerFloorNext = Math.min(TOWER_MAX_FLOOR, towerFloor + 1);
+      towerBestNext = Math.min(TOWER_MAX_FLOOR, Math.max(towerFloor, towerBestInSeason(snapRef.current, season.id)));
       if (towerFloor % 5 === 0) {
         const res = giveItemToParty(partyFinal, "金仙丹", 1);
         if (res.left === 0) {
@@ -5367,8 +5382,8 @@ const openShop = useCallback(async () => {
     const loadDefeatedEnemies = Array.isArray(save.defeatedEnemies)
       ? Array.from(new Set(save.defeatedEnemies.filter((x): x is string => typeof x === "string" && x.trim().length > 0))).slice(-80)
       : [];
-    const loadTowerFloor = Math.max(1, Math.floor(Number(save.towerFloor) || 1));
-    const loadTowerBest = Math.max(0, Math.floor(Number(save.towerBest) || 0));
+    const loadTowerFloor = clampTowerFloor(save.towerFloor);
+    const loadTowerBest = Math.min(TOWER_MAX_FLOOR, Math.max(0, Math.floor(Number(save.towerBest) || 0)));
     const levelMaxMp = maxMpForLevel(save.level);
     const loadAdviser = save.adviser ?? null;
     const spMax = adviserMaxMpOf(party, loadAdviser, levelMaxMp);
@@ -5393,7 +5408,7 @@ const openShop = useCallback(async () => {
       defeatedEnemies: loadDefeatedEnemies,
       towerSeason: typeof save.towerSeason === "string" ? save.towerSeason : "",
       towerFloor: loadTowerFloor,
-      towerBest: Math.max(loadTowerBest, loadTowerFloor - 1),
+      towerBest: Math.min(TOWER_MAX_FLOOR, Math.max(loadTowerBest, loadTowerFloor - 1)),
       storage: loadStorage,
       money: save.money,
       activityRechargeGold: save.activityRechargeGold ?? 0,
@@ -8531,7 +8546,8 @@ const useSkillInfo = useCallback((name: string) => {
                 const floor = towerFloorInSeason(s, season.id);
                 const best = towerBestInSeason(s, season.id);
                 const bonus = towerBonusForFloor(floor);
-                const enemyLevel = towerEnemyLevel(s.level, floor);
+                const enemyLevel = towerEnemyLevel(floor);
+                const enemyStar = towerEnemyStarForFloor(floor);
                 const lineup = data ? towerLineupForFloor(data, floor) : [];
                 const soulFloor = Math.ceil(floor / 10) * 10;
                 const soulName = data ? towerStorySoulForFloor(data, soulFloor) : null;
@@ -8544,7 +8560,7 @@ const useSkillInfo = useCallback((name: string) => {
                       <div>
                         <span className={styles.checkinKicker}>限时试炼 · 第 {season.id.replace(/-/g, "")} 期 · {season.label}</span>
                         <h3>千层塔 <em>第 {floor} 层</em></h3>
-                        <p>本期剩余 <b>{season.days} 天 {season.hours} 小时</b>，赛季结束自动重置层数并开启下一期；本期最高已通关 <b>{best}</b> 层。</p>
+                        <p>本期剩余 <b>{season.days} 天 {season.hours} 小时</b>，赛季结束自动重置层数并开启下一期；本期最高已通关 <b>{best}</b> 层（上限 {TOWER_MAX_FLOOR} 层）。</p>
                       </div>
                       <div className={styles.towerFloorMark}>
                         <small>当前层</small>
@@ -8553,7 +8569,7 @@ const useSkillInfo = useCallback((name: string) => {
                       </div>
                     </div>
                     <div className={styles.towerSection}>
-                      <h4>本层敌方阵容 <small>全员 {ENEMY_MAX_STAR}★ · 当前 Lv.{enemyLevel} · 按层数适配等级与属性</small></h4>
+                      <h4>本层敌方阵容 <small>敌将 {enemyStar}★（5★ 起步）· 当前 Lv.{enemyLevel} · 最高 {TOWER_MAX_FLOOR} 层 · 按层数适配等级与属性</small></h4>
                       <div className={styles.towerLineup}>
                         {lineup.map((name, i) => {
                           const c = data?.characters.get(name);
@@ -8563,7 +8579,7 @@ const useSkillInfo = useCallback((name: string) => {
                             <div key={`${name}-${i}`} className={styles.towerEnemy}>
                               {face ? <img src={face} alt="" /> : <span>{name[0]}</span>}
                               <b>{name}</b>
-                              <em>{starText(ENEMY_MAX_STAR)} · Lv.{enemyLevel}</em>
+                              <em>{starText(enemyStar)} · Lv.{enemyLevel}</em>
                               <i className={styles.rarityBadge} data-rarity={rarity}>{rarity}</i>
                             </div>
                           );
@@ -8574,6 +8590,7 @@ const useSkillInfo = useCallback((name: string) => {
                       <h4>本层敌方加成 <small>随层数递升 · 伤害公式仍按正常计算</small></h4>
                       <div className={styles.towerBonusGrid}>
                         <span>敌方等级 <b>Lv.{enemyLevel}</b></span>
+                        <span>敌方星级 <b>{enemyStar}★</b></span>
                         <span>装备等级 <b>Lv {bonus.equipLevel}</b></span>
                         <span>兵力 <b>×{bonus.hpMul.toFixed(2)}</b></span>
                         <span>攻击 <b>×{bonus.atkMul.toFixed(2)}</b></span>
@@ -8586,6 +8603,8 @@ const useSkillInfo = useCallback((name: string) => {
                       <h4>敌方规则 <small>千层塔不搞特殊化</small></h4>
                       <div className={styles.towerBonusGrid}>
                         <span>基础属性 <b>等级成长 ×武将定位 ×星级 ×层数</b></span>
+                        <span>敌方等级 / 星级成长 <b>Lv.1 起 · 5★ 起，逐层提升</b></span>
+                        <span>千层塔层数上限 <b>{TOWER_MAX_FLOOR} 层</b></span>
                         <span>可用计策 / 阵形 <b>我方等级 +5 以内</b></span>
                         <span>智力 100 以上敌将 <b>适配谋略与阵形</b></span>
                         <span>纯武力敌将 <b>无谋略</b></span>
