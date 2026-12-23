@@ -56,7 +56,7 @@ import { KongmingCouponPanel } from "./kongming-coupon-panel";
 import { gameAudio } from "@/lib/game/audio";
 import { SoundToggle } from "@/components/activity/sound-toggle";
 import {
-  Backpack, BookOpen, ChevronLeft, Coins, Compass, Crown, Flame, Gem, LogOut, Save, ScrollText, Settings, Shield, ShoppingBag, Sparkles, Swords, Tent, Ticket, Users, type LucideIcon,
+  Backpack, BookOpen, CalendarCheck, ChevronLeft, Coins, Compass, Crown, Flame, Gem, LogOut, Save, ScrollText, Settings, Shield, ShoppingBag, Sparkles, Swords, Tent, Ticket, Users, type LucideIcon,
 } from "lucide-react";
 import { TintedSprite, TintedSvgSprite } from "./tinted-sprite";
 import {
@@ -202,6 +202,7 @@ type PanelKind =
   | "save"
   | "load"
   | "settings"
+  | "checkin"
   | "story";
 
 /** 军帐根菜单顺序；末尾“返回”不占 PanelKind。 */
@@ -227,6 +228,28 @@ const ROOT_DESCS = [
   "音效 · 画面 · 操作",
   "返回游戏",
 ];
+/** 每日签到：按自然周周一至周日发放，每格配物品立绘。 */
+const CHECKIN_REWARDS: { item: string; count: number; desc: string; image: string }[] = [
+  { item: "赤心丹", count: 2, desc: "回复我方一名武将的兵力，出征必备丹药。", image: "/game-assets/kongming/checkin/01-chixindan.jpg" },
+  { item: "铜仙丹", count: 1, desc: "回复我方一名武将较多兵力，并可用于战斗中使用。", image: "/game-assets/kongming/checkin/02-tongxiandan.jpg" },
+  { item: "招魂丹", count: 1, desc: "招回一名阵亡武将并将其兵力回满。", image: "/game-assets/kongming/checkin/03-zhaohundan.jpg" },
+  { item: "银仙丹", count: 1, desc: "高级回复丹药，一次回复大量兵力。", image: "/game-assets/kongming/checkin/04-yinxiandan.jpg" },
+  { item: "野营帐", count: 1, desc: "扎营休整，令全队兵力与 SP 一并回满。", image: "/game-assets/kongming/checkin/05-yeyingzhang.jpg" },
+  { item: "智复丹", count: 1, desc: "回复全队谋略点 SP，计策连发不中断。", image: "/game-assets/kongming/checkin/06-zhifudan.jpg" },
+  { item: "金仙丹", count: 1, desc: "珍稀回复仙丹，周日签到的大奖。", image: "/game-assets/kongming/checkin/07-jinxiandan.jpg" },
+];
+const CHECKIN_WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+function localDateKey(d: Date) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+function mondayOfWeek(d: Date) {
+  const out = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  out.setDate(out.getDate() - ((out.getDay() + 6) % 7));
+  return out;
+}
 /** 合并进「部将」模块的页签：详情 / 上下阵 / 队列顺序 / 元神 / 图鉴。 */
 const GENERAL_MODULE_KINDS: PanelKind[] = ["generals", "roster", "party", "souls", "codex"];
 const GENERAL_MODULE_TABS: { kind: PanelKind; label: string }[] = [
@@ -885,6 +908,8 @@ interface SavePayload {
   souls?: SaveSouls;
   /** 常驻招募累计次数（距上次抽出 SSR+ 武将）；满 300 次下一抽必出 SSR 以上武将。 */
   gachaPity?: number;
+  /** 已签到日期（YYYY-MM-DD，按本地自然日记录）。 */
+  checkinDates?: string[];
   /** 券房寄存处的物品。 */
   storage?: BagSlot[];
   money: number;
@@ -922,6 +947,7 @@ interface Snap {
   shopTier: number;
   souls: Record<string, number>;
   gachaPity: number;
+  checkinDates: string[];
   storage: BagSlot[];
   money: number;
   /** 本档通过活动券等站外货币换得的金，计入「游戏充值活动」。 */
@@ -1447,6 +1473,7 @@ const EMPTY_SNAP: Snap = {  ready: false,
   shopTier: 1,
   souls: {},
   gachaPity: 0,
+  checkinDates: [],
   storage: [],
   money: 0,
   activityRechargeGold: 0,
@@ -4819,6 +4846,7 @@ const openShop = useCallback(async () => {
       shopTier: s.shopTier,
       souls: s.souls,
       gachaPity: s.gachaPity,
+      checkinDates: s.checkinDates,
       storage: s.storage,
       money: s.money,
       activityRechargeGold: s.activityRechargeGold ?? 0,
@@ -4921,6 +4949,9 @@ const openShop = useCallback(async () => {
       if (k && n > 0) loadSouls[k] = n;
     }
     const loadStorage = normalizeBag(save.storage);
+    const loadCheckinDates = Array.isArray(save.checkinDates)
+      ? Array.from(new Set(save.checkinDates.filter((x): x is string => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x)))).slice(-120)
+      : [];
     const levelMaxMp = maxMpForLevel(save.level);
     const loadAdviser = save.adviser ?? null;
     const spMax = adviserMaxMpOf(party, loadAdviser, levelMaxMp);
@@ -4941,6 +4972,7 @@ const openShop = useCallback(async () => {
       shopTier: Math.max(1, Math.floor(Number(save.shopTier) || 1)),
       souls: loadSouls,
       gachaPity: Math.max(0, Math.min(GACHA_SSR_PITY - 1, Math.floor(Number(save.gachaPity) || 0))),
+      checkinDates: loadCheckinDates,
       storage: loadStorage,
       money: save.money,
       activityRechargeGold: save.activityRechargeGold ?? 0,
@@ -5395,7 +5427,30 @@ const buyMallOffer = useCallback(async (offerId: string) => {
   }
 }, [activity, couponTickets, currentData, giveItemToParty, mutate, toast]);
 
-const depositToStorage = useCallback((memberIndex: number, slotIndex: number) => {
+  /** 每日签到：按本地自然日领取当天（周一至周日对应）的物品奖励，并写入 checkinDates。 */
+  const claimDailyCheckin = useCallback(() => {
+    const now = new Date();
+    const today = localDateKey(now);
+    const dayIdx = (now.getDay() + 6) % 7;
+    const reward = CHECKIN_REWARDS[dayIdx];
+    let note = "";
+    mutate((prev) => {
+      if (prev.checkinDates.includes(today)) {
+        note = "今日已签到，明天再来领取奖励";
+        return prev;
+      }
+      const res = giveItemToParty(prev.party, reward.item, reward.count);
+      if (res.left > 0) {
+        note = "随身物品栏已满，请先整理物品后再签到";
+        return prev;
+      }
+      note = `签到成功：获得 ${reward.item} ×${reward.count}`;
+      return { ...prev, party: res.party, checkinDates: [...prev.checkinDates, today] };
+    });
+    toast(note);
+  }, [giveItemToParty, mutate, toast]);
+
+  const depositToStorage = useCallback((memberIndex: number, slotIndex: number) => {
   mutate((prev) => {
     const m = prev.party[memberIndex];
     const bag = normalizeBag(m?.bag);
@@ -5556,6 +5611,7 @@ const useSkillInfo = useCallback((name: string) => {
       shopTier: 1,
       souls: {},
       gachaPity: 0,
+      checkinDates: [],
       storage: [],
       room: null,
       money: start.money,
@@ -6364,6 +6420,12 @@ const useSkillInfo = useCallback((name: string) => {
         return;
       }
 
+      if (p.kind === "checkin") {
+        if (key === "KeyK") { if (s.screen === "title") closePanel(); else openPanel("root"); return; }
+        if (key === "KeyJ") { claimDailyCheckin(); return; }
+        return;
+      }
+
       if (p.kind === "settings") {
         if (key === "KeyK") { if (s.screen === "title") closePanel(); else openPanel("root"); return; }
         if (key === "KeyJ" || key === "KeyW" || key === "KeyS") mutate((prev) => ({ ...prev, speed: prev.speed >= 2 ? 0.75 : prev.speed + 0.25 }));
@@ -6663,7 +6725,7 @@ const useSkillInfo = useCallback((name: string) => {
       else if (key === "KeyJ") void interact();
       else if (key === "KeyK") openPanel("root");
     }
-  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, saveGame, sellShopItem, startNewGame, swapReserveWithParty, synthesizeMember, toast, transferItem, unequipItem, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
+  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, claimDailyCheckin, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, saveGame, sellShopItem, startNewGame, swapReserveWithParty, synthesizeMember, toast, transferItem, unequipItem, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
 
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
@@ -6871,7 +6933,7 @@ const useSkillInfo = useCallback((name: string) => {
   const titleHints = ["退出游戏", "设置", "读取存档", "开始新游戏"];
   const rootLabels = [...ROOT_LABELS, "返回"];
   const panelTitle: Record<string, string> = {
-    root: "军帐",
+    root: "功能菜单",
     generals: "部将",
     roster: "武将",
     party: "队列",
@@ -6882,12 +6944,15 @@ const useSkillInfo = useCallback((name: string) => {
     souls: "元神",
     codex: "图鉴",
     mall: "商城",
+    checkin: "每日签到",
     story: "剧情",
     save: "保存进度",
     load: "读取进度",
     settings: "设置",
   };
   const panel = s.panel;
+  const todayKey = localDateKey(new Date());
+  const checkedInToday = s.checkinDates.includes(todayKey);
   const battle = s.battle;
   const adviser = adviserMemberOf(s.party, s.adviser);
   /** 原版 TeamManager.AdviserMaxMp：实际可用的谋略点上限。 */
@@ -6953,7 +7018,7 @@ const useSkillInfo = useCallback((name: string) => {
           按 Windows 桌面版逐场景复刻。方向键 / WASD 移动，J 确认、K 取消，触屏可直接使用画面内虚拟按键。
         </p>
         <p className={styles.activityNote}>
-          大厅：初出茅庐 新游戏 · 匡扶汉室 读档 · 厉兵秣马 设置 · 解甲归田 退出；探索时按 K 打开军帐功能区
+          大厅：初出茅庐 新游戏 · 匡扶汉室 读档 · 厉兵秣马 设置 · 解甲归田 退出；探索时按 K 打开功能菜单
         </p>
       </div>
       <div ref={frameWrapRef} className={`${styles.frameWrap} ${fullscreenView ? styles.frameWrapFull : ""}`}>
@@ -7341,6 +7406,7 @@ const useSkillInfo = useCallback((name: string) => {
                     <span><Coins size="1em" /><b>{s.money}</b></span>
                     {activity && <span><Ticket size="1em" /><b>{couponTickets}</b></span>}
                     <span><Gem size="1em" /><b>{Object.values(s.souls).reduce((sum, n) => sum + (Number(n) || 0), 0)}</b></span>
+                    <button type="button" className={styles.fieldCheckinBtn} title={checkedInToday ? "今日已签到" : "每日签到"} onClick={() => openPanel("checkin")}><CalendarCheck size="1em" /><span>签到</span>{!checkedInToday && <i />}</button>
                     <button type="button" title="设置" onClick={() => openPanel("settings")}><Settings size="1em" /></button>
                   </div>
                 </div>
@@ -7743,14 +7809,15 @@ const useSkillInfo = useCallback((name: string) => {
                 <span className={styles.hubResPill}><Coins size="1.15em" /><b>{s.money}</b><small>金</small></span>
                 {activity && <span className={styles.hubResPill}><Ticket size="1.15em" /><b>{couponTickets}</b><small>孔明券</small></span>}
                 <span className={styles.hubResPill}><Gem size="1.15em" /><b>{Object.values(s.souls).reduce((sum, n) => sum + (Number(n) || 0), 0)}</b><small>元神</small></span>
+                <button type="button" className={styles.hubCheckinBtn} title={checkedInToday ? "今日已签到" : "每日签到"} onClick={() => openPanel("checkin")}><CalendarCheck size="1.1em" /><b>签到</b>{!checkedInToday && <i />}</button>
                 <button type="button" className={styles.hubRoundBtn} title="返回探索" onClick={closePanel}><LogOut size="1.15em" /></button>
               </div>
             </div>
             <div className={styles.hubMain}>
               <aside className={styles.hubSide}>
-                <span className={styles.hubKicker}>中军大帐 · 军帐功能区</span>
+                <span className={styles.hubKicker}>中军 · 功能菜单</span>
                 <h1>调兵遣将</h1>
-                <p>选择右侧功能卡片进入对应军帐页面。方向键 / WASD 移动光标，J 确认，K 返回探索。</p>
+                <p>选择右侧功能卡片进入对应页面。方向键 / WASD 移动光标，J 确认，K 返回探索。</p>
                 <div className={styles.hubStats}>
                   <span><b>{s.party.length}</b><small>出战部将</small></span>
                   <span><b>{s.reserve.length}</b><small>待命部将</small></span>
@@ -7763,10 +7830,6 @@ const useSkillInfo = useCallback((name: string) => {
                 </div>
               </aside>
               <div className={styles.hubPanel}>
-                <div className={styles.hubPanelHead}>
-                  <h2>军帐功能区</h2>
-                  <span className={styles.hubHint}><b>J</b> 确认　<b>K</b> 返回　<b>W/S</b> 移动</span>
-                </div>
                 <ul className={styles.rootMenu}>
                   {rootLabels.map((label, i) => {
                     const kind = ROOT_ITEMS[i] ?? "back";
@@ -7819,7 +7882,7 @@ const useSkillInfo = useCallback((name: string) => {
           <div className={styles.panelLayer}>
             <div className={styles.panel}>
               <div className={styles.panelHead}>
-                <h2>{GENERAL_MODULE_KINDS.includes(panel.kind) ? "部将" : panelTitle[panel.kind] ?? "军帐"}</h2>
+                <h2>{GENERAL_MODULE_KINDS.includes(panel.kind) ? "部将" : panelTitle[panel.kind] ?? "菜单"}</h2>
                 <span>{GENERAL_MODULE_KINDS.includes(panel.kind) ? "Q/E 切换页签　K 返回" : "K 返回"}</span>
               </div>
               {GENERAL_MODULE_KINDS.includes(panel.kind) && (
@@ -7836,6 +7899,57 @@ const useSkillInfo = useCallback((name: string) => {
                   ))}
                 </nav>
               )}
+
+              {panel.kind === "checkin" && (() => {
+                const now = new Date();
+                const keyOfToday = localDateKey(now);
+                const todayIdx = (now.getDay() + 6) % 7;
+                const weekStart = mondayOfWeek(now);
+                const days = CHECKIN_REWARDS.map((reward, i) => {
+                  const date = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + i);
+                  return { reward, date, key: localDateKey(date), weekday: CHECKIN_WEEKDAYS[i] };
+                });
+                const reward = CHECKIN_REWARDS[todayIdx];
+                const done = s.checkinDates.includes(keyOfToday);
+                return (
+                  <div className={`${styles.panelBody} ${styles.checkinBody}`} data-km-scroll="1">
+                    <div className={styles.checkinHero}>
+                      <div className={styles.checkinHeroPic}>
+                        <img src={reward.image} alt={reward.item} />
+                      </div>
+                      <div className={styles.checkinHeroText}>
+                        <span className={styles.checkinKicker}>今日签到 · {CHECKIN_WEEKDAYS[todayIdx]} · {now.getMonth() + 1}月{now.getDate()}日</span>
+                        <h3>{reward.item} <em>× {reward.count}</em></h3>
+                        <p>{reward.desc}</p>
+                        <button type="button" className={styles.checkinBtn} disabled={done} onClick={claimDailyCheckin}>
+                          {done ? "今日已签到" : "领取今日奖励"} <b>J</b>
+                        </button>
+                        <small>{done ? "明日再来领取新的签到奖励" : "奖励将放入武将随身物品栏，可在「物品」页查看"}</small>
+                      </div>
+                    </div>
+                    <div className={styles.checkinCalendar} aria-label="本周签到日历">
+                      {days.map(({ reward: r, date, key, weekday }, i) => {
+                        const claimed = s.checkinDates.includes(key);
+                        const isToday = key === keyOfToday;
+                        const future = i > todayIdx;
+                        return (
+                          <div
+                            key={key}
+                            className={`${styles.checkinDay} ${isToday ? styles.checkinToday : ""} ${claimed ? styles.checkinDone : ""} ${future ? styles.checkinFuture : ""}`}
+                          >
+                            <header><span>{weekday}</span><b>{date.getMonth() + 1}/{date.getDate()}</b></header>
+                            <div className={styles.checkinPic}><img src={r.image} alt={r.item} /></div>
+                            <strong>{r.item}</strong>
+                            <em>× {r.count}</em>
+                            <footer>{claimed ? "已签到" : isToday ? "今日可领" : future ? "未开启" : "已错过"}</footer>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <p className={styles.checkinNote}>签到按自然周（周一至周日）记录，每名角色每日可领取一次；错过的日期不能补签。</p>
+                  </div>
+                );
+              })()}
 
               {panel.kind === "generals" && (() => {
                 const owned = [...s.party, ...s.reserve];
