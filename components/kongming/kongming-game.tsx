@@ -28,6 +28,7 @@ import {
   type ChapterData,
   type CharacterData,
   type Content,
+  type EnemyStat,
   type EquipmentData,
   type EventChild,
   type FormationData,
@@ -286,17 +287,54 @@ function towerStorySoulForFloor(d: GameData, floor: number): string | null {
   if (pool.length === 0) return null;
   return pool[(Math.floor(floor / 10) - 1) % pool.length];
 }
+/** 去掉原版战报里给同名敌将加的「第七章」等章节前缀。 */
+function cleanEnemyGeneralName(name: string): string {
+  return String(name ?? "").replace(/^第[一二三四五六七八九十]+章/, "").trim();
+}
+/** 千层塔敌将候选池：只收有战斗模型、且在原版 EnemySkills 里有谋略点、计策与可用阵形的敌方武将。 */
 function towerEnemyPool(d: GameData): string[] {
   const names = new Set<string>();
-  for (const ch of d.content.chapters) {
-    for (const raw of ((ch as { generals?: string[] }).generals ?? [])) {
-      const name = String(raw).replace(/^第[一二三四五六七八九十]+章/, "").trim();
+  for (const arr of Object.values(d.content.enemyStats ?? {})) {
+    for (const e of arr ?? []) {
+      if (!e) continue;
+      const name = (e.character ?? cleanEnemyGeneralName(e.name)).trim();
+      if (!name || names.has(name) || GENERIC_ENEMY_NAMES.has(name)) continue;
       const c = d.characters.get(name);
-      if (c?.modelTexture) names.add(name);
+      if (!c?.modelTexture) continue;
+      const es = e.enemySkills ? d.enemySkills.get(e.enemySkills) : null;
+      if (!es || es.maxMp <= 0) continue;
+      const hasSkills = es.skills.some((sk) => d.skills.has(sk));
+      const hasFormations = es.formations.some((f) => d.formations.has(f));
+      if (hasSkills && hasFormations) names.add(name);
     }
   }
-  const list = [...names].filter((n) => !GENERIC_ENEMY_NAMES.has(n));
-  return list.length >= 5 ? list.sort() : [...list, "兵士", "山贼", "海贼", "贼兵", "黄巾兵"].slice(0, Math.max(5, list.length));
+  const list = [...names].sort();
+  if (list.length >= 5) return list;
+  return [...list, "兵士", "山贼", "海贼", "贼兵", "黄巾兵"].slice(0, Math.max(5, list.length));
+}
+/** 按姓名找该敌将在原版 enemyStats 里最完整的一条战斗数据（含 atk/def/model/enemySkills）。 */
+function towerEnemyStatForName(d: GameData, name: string): EnemyStat | null {
+  let best: EnemyStat | null = null;
+  let bestScore = -1;
+  const target = cleanEnemyGeneralName(name);
+  for (const arr of Object.values(d.content.enemyStats ?? {})) {
+    for (const e of arr ?? []) {
+      if (!e) continue;
+      const clean = cleanEnemyGeneralName(e.name);
+      const key = (e.character ?? clean).trim();
+      if (key !== target && clean !== target && e.name !== name) continue;
+      const es = e.enemySkills ? d.enemySkills.get(e.enemySkills) : null;
+      const skillCount = es ? es.skills.filter((sk) => d.skills.has(sk)).length : 0;
+      const formCount = es ? es.formations.filter((f) => d.formations.has(f)).length : 0;
+      const mp = es?.maxMp ?? 0;
+      const score = (mp > 0 ? 4 : 0) + (skillCount > 0 ? 4 : 0) + (formCount > 0 ? 4 : 0) + Math.min(3, skillCount) + Math.min(2, formCount);
+      if (score > bestScore) {
+        best = e;
+        bestScore = score;
+      }
+    }
+  }
+  return best;
 }
 function towerLineupForFloor(d: GameData, floor: number): string[] {
   const pool = towerEnemyPool(d);
@@ -314,15 +352,18 @@ function towerLineupForFloor(d: GameData, floor: number): string[] {
   while (picked.length < 5) picked.push("兵士");
   return picked;
 }
-/** 千层塔敌方装备 / 属性适配：层数越高装备等级、攻防、暴击、闪避和兵力倍率越高。 */
+/**
+ * 千层塔敌方装备 / 属性适配：层数越高装备等级、兵力、伤害、防御、暴击、闪避越高。
+ * 倍率保持温和（兵力最多 ×2、伤害最多约 ×2.1、防御最多 ×1.4），避免兵力与攻击同时放大后伤害平方级爆炸。
+ */
 function towerBonusForFloor(floor: number) {
   const f = Math.max(1, floor);
   const equipLevel = Math.min(10, 1 + Math.floor((f - 1) / 4));
-  const hpMul = 1 + Math.min(6, (f - 1) * 0.045);
-  const atkMul = 1 + Math.min(3.5, (f - 1) * 0.03) + equipLevel * 0.025;
-  const defMul = 1 + Math.min(2.8, (f - 1) * 0.025) + equipLevel * 0.02;
-  const crit = Math.min(50, 6 + Math.floor(f * 1.2) + equipLevel * 2);
-  const dodge = Math.min(38, 4 + Math.floor(f * 0.9) + equipLevel);
+  const hpMul = 1 + Math.min(1, (f - 1) * 0.01);
+  const atkMul = 1 + Math.min(0.9, (f - 1) * 0.009) + equipLevel * 0.02;
+  const defMul = 1 + Math.min(0.4, (f - 1) * 0.004) + equipLevel * 0.01;
+  const crit = Math.min(45, 5 + Math.floor(f * 0.4) + equipLevel * 1.5);
+  const dodge = Math.min(32, 3 + Math.floor(f * 0.3) + equipLevel);
   return { equipLevel, hpMul, atkMul, defMul, crit, dodge };
 }
 const GENERIC_ENEMY_NAMES = new Set(["兵士", "山贼", "海贼", "贼兵", "黄巾兵", "黄巾军", "杂兵"]);
@@ -404,6 +445,8 @@ interface BattleUnit {
   critPower: number;
   /** 闪避率（%）：抵消攻击方命中率，基础值 + 装备加成。 */
   dodge?: number;
+  /** 千层塔敌方标记：用于把塔内敌将计策伤害按我方兵力上限封顶，避免高星谋略秒杀。 */
+  towerFloor?: number;
   /** 原版 `BattleCharacterData.enemySkills.formations` → `BattleCharacter.Formations`：敌方 AI 可摆的阵形。 */
   formations?: string[];
   /** 原版 `Character.Id`：优先攻击目标按这个匹配。 */
@@ -2928,9 +2971,20 @@ export default function KongmingGame({
         star: clampStar(m.star ?? 1),
       };
     });
+    // 千层塔伤害校准基准：以我方当前存活队伍的平均兵力 / 攻击 / 武力 / 防御为锚点，
+    // 让每层敌将的普攻伤害约打我均兵力 7% 起步，避免套用后期关卡原始数值后在低层秒杀。
+    const towerParty = players.filter((p) => p.hp > 0);
+    const towerCount = Math.max(1, towerParty.length);
+    const towerAvgHp = towerParty.length ? towerParty.reduce((sum, p) => sum + p.maxHp, 0) / towerCount : 3000;
+    const towerAvgAtk = towerParty.length ? Math.max(1, towerParty.reduce((sum, p) => sum + p.atk, 0) / towerCount) : 20;
+    const towerAvgStr = towerParty.length ? Math.max(1, towerParty.reduce((sum, p) => sum + p.str, 0) / towerCount) : 60;
+    const towerAvgDef = towerParty.length ? Math.max(1, towerParty.reduce((sum, p) => sum + p.def, 0) / towerCount) : 15;
     const enemies: BattleUnit[] = configEnemies.map((name, index) => {
-      const real = battleStats?.[index] ?? null;
-      const characterName = real?.character ?? name;
+      const storyReal = battleStats?.[index] ?? null;
+      // 千层塔没有 battleName，按姓名回查原版 enemyStats，补齐敌将攻防、模型、谋略点、计策与可摆阵形。
+      const towerReal = towerFloor > 0 ? towerEnemyStatForName(d, name) : null;
+      const real = storyReal ?? towerReal;
+      const characterName = real?.character ?? cleanEnemyGeneralName(name);
       const c = d.characters.get(characterName) ?? d.characters.get(name);
       const hpList = ch?.hpList ?? [];
       const chapterHp = hpList.length > 1
@@ -2938,12 +2992,9 @@ export default function KongmingGame({
         : (hpList[0] ?? 180);
       // 敌方部将星级：野外遭遇随机 1–ENEMY_MAX_STAR；
       // 非野外剧情战与千层塔试炼的敌方武将全部固定当前最高星级，随 ENEMY_MAX_STAR 自动提升。
-      // 基础属性按同一星级公式折算（不截断到 5★）；兵力先按全局倍率（原版 ×10）再乘星级。
       const star = !wild || towerFloor > 0
         ? ENEMY_MAX_STAR
         : 1 + Math.floor(Math.random() * ENEMY_MAX_STAR);
-      const baseHp = real && real.maxHp >= 0 ? real.maxHp : (real ? chapterHp : Math.max(chapterHp, hpFor(c, d.hpLevels, s.level)));
-      const maxHp = Math.max(1, Math.round(scaleByStar(baseHp * HP_MULT, star) * (towerBonus?.hpMul ?? 1)));
       // 原版敌方谋略不是从角色可学表里挑的：BattleCharacterData.enemySkills 指向
       // EnemySkills 资产（含该敌将的谋略点与火 / 水 / 木 / 回复计策）。没有配表的
       // 杂兵才退回角色自身可学计策里等级最低的几手。
@@ -2954,10 +3005,35 @@ export default function KongmingGame({
       const str = scaleByStar(c?.stats[4] ?? ch?.str ?? 55, star);
       const ler = scaleByStar(c?.stats[5] ?? ch?.ler ?? 30, star);
       const spd = scaleByStar(c?.stats[6] ?? ch?.spd ?? 30, star);
+      let maxHp: number;
+      let atkVal: number;
+      let defVal: number;
+      if (towerFloor > 0 && towerBonus) {
+        const charHpFactor = clamp((real && real.maxHp > 0 ? real.maxHp : 4000) / 4000, 0.7, 1.35);
+        const charAtkFactor = clamp((real && real.atk > 0 ? real.atk : 60) / 100, 0.75, 1.35);
+        const charDefFactor = clamp((real && real.def > 0 ? real.def : 60) / 100, 0.85, 1.25);
+        const hpRaw = Math.max(10, Math.round(towerAvgHp * 0.6 * charHpFactor));
+        maxHp = Math.max(1, Math.round(hpRaw * towerBonus.hpMul));
+        // 按伤害公式反推敌方 atk，使命中我方平均防御单位时伤害≈目标值（±浮动 / 暴击）。
+        const targetDamage = Math.max(1, towerAvgHp * 0.055 * towerBonus.atkMul * charAtkFactor);
+        atkVal = Math.max(1, Math.round(
+          targetDamage * (towerAvgDef + Math.max(1, s.level)) * 10000 / (Math.max(1, str) * maxHp * 10),
+        ));
+        // 按我方普攻公式反推敌方 def：满兵时约 2 次普攻击杀（计入阵形减伤与我方残血后约 4~5 次）。
+        const rawDef = towerAvgAtk * towerAvgStr * towerAvgHp * 20 * (1 + s.level / 100)
+          / (10000 * Math.max(1, maxHp / 2));
+        defVal = Math.max(4, Math.round(rawDef * towerBonus.defMul * charDefFactor));
+      } else {
+        // 剧情 / 野外沿用原版 enemyStats 或章节兜底：兵力先 ×10 再乘星级。
+        const baseHp = real && real.maxHp >= 0 ? real.maxHp : (real ? chapterHp : Math.max(chapterHp, hpFor(c, d.hpLevels, s.level)));
+        maxHp = Math.max(1, Math.round(scaleByStar(baseHp * HP_MULT, star)));
+        atkVal = Math.round(scaleByStar(real && real.atk >= 0 ? real.atk : (c?.stats[2] || ch?.attack || 15), star));
+        defVal = Math.round(scaleByStar(real && real.def >= 0 ? real.def : (c?.stats[3] || ch?.defense || 10), star));
+      }
       return {
         key: `e${index}`,
         side: "enemy",
-        name: real?.name ?? (name || "兵士"),
+        name: real?.name && towerFloor <= 0 ? real.name : (cleanEnemyGeneralName(real?.name ?? name) || "兵士"),
         profile: c?.profile ?? characterName,
         model: real?.model ?? c?.modelTexture ?? null,
         star,
@@ -2966,8 +3042,8 @@ export default function KongmingGame({
         str,
         ler,
         spd,
-        atk: Math.round(scaleByStar(real && real.atk >= 0 ? real.atk : (c?.stats[2] || ch?.attack || 15), star) * (towerBonus?.atkMul ?? 1)),
-        def: Math.round(scaleByStar(real && real.def >= 0 ? real.def : (c?.stats[3] || ch?.defense || 10), star) * (towerBonus?.defMul ?? 1)),
+        atk: atkVal,
+        def: defVal,
         mp: enemySkillSet?.maxMp ?? (c?.stats[1] ?? 0),
         weaponBits: c?.weapon ?? 0,
         terrainBits: c?.terrain ?? 0,
@@ -2978,10 +3054,17 @@ export default function KongmingGame({
         critRate: Math.min(60, (c?.critRate ?? 10) + (towerBonus?.crit ?? 0)),
         critPower: c?.critPower ?? 1.2,
         dodge: Math.min(50, Math.max(0, Math.round(5 + Math.floor((c?.stats[6] ?? 30) / 30) + (towerBonus?.dodge ?? 0)))),
+        towerFloor: towerFloor > 0 ? towerFloor : undefined,
         // 原版 `BattleCharacterData.cs:66`：EnemyFormations 优先取 enemySkills.formations，
         // 没有配表才退回 BattleCharacterData.formations。AI 的随机变阵就从这里挑。
         formations: (enemySkillSet?.formations ?? (real as { formations?: string[] } | null)?.formations ?? [])
-          .filter((f) => d.formations.has(f)),
+          .filter((f) => {
+            const fm = d.formations.get(f);
+            if (!fm) return false;
+            // 千层塔：过滤“锋箭阵”这类边缘位 getHurt 仅 0.1（减伤 90%）的阵形，否则 AI 变阵后残血单位几乎打不动。
+            if (towerFloor > 0 && !fm.flatMags.every((m) => (m?.getHurt ?? 1) >= 0.5)) return false;
+            return true;
+          }),
         // 原版 `BattleCharacterData.ConvertToCharacter`：EnemyPriorityAttackTargets = attackTargets 的 CharacterData.id。
         priorityTargets: (real?.attackTargets ?? []).map((t) => t.id).filter((id) => Number.isFinite(id)),
       };
@@ -3276,7 +3359,13 @@ export default function KongmingGame({
       if (sk.damageCoef > 0) {
         // 兵力已整体 ×10；普攻公式随攻击者兵力同比放大，计策伤害也同比放大以保持比例。
         const raw = (sk.damageCoef * attacker.ler * HP_MULT) / 3200;
-        return Math.max(1, Math.round(raw * (0.85 + Math.random() * 0.3) * (1 + attacker.hp / Math.max(1, attacker.maxHp))));
+        let dmg = raw * (0.85 + Math.random() * 0.3) * (1 + attacker.hp / Math.max(1, attacker.maxHp));
+        // 千层塔敌将谋略按我方兵力封顶：首层约 9%，每层 +0.06 个百分点，最多 15%，避免 10★ 智力直接秒杀。
+        if (attacker.side === "enemy" && attacker.towerFloor && attacker.towerFloor > 0) {
+          const cap = defender.maxHp * (0.09 + 0.0006 * Math.min(attacker.towerFloor, 100));
+          dmg = Math.min(dmg, cap);
+        }
+        return Math.max(1, Math.round(dmg));
       }
       return damageOf(attacker, defender, { crit: false });
     };
@@ -3694,7 +3783,9 @@ export default function KongmingGame({
     const drops: string[] = [];
     const d = dataRef.current;
     // 记录已战胜过的敌将，供野外遭遇提高再次遇到他们的概率。
-    const defeatedNames = won ? enemies.map((e) => e.name).filter((n) => !GENERIC_ENEMY_NAMES.has(n)) : [];
+    const defeatedNames = won
+      ? Array.from(new Set(enemies.map((e) => cleanEnemyGeneralName(e.name)).filter((n) => n && !GENERIC_ENEMY_NAMES.has(n))))
+      : [];
     if (won && config?.wild) {
       const drop = d ? rollWildDrop(d, snapRef.current.chapter) : null;
       if (drop) {
@@ -3838,7 +3929,10 @@ export default function KongmingGame({
       else if (roll >= 35) offset = 0;
       else if (roll >= 15) offset = -1;
       const count = clamp(alive + offset, 1, 5);
-      const pool = [...(ch?.generals ?? [])];
+      const chapterPool = [...(ch?.generals ?? [])].map(cleanEnemyGeneralName).filter(Boolean);
+      const defeatedPool = s.defeatedEnemies.filter((n) => d.characters.has(n) && !GENERIC_ENEMY_NAMES.has(n));
+      // 当前章节敌将 + 所有已战胜过的敌将（含千层塔里赢过的）都进入野外遭遇池。
+      const pool = Array.from(new Set([...chapterPool, ...defeatedPool]));
       const remembered = pool.filter((n) => s.defeatedEnemies.includes(n));
       const picked: string[] = [];
       if (pool.length > 0 && (remembered.length > 0 ? Math.random() < 0.9 : Math.floor(Math.random() * 4) !== 0)) {
@@ -3993,6 +4087,10 @@ export default function KongmingGame({
         towerBest: s.towerBest,
         defeatedEnemies: s.defeatedEnemies,
         battleOutcome: s.battle?.outcome ?? null,
+        battleUnits: s.battle?.units.map((u) => ({
+          side: u.side, name: u.name, star: u.star, hp: u.hp, maxHp: u.maxHp,
+          atk: u.atk, def: u.def, str: u.str, mp: u.mp, skills: u.skills, formations: u.formations ?? [],
+        })) ?? null,
         shopTier: s.shopTier,
         x: s.x,
         y: s.y,

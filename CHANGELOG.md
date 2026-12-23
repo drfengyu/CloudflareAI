@@ -1,3 +1,18 @@
+## [0.108.48] - 2026-12-23
+
+### 千层塔敌将谋略阵形、伤害校准与野外遭遇联动
+
+- **敌将战斗数据修复**：千层塔此前没有 `battleName`，`makeBattleUnits` 取不到 `enemyStats`，导致塔内敌将 `atk` / `def` 退回章节兜底值（攻 30 / 防 18）、`enemySkills` 与可摆阵形为空（情报页显示「尚未习得计策」）。新增 `towerEnemyStatForName(d, name)` 按姓名回查原版 `enemyStats`，`towerEnemyPool` 改为只收 `EnemySkills` 中 `maxMp > 0`、有可用计策与可用阵形且 `Character.modelTexture` 存在的敌将（当前约 80 名候选），保证 5 人阵容全部带谋略点 / 计策 / 阵形。
+- **伤害校准**：千层塔敌将兵力 / 攻击 / 防御改为以 `players` 中存活成员的平均 `maxHp / atk / str / def` 为锚点反推：
+  - 兵力 `hpRaw = towerAvgHp × 0.6 × charHpFactor`，其中 `charHpFactor = clamp(enemyStats.maxHp / 4000, 0.7, 1.35)`；再乘 `towerBonus.hpMul`。
+  - 攻击按 `targetDamage = towerAvgHp × 0.055 × atkMul × charAtkFactor` 反推 `atk`，使首层普攻约打我方平均兵力 5.5%，随层数温和增长；`charAtkFactor = clamp(enemyStats.atk / 100, 0.75, 1.35)`。
+  - 防御按我方满兵普攻约 2 次击杀本层敌将反推（计入阵形减伤与残血后约 4~5 次，不再拖成持久战），`charDefFactor = clamp(enemyStats.def / 100, 0.85, 1.25)`；层数越高越耐打。
+  - 千层塔敌将可摆阵形过滤掉「锋箭阵」这类边缘位 `getHurt = 0.1`（减伤 90%）的阵形，避免 AI 变阵后残血单位只受几百伤害；修复了强队打第 1 层仍久攻不下的问题。
+  - 千层塔敌将计策伤害在 `skillDamage` 中按目标 `maxHp` 封顶：首层 9%，每层 +0.06 个百分点，最多 15%；修复 10★ 严颜「大热计」3379 直接秒杀赵云（3225 兵力）的问题。
+  - `towerBonusForFloor` 倍率收敛为 `hpMul ≤ 2.0`、`atkMul ≤ 2.1`、`defMul ≤ 1.4`，暴击 ≤ 45%、闪避 ≤ 32%，避免攻击与兵力同时放大导致伤害按乘积平方增长。
+- **野外遭遇联动**：`runBattle` 胜利时的 `defeatedNames` 统一经 `cleanEnemyGeneralName` 去掉「第七章」等章节前缀；`tryEncounter` 的候选池改为「当前章节敌将 + `defeatedEnemies` 中所有有角色数据的敌将」，因此千层塔赢过的敌将也会进入野外遭遇池，并继续按 90% 概率出现敌将、65% / 45% 优先从已战胜名单抽取的加权逻辑提高再次遭遇概率。
+- **实机核对（1440×900，Chrome）**：12 级 1★ 初始队伍挑战第 1 层，敌将为夏侯渊 / 严颜 / 张允 / 魏延 / 蒯越，全部 10★ 且 `mp` 40–240、计策 4–5 个、阵形 1–2 个；敌方情报页谋略栏显示「火神计 水龙计 完复计 暗杀计 策返计」且版面不重叠，战斗中出现「张允 摆起了 一字阵」的 AI 变阵与「火神计」等计策伤害；随后用 50 级 5★ 队伍实机打完第 1 层，胜利结算后 `towerFloor` 由 1 升至 2、`towerBest = 1`、`money +245`，`defeatedEnemies` 写入 `["夏侯渊","严颜","张允","魏延","蒯越"]`，该名单经 `tryEncounter` 进入野外遭遇池。
+
 ## [0.108.47] - 2026-12-23
 
 ### 千层塔限时试炼、常驻召唤与探索功能栏重排
