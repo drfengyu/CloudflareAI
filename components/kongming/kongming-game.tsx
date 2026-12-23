@@ -203,6 +203,8 @@ type PanelKind =
   | "load"
   | "settings"
   | "checkin"
+  | "summon"
+  | "tower"
   | "story";
 
 /** 军帐根菜单顺序；末尾“返回”不占 PanelKind。 */
@@ -250,6 +252,80 @@ function mondayOfWeek(d: Date) {
   out.setDate(out.getDate() - ((out.getDay() + 6) % 7));
   return out;
 }
+/** 千层塔限时试炼：14 天一期的固定轮换，本期结束自动进入下一期并重置层数。 */
+const TOWER_SEASON_DAYS = 14;
+const TOWER_SEASON_ANCHOR = new Date(2026, 11, 1, 0, 0, 0, 0).getTime();
+const TOWER_DAY_MS = 24 * 60 * 60 * 1000;
+function towerSeasonNow(now = new Date()) {
+  const step = TOWER_SEASON_DAYS * TOWER_DAY_MS;
+  const elapsed = Math.max(0, now.getTime() - TOWER_SEASON_ANCHOR);
+  const idx = Math.floor(elapsed / step);
+  const start = new Date(TOWER_SEASON_ANCHOR + idx * step);
+  const end = new Date(start.getTime() + step);
+  const remainingMs = Math.max(0, end.getTime() - now.getTime());
+  const fm = (d: Date) => `${d.getMonth() + 1}/${d.getDate()}`;
+  return {
+    id: localDateKey(start),
+    label: `${fm(start)} - ${fm(new Date(end.getTime() - 1))}`,
+    end,
+    remainingMs,
+    days: Math.floor(remainingMs / TOWER_DAY_MS),
+    hours: Math.floor((remainingMs % TOWER_DAY_MS) / (60 * 60 * 1000)),
+  };
+}
+function towerFloorInSeason(s: { towerSeason: string; towerFloor: number }, seasonId: string) {
+  return s.towerSeason === seasonId ? Math.max(1, Math.floor(s.towerFloor || 1)) : 1;
+}
+function towerBestInSeason(s: { towerSeason: string; towerBest: number }, seasonId: string) {
+  return s.towerSeason === seasonId ? Math.max(0, Math.floor(s.towerBest || 0)) : 0;
+}
+const TOWER_STORY_SOULS = ["刘备", "关羽", "张飞", "赵云", "诸葛亮", "庞统", "黄忠", "马超", "魏延", "姜维", "徐庶", "法正"];
+function towerStorySoulForFloor(d: GameData, floor: number): string | null {
+  if (floor <= 0 || floor % 10 !== 0) return null;
+  const pool = TOWER_STORY_SOULS.filter((n) => d.characters.has(n));
+  if (pool.length === 0) return null;
+  return pool[(Math.floor(floor / 10) - 1) % pool.length];
+}
+function towerEnemyPool(d: GameData): string[] {
+  const names = new Set<string>();
+  for (const ch of d.content.chapters) {
+    for (const raw of ((ch as { generals?: string[] }).generals ?? [])) {
+      const name = String(raw).replace(/^第[一二三四五六七八九十]+章/, "").trim();
+      const c = d.characters.get(name);
+      if (c?.modelTexture) names.add(name);
+    }
+  }
+  const list = [...names].filter((n) => !GENERIC_ENEMY_NAMES.has(n));
+  return list.length >= 5 ? list.sort() : [...list, "兵士", "山贼", "海贼", "贼兵", "黄巾兵"].slice(0, Math.max(5, list.length));
+}
+function towerLineupForFloor(d: GameData, floor: number): string[] {
+  const pool = towerEnemyPool(d);
+  let seed = ((floor * 2654435761) ^ 0x9e3779b9) >>> 0;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const copy = [...pool];
+  const picked: string[] = [];
+  while (picked.length < 5 && copy.length > 0) {
+    const idx = Math.floor(rand() * copy.length);
+    picked.push(copy.splice(idx, 1)[0]);
+  }
+  while (picked.length < 5) picked.push("兵士");
+  return picked;
+}
+/** 千层塔敌方装备 / 属性适配：层数越高装备等级、攻防、暴击、闪避和兵力倍率越高。 */
+function towerBonusForFloor(floor: number) {
+  const f = Math.max(1, floor);
+  const equipLevel = Math.min(10, 1 + Math.floor((f - 1) / 4));
+  const hpMul = 1 + Math.min(6, (f - 1) * 0.045);
+  const atkMul = 1 + Math.min(3.5, (f - 1) * 0.03) + equipLevel * 0.025;
+  const defMul = 1 + Math.min(2.8, (f - 1) * 0.025) + equipLevel * 0.02;
+  const crit = Math.min(50, 6 + Math.floor(f * 1.2) + equipLevel * 2);
+  const dodge = Math.min(38, 4 + Math.floor(f * 0.9) + equipLevel);
+  return { equipLevel, hpMul, atkMul, defMul, crit, dodge };
+}
+const GENERIC_ENEMY_NAMES = new Set(["兵士", "山贼", "海贼", "贼兵", "黄巾兵", "黄巾军", "杂兵"]);
 /** 合并进「部将」模块的页签：详情 / 上下阵 / 队列顺序 / 元神 / 图鉴。 */
 const GENERAL_MODULE_KINDS: PanelKind[] = ["generals", "roster", "party", "souls", "codex"];
 const GENERAL_MODULE_TABS: { kind: PanelKind; label: string }[] = [
@@ -270,6 +346,9 @@ const ROOT_ICONS: Record<string, LucideIcon> = {
   formations: Compass,
   souls: Sparkles,
   codex: BookOpen,
+  checkin: CalendarCheck,
+  summon: Sparkles,
+  tower: Flame,
   mall: ShoppingBag,
   story: ScrollText,
   save: Save,
@@ -288,6 +367,9 @@ interface PanelState {
   note?: string | null;
   /** 编成里正被拿起的武将下标；不为 null 时 W/S 直接移动该武将。 */
   drag?: number | null;
+  /** 召唤功能块 / 券房招募共用的抽卡揭晓列表。 */
+  rolls?: GachaRoll[] | null;
+  reveal?: number;
 }
 
 interface DialogueState {
@@ -910,6 +992,12 @@ interface SavePayload {
   gachaPity?: number;
   /** 已签到日期（YYYY-MM-DD，按本地自然日记录）。 */
   checkinDates?: string[];
+  /** 野外已战胜过的敌将名（提高再次遭遇概率）。 */
+  defeatedEnemies?: string[];
+  /** 千层塔限时试炼：期号、当前层（下一层待挑战）、历史最高通过层。 */
+  towerSeason?: string;
+  towerFloor?: number;
+  towerBest?: number;
   /** 券房寄存处的物品。 */
   storage?: BagSlot[];
   money: number;
@@ -948,6 +1036,10 @@ interface Snap {
   souls: Record<string, number>;
   gachaPity: number;
   checkinDates: string[];
+  defeatedEnemies: string[];
+  towerSeason: string;
+  towerFloor: number;
+  towerBest: number;
   storage: BagSlot[];
   money: number;
   /** 本档通过活动券等站外货币换得的金，计入「游戏充值活动」。 */
@@ -1474,6 +1566,10 @@ const EMPTY_SNAP: Snap = {  ready: false,
   souls: {},
   gachaPity: 0,
   checkinDates: [],
+  defeatedEnemies: [],
+  towerSeason: "",
+  towerFloor: 1,
+  towerBest: 0,
   storage: [],
   money: 0,
   activityRechargeGold: 0,
@@ -2792,11 +2888,12 @@ export default function KongmingGame({
   /* Battle                                                              */
   /* ------------------------------------------------------------------ */
 
-  const makeBattleUnits = useCallback((configEnemies: string[], formation: string, battleName?: string, wild = false) => {
+  const makeBattleUnits = useCallback((configEnemies: string[], formation: string, battleName?: string, wild = false, towerFloor = 0) => {
     const d = currentData();
     const s = snapRef.current;
     const ch = d.content.chapters.find((c) => c.id === s.chapter) ?? d.content.chapters[0];
     const battleStats = battleName ? d.content.enemyStats?.[battleName] : undefined;
+    const towerBonus = towerFloor > 0 ? towerBonusForFloor(towerFloor) : null;
     const players: BattleUnit[] = s.party.filter((m) => !m.dead).map((m, index) => {
       const st = memberCombatStats(m);
       const c = d.characters.get(m.name);
@@ -2839,14 +2936,14 @@ export default function KongmingGame({
       const chapterHp = hpList.length > 1
         ? hpList[Math.floor(Math.random() * (hpList.length - 1))]
         : (hpList[0] ?? 180);
-      // 敌方部将同样带星级：野外遭遇与普通敌兵随机 1–ENEMY_MAX_STAR；
-      // 非野外剧情战的敌方首领（第一个敌将 / 头像位）固定当前最高星级，随 ENEMY_MAX_STAR 自动提升。
+      // 敌方部将星级：野外遭遇随机 1–ENEMY_MAX_STAR；
+      // 非野外剧情战与千层塔试炼的敌方武将全部固定当前最高星级，随 ENEMY_MAX_STAR 自动提升。
       // 基础属性按同一星级公式折算（不截断到 5★）；兵力先按全局倍率（原版 ×10）再乘星级。
-      const star = !wild && index === 0
+      const star = !wild || towerFloor > 0
         ? ENEMY_MAX_STAR
         : 1 + Math.floor(Math.random() * ENEMY_MAX_STAR);
       const baseHp = real && real.maxHp >= 0 ? real.maxHp : (real ? chapterHp : Math.max(chapterHp, hpFor(c, d.hpLevels, s.level)));
-      const maxHp = Math.max(1, scaleByStar(baseHp * HP_MULT, star));
+      const maxHp = Math.max(1, Math.round(scaleByStar(baseHp * HP_MULT, star) * (towerBonus?.hpMul ?? 1)));
       // 原版敌方谋略不是从角色可学表里挑的：BattleCharacterData.enemySkills 指向
       // EnemySkills 资产（含该敌将的谋略点与火 / 水 / 木 / 回复计策）。没有配表的
       // 杂兵才退回角色自身可学计策里等级最低的几手。
@@ -2869,8 +2966,8 @@ export default function KongmingGame({
         str,
         ler,
         spd,
-        atk: scaleByStar(real && real.atk >= 0 ? real.atk : (c?.stats[2] || ch?.attack || 15), star),
-        def: scaleByStar(real && real.def >= 0 ? real.def : (c?.stats[3] || ch?.defense || 10), star),
+        atk: Math.round(scaleByStar(real && real.atk >= 0 ? real.atk : (c?.stats[2] || ch?.attack || 15), star) * (towerBonus?.atkMul ?? 1)),
+        def: Math.round(scaleByStar(real && real.def >= 0 ? real.def : (c?.stats[3] || ch?.defense || 10), star) * (towerBonus?.defMul ?? 1)),
         mp: enemySkillSet?.maxMp ?? (c?.stats[1] ?? 0),
         weaponBits: c?.weapon ?? 0,
         terrainBits: c?.terrain ?? 0,
@@ -2878,9 +2975,9 @@ export default function KongmingGame({
         defending: false,
         attackTimes: ((c?.weapon ?? 0) & 16) !== 0 ? 2 : 1,
         hitRate: 92,
-        critRate: c?.critRate ?? 10,
+        critRate: Math.min(60, (c?.critRate ?? 10) + (towerBonus?.crit ?? 0)),
         critPower: c?.critPower ?? 1.2,
-        dodge: Math.max(0, Math.round(5 + Math.floor((c?.stats[6] ?? 30) / 30))),
+        dodge: Math.min(50, Math.max(0, Math.round(5 + Math.floor((c?.stats[6] ?? 30) / 30) + (towerBonus?.dodge ?? 0)))),
         // 原版 `BattleCharacterData.cs:66`：EnemyFormations 优先取 enemySkills.formations，
         // 没有配表才退回 BattleCharacterData.formations。AI 的随机变阵就从这里挑。
         formations: (enemySkillSet?.formations ?? (real as { formations?: string[] } | null)?.formations ?? [])
@@ -2953,10 +3050,11 @@ export default function KongmingGame({
     });
   }, [mutate, takeItemFromParty]);
 
-  const runBattle = useCallback(async (enemyNames: string[], config?: { money?: number; exp?: number; name?: string; wild?: boolean }) => {
+  const runBattle = useCallback(async (enemyNames: string[], config?: { money?: number; exp?: number; name?: string; wild?: boolean; towerFloor?: number }) => {
     const s = snapRef.current;
     const battleNames = enemyNames.length ? enemyNames : ["兵士", "兵士"];
-    const { players, enemies } = makeBattleUnits(battleNames, s.formation, config?.name, !!config?.wild);
+    const towerFloor = config?.towerFloor ?? 0;
+    const { players, enemies } = makeBattleUnits(battleNames, s.formation, config?.name, !!config?.wild, towerFloor);
     const units = [...players, ...enemies];
     const battleDef = config?.name
       ? (dataRef.current?.content.battles.find((b) => b.name === config.name) as
@@ -3577,8 +3675,12 @@ export default function KongmingGame({
       if (!u) return m;
       return { ...m, hp: u.hp, maxHp: u.maxHp, dead: u.hp <= 0 };
     });
-    const rewardMoney = won ? Math.max(20, (config?.money && config.money > 0 ? config.money : 0) + 30 + snapRef.current.level * 4) : 0;
-    const rewardExp = won ? Math.max(12, config?.exp && config.exp > 0 ? config.exp : 8 + snapRef.current.level * 2) : 0;
+    const rewardMoney = won ? (towerFloor > 0
+      ? 100 + towerFloor * 45 + snapRef.current.level * 2
+      : Math.max(20, (config?.money && config.money > 0 ? config.money : 0) + 30 + snapRef.current.level * 4)) : 0;
+    const rewardExp = won ? (towerFloor > 0
+      ? 25 + towerFloor * 15
+      : Math.max(12, config?.exp && config.exp > 0 ? config.exp : 8 + snapRef.current.level * 2)) : 0;
     const leveled = rewardExp > 0
       ? addExp(rewardExp, snapRef.current.level, snapRef.current.exp)
       : { level: snapRef.current.level, exp: snapRef.current.exp, skills: [] as string[], formations: [] as string[] };
@@ -3590,8 +3692,10 @@ export default function KongmingGame({
     // 野外遭遇战胜利有概率掉落一件物品 / 道具，直接放进队伍随身物品栏（全队满格则不掉落）。
     let partyFinal = partyLevel;
     const drops: string[] = [];
+    const d = dataRef.current;
+    // 记录已战胜过的敌将，供野外遭遇提高再次遇到他们的概率。
+    const defeatedNames = won ? enemies.map((e) => e.name).filter((n) => !GENERIC_ENEMY_NAMES.has(n)) : [];
     if (won && config?.wild) {
-      const d = dataRef.current;
       const drop = d ? rollWildDrop(d, snapRef.current.chapter) : null;
       if (drop) {
         const res = giveItemToParty(partyLevel, drop, 1);
@@ -3601,7 +3705,34 @@ export default function KongmingGame({
         }
       }
     }
-    const outcomeTitle = config?.name?.replace(/^\d+-/, "") || "遭遇战";
+    // 千层塔胜利：层数前进、记录本期最高层、每 5 层掉金仙丹、每 10 层掉剧情武将元神 ×5。
+    let soulsAfter = snapRef.current.souls;
+    let towerSeasonId = snapRef.current.towerSeason;
+    let towerFloorNext = snapRef.current.towerFloor;
+    let towerBestNext = snapRef.current.towerBest;
+    if (won && towerFloor > 0 && d) {
+      const season = towerSeasonNow();
+      towerSeasonId = season.id;
+      towerFloorNext = towerFloor + 1;
+      towerBestNext = Math.max(towerFloor, towerBestInSeason(snapRef.current, season.id));
+      if (towerFloor % 5 === 0) {
+        const res = giveItemToParty(partyFinal, "金仙丹", 1);
+        if (res.left === 0) {
+          partyFinal = res.party;
+          drops.push("金仙丹 ×1");
+        } else {
+          drops.push("金仙丹（随身物品栏已满未发放）");
+        }
+      }
+      const soulName = towerStorySoulForFloor(d, towerFloor);
+      if (soulName) {
+        soulsAfter = { ...soulsAfter, [soulName]: (soulsAfter[soulName] ?? 0) + 5 };
+        drops.push(`${soulName}元神 ×5`);
+      }
+    }
+    const outcomeTitle = towerFloor > 0
+      ? `千层塔 · 第 ${towerFloor} 层`
+      : config?.name?.replace(/^\d+-/, "") || "遭遇战";
     const ended = new Promise<void>((resolve) => { battleEndResolve.current = resolve; });
     mutate((prev) => ({
       ...prev,
@@ -3619,6 +3750,11 @@ export default function KongmingGame({
         return { maxMp: nextLevelMax, mp: clamp(Math.round(nextMax * ratio), 0, nextMax) };
       })(),
       money: prev.money + rewardMoney,
+      souls: soulsAfter,
+      towerSeason: towerSeasonId,
+      towerFloor: towerFloorNext,
+      towerBest: towerBestNext,
+      ...(defeatedNames.length > 0 ? { defeatedEnemies: Array.from(new Set([...(prev.defeatedEnemies ?? []), ...defeatedNames])).slice(-80) } : {}),
       battle: prev.battle ? {
         ...prev.battle,
         pending: null,
@@ -3703,13 +3839,23 @@ export default function KongmingGame({
       else if (roll >= 15) offset = -1;
       const count = clamp(alive + offset, 1, 5);
       const pool = [...(ch?.generals ?? [])];
+      const remembered = pool.filter((n) => s.defeatedEnemies.includes(n));
       const picked: string[] = [];
-      if (pool.length > 0 && Math.floor(Math.random() * 4) !== 0) {
+      if (pool.length > 0 && (remembered.length > 0 ? Math.random() < 0.9 : Math.floor(Math.random() * 4) !== 0)) {
+        // 已战胜过的敌将在野外再次遭遇的概率大幅提高：优先从记忆名单抽一名，再按加权概率补全。
+        if (remembered.length > 0 && picked.length < count && Math.random() < 0.65) {
+          const name = remembered[Math.floor(Math.random() * remembered.length)];
+          picked.push(name);
+          pool.splice(pool.indexOf(name), 1);
+        }
         for (let i = 0; i < count && pool.length > 0; i++) {
-          if (Math.floor(Math.random() * 4) === 0) {
-            const idx = Math.floor(Math.random() * pool.length);
-            picked.push(pool[idx]);
-            pool.splice(idx, 1);
+          const rememberedNow = pool.filter((n) => s.defeatedEnemies.includes(n));
+          const chance = rememberedNow.length > 0 ? 0.45 : 0.25;
+          if (Math.random() < chance) {
+            const source = rememberedNow.length > 0 && Math.random() < 0.7 ? rememberedNow : pool;
+            const name = source[Math.floor(Math.random() * source.length)];
+            picked.push(name);
+            pool.splice(pool.indexOf(name), 1);
           }
         }
       }
@@ -3842,6 +3988,11 @@ export default function KongmingGame({
         })),
         reserve: s.reserve.map((m) => ({ name: m.name, star: m.star ?? 1, bag: m.bag, equipment: m.equipment })),
         money: s.money,
+        towerSeason: s.towerSeason,
+        towerFloor: s.towerFloor,
+        towerBest: s.towerBest,
+        defeatedEnemies: s.defeatedEnemies,
+        battleOutcome: s.battle?.outcome ?? null,
         shopTier: s.shopTier,
         x: s.x,
         y: s.y,
@@ -4847,6 +4998,10 @@ const openShop = useCallback(async () => {
       souls: s.souls,
       gachaPity: s.gachaPity,
       checkinDates: s.checkinDates,
+      defeatedEnemies: s.defeatedEnemies,
+      towerSeason: s.towerSeason,
+      towerFloor: s.towerFloor,
+      towerBest: s.towerBest,
       storage: s.storage,
       money: s.money,
       activityRechargeGold: s.activityRechargeGold ?? 0,
@@ -4952,6 +5107,11 @@ const openShop = useCallback(async () => {
     const loadCheckinDates = Array.isArray(save.checkinDates)
       ? Array.from(new Set(save.checkinDates.filter((x): x is string => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x)))).slice(-120)
       : [];
+    const loadDefeatedEnemies = Array.isArray(save.defeatedEnemies)
+      ? Array.from(new Set(save.defeatedEnemies.filter((x): x is string => typeof x === "string" && x.trim().length > 0))).slice(-80)
+      : [];
+    const loadTowerFloor = Math.max(1, Math.floor(Number(save.towerFloor) || 1));
+    const loadTowerBest = Math.max(0, Math.floor(Number(save.towerBest) || 0));
     const levelMaxMp = maxMpForLevel(save.level);
     const loadAdviser = save.adviser ?? null;
     const spMax = adviserMaxMpOf(party, loadAdviser, levelMaxMp);
@@ -4973,6 +5133,10 @@ const openShop = useCallback(async () => {
       souls: loadSouls,
       gachaPity: Math.max(0, Math.min(GACHA_SSR_PITY - 1, Math.floor(Number(save.gachaPity) || 0))),
       checkinDates: loadCheckinDates,
+      defeatedEnemies: loadDefeatedEnemies,
+      towerSeason: typeof save.towerSeason === "string" ? save.towerSeason : "",
+      towerFloor: loadTowerFloor,
+      towerBest: Math.max(loadTowerBest, loadTowerFloor - 1),
       storage: loadStorage,
       money: save.money,
       activityRechargeGold: save.activityRechargeGold ?? 0,
@@ -5251,10 +5415,11 @@ const gachaImageOf = useCallback((name: string): string | null => {
 const pullGacha = useCallback((count: 1 | 10) => {
   const d = currentData();
   const s = snapRef.current;
-  if (!s.room) return;
+  const summonPanel = s.panel?.kind === "summon";
+  if (!summonPanel && !s.room) return;
   const cost = count === 10 ? GACHA_TEN_COST : GACHA_SINGLE_COST;
   if (s.money < cost) { toast(`金不足：${count === 10 ? "十连" : "单抽"}需要 ${cost} 金`); return; }
-  if (s.room.rolls) return;
+  if (summonPanel ? s.panel?.rolls : s.room?.rolls) return;
   const pool = gachaPoolOf(d);
   if (pool.length === 0) { toast("招募池为空"); return; }
   const ssrPool = pool.filter((n) => {
@@ -5323,30 +5488,46 @@ const pullGacha = useCallback((count: 1 | 10) => {
     }
     if (rarity === "SSR" || rarity === "Ultra") pity = 0;
   }
-  mutate((prev) => ({
-    ...prev,
-    money: prev.money - cost,
-    activityConsumeGold: (prev.activityConsumeGold ?? 0) + cost,
-    party,
-    reserve,
-    souls,
-    gachaPity: pity,
-    room: prev.room ? { ...prev.room, rolls, reveal: 0, note: `消耗 ${cost} 金，获得 ${rolls.length} 项 · SSR+ 保底进度 ${pity}/${GACHA_SSR_PITY}` } : prev.room,
-  }));
+  const gachaNote = `消耗 ${cost} 金，获得 ${rolls.length} 项 · SSR+ 保底进度 ${pity}/${GACHA_SSR_PITY}`;
+  mutate((prev) => {
+    const common = {
+      money: prev.money - cost,
+      activityConsumeGold: (prev.activityConsumeGold ?? 0) + cost,
+      party,
+      reserve,
+      souls,
+      gachaPity: pity,
+      ...(summonPanel ? {} : {}),
+    };
+    if (prev.panel?.kind === "summon") return { ...prev, ...common, panel: { ...prev.panel, rolls, reveal: 0, note: gachaNote } };
+    return { ...prev, ...common, room: prev.room ? { ...prev.room, rolls, reveal: 0, note: gachaNote } : prev.room };
+  });
 }, [currentData, gachaImageOf, makeMember, mutate, recalcHp, toast]);
 
 /** 抽奖逐张揭晓动画：每 420ms 翻开一张。 */
 useEffect(() => {
   const room = snap.room;
-  if (!room?.rolls || room.reveal >= room.rolls.length) return;
+  const summon = snap.panel?.kind === "summon" ? snap.panel : null;
+  const reveal = room?.rolls ? room.reveal : summon?.rolls ? (summon.reveal ?? 0) : 0;
+  const total = room?.rolls?.length ?? summon?.rolls?.length ?? 0;
+  if (total <= 0 || reveal >= total) return;
   const timer = window.setTimeout(() => {
-    mutate((prev) => prev.room && prev.room.rolls ? { ...prev, room: { ...prev.room, reveal: Math.min(prev.room.rolls.length, prev.room.reveal + 1) } } : prev);
+    mutate((prev) => {
+      if (prev.room?.rolls) return { ...prev, room: { ...prev.room, reveal: Math.min(prev.room.rolls.length, prev.room.reveal + 1) } };
+      if (prev.panel?.kind === "summon" && prev.panel.rolls) {
+        return { ...prev, panel: { ...prev.panel, reveal: Math.min(prev.panel.rolls.length, (prev.panel.reveal ?? 0) + 1) } };
+      }
+      return prev;
+    });
   }, 420);
   return () => window.clearTimeout(timer);
-}, [snap.room, mutate]);
+}, [snap.room, snap.panel, mutate]);
 
 const closeGachaRolls = useCallback(() => {
-  mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, rolls: null, reveal: 0 } } : prev);
+  mutate((prev) => {
+    if (prev.panel?.kind === "summon") return { ...prev, panel: { ...prev.panel, rolls: null, reveal: 0 } };
+    return prev.room ? { ...prev, room: { ...prev.room, rolls: null, reveal: 0 } } : prev;
+  });
 }, [mutate]);
 
 /** 军帐 · 商城：用当期孔明券兑换元神 / 道具 / 装备（券在服务端扣减，成功后发放奖励）。 */
@@ -5449,6 +5630,19 @@ const buyMallOffer = useCallback(async (offerId: string) => {
     });
     toast(note);
   }, [giveItemToParty, mutate, toast]);
+
+  /** 千层塔：按本期当前层生成敌方阵容并进入试炼战斗（非野外战，敌方全员最高星并带装备 / 属性强化）。 */
+  const startTowerFloor = useCallback(() => {
+    const d = currentData();
+    const s = snapRef.current;
+    if (!d) return;
+    if (!s.party.some((m) => !m.dead)) { toast("没有可出战的武将"); return; }
+    const season = towerSeasonNow();
+    const floor = towerFloorInSeason(s, season.id);
+    const lineup = towerLineupForFloor(d, floor);
+    mutate((prev) => ({ ...prev, panel: null, toast: null }));
+    void runBattle(lineup, { towerFloor: floor });
+  }, [currentData, mutate, runBattle, toast]);
 
   const depositToStorage = useCallback((memberIndex: number, slotIndex: number) => {
   mutate((prev) => {
@@ -5612,6 +5806,10 @@ const useSkillInfo = useCallback((name: string) => {
       souls: {},
       gachaPity: 0,
       checkinDates: [],
+      defeatedEnemies: [],
+      towerSeason: "",
+      towerFloor: 1,
+      towerBest: 0,
       storage: [],
       room: null,
       money: start.money,
@@ -6393,7 +6591,7 @@ const useSkillInfo = useCallback((name: string) => {
       }
 
       if (p.kind === "generals") {
-        if (key === "KeyK") { openPanel("root"); return; }
+        if (key === "KeyK") { closePanel(); return; }
         const owned = [...s.party, ...s.reserve];
         if (key === "KeyA" || key === "KeyD") {
           mutate((prev) => prev.panel ? {
@@ -6421,13 +6619,33 @@ const useSkillInfo = useCallback((name: string) => {
       }
 
       if (p.kind === "checkin") {
-        if (key === "KeyK") { if (s.screen === "title") closePanel(); else openPanel("root"); return; }
+        if (key === "KeyK") { closePanel(); return; }
         if (key === "KeyJ") { claimDailyCheckin(); return; }
         return;
       }
-
+      if (p.kind === "summon") {
+        if (key === "KeyK") { if (p.rolls) closeGachaRolls(); else closePanel(); return; }
+        if (p.rolls) {
+          if (key === "KeyJ") {
+            const total = p.rolls.length;
+            mutate((prev) => prev.panel?.kind === "summon" ? { ...prev, panel: { ...prev.panel, reveal: total } } : prev);
+          }
+          return;
+        }
+        if (key === "KeyW" || key === "KeyS" || key === "KeyA" || key === "KeyD") {
+          mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: prev.panel.cursor === 1 ? 0 : 1 } } : prev);
+          return;
+        }
+        if (key === "KeyJ") { void pullGacha(p.cursor === 1 ? 10 : 1); return; }
+        return;
+      }
+      if (p.kind === "tower") {
+        if (key === "KeyK") { closePanel(); return; }
+        if (key === "KeyJ") { startTowerFloor(); return; }
+        return;
+      }
       if (p.kind === "settings") {
-        if (key === "KeyK") { if (s.screen === "title") closePanel(); else openPanel("root"); return; }
+        if (key === "KeyK") { closePanel(); return; }
         if (key === "KeyJ" || key === "KeyW" || key === "KeyS") mutate((prev) => ({ ...prev, speed: prev.speed >= 2 ? 0.75 : prev.speed + 0.25 }));
         return;
       }
@@ -6465,7 +6683,7 @@ const useSkillInfo = useCallback((name: string) => {
         return;
       }
       if (p.kind === "roster") {
-        if (key === "KeyK") { openPanel("root"); return; }
+        if (key === "KeyK") { closePanel(); return; }
         // 武将页：W/S 在所有武将间选择（前为出战、后为待命），J 下阵／上阵。
         const total = Math.max(1, s.party.length + s.reserve.length);
         if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? total - 1 : 1)) % total } } : prev);
@@ -6476,7 +6694,7 @@ const useSkillInfo = useCallback((name: string) => {
         return;
       }
       if (p.kind === "souls") {
-        if (key === "KeyK") { openPanel("root"); return; }
+        if (key === "KeyK") { closePanel(); return; }
         // 元神页：查看持有元神，已有武将 J 升星，未拥有且满 10 元神 J 合成 1★。
         const entries = soulEntriesOf(s.party, s.reserve, s.souls);
         if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? Math.max(1, entries.length) - 1 : 1)) % Math.max(1, entries.length) } } : prev);
@@ -6487,7 +6705,7 @@ const useSkillInfo = useCallback((name: string) => {
         return;
       }
       if (p.kind === "codex") {
-        if (key === "KeyK") { openPanel("root"); return; }
+        if (key === "KeyK") { closePanel(); return; }
         const entries = dataRef.current ? codexEntriesOf(dataRef.current, s.party, s.reserve, s.souls) : [];
         const count = Math.max(1, entries.length);
         if (key === "KeyW" || key === "KeyS") {
@@ -6503,7 +6721,7 @@ const useSkillInfo = useCallback((name: string) => {
         return;
       }
       if (p.kind === "mall") {
-        if (key === "KeyK") { openPanel("root"); return; }
+        if (key === "KeyK") { closePanel(); return; }
         // 商城页：用当期孔明券兑换元神 / 道具 / 装备，装备受已探索武器店档位限制。
         const mallOffers = dataRef.current ? mallOffersFor(dataRef.current, s.shopTier) : [];
         const count = Math.max(1, mallOffers.length);
@@ -6514,7 +6732,7 @@ const useSkillInfo = useCallback((name: string) => {
         }
         return;
       }
-      if (key === "KeyK") { if (p.kind === "load" || p.kind === "save") closePanel(); else openPanel("root"); return; }
+      if (key === "KeyK") { closePanel(); return; }
       if (p.kind === "party") {
         if (key === "Tab") {
           e.preventDefault();
@@ -6687,7 +6905,7 @@ const useSkillInfo = useCallback((name: string) => {
         return;
       }
       if (p.kind === "story") {
-        if (key === "KeyK") openPanel("root");
+        if (key === "KeyK") closePanel();
         return;
       }
       return;
@@ -6723,9 +6941,9 @@ const useSkillInfo = useCallback((name: string) => {
         move(dir[0], dir[1]);
       }
       else if (key === "KeyJ") void interact();
-      else if (key === "KeyK") openPanel("root");
+      else if (key === "KeyK") closePanel();
     }
-  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, claimDailyCheckin, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, saveGame, sellShopItem, startNewGame, swapReserveWithParty, synthesizeMember, toast, transferItem, unequipItem, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
+  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, claimDailyCheckin, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, saveGame, sellShopItem, startNewGame, startTowerFloor, swapReserveWithParty, synthesizeMember, toast, transferItem, unequipItem, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
 
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
@@ -6945,6 +7163,8 @@ const useSkillInfo = useCallback((name: string) => {
     codex: "图鉴",
     mall: "商城",
     checkin: "每日签到",
+    summon: "常驻召唤",
+    tower: "千层塔 · 限时试炼",
     story: "剧情",
     save: "保存进度",
     load: "读取进度",
@@ -6953,6 +7173,10 @@ const useSkillInfo = useCallback((name: string) => {
   const panel = s.panel;
   const todayKey = localDateKey(new Date());
   const checkedInToday = s.checkinDates.includes(todayKey);
+  const towerSeason = towerSeasonNow();
+  const towerFloor = towerFloorInSeason(s, towerSeason.id);
+  const towerBestFloor = towerBestInSeason(s, towerSeason.id);
+  const towerBonus = towerBonusForFloor(towerFloor);
   const battle = s.battle;
   const adviser = adviserMemberOf(s.party, s.adviser);
   /** 原版 TeamManager.AdviserMaxMp：实际可用的谋略点上限。 */
@@ -6996,11 +7220,14 @@ const useSkillInfo = useCallback((name: string) => {
     }
     return [...totals.entries()].map(([name, count]) => ({ name, count }));
   })();
-  /** 底部快捷栏（探索 / 军帐通用）：保留商城 / 部将 / 背包，不再单列「军帐」按钮。 */
+  /** 底部快捷栏（探索通用）：商城 / 部将 / 背包 / 阵形 / 谋略 / 召唤。 */
   const hubNavItems: { kind: PanelKind; label: string; Icon: LucideIcon }[] = [
     { kind: "mall", label: "商城", Icon: ShoppingBag },
     { kind: "generals", label: "部将", Icon: Users },
     { kind: "inventory", label: "背包", Icon: Backpack },
+    { kind: "formations", label: "阵形", Icon: Swords },
+    { kind: "skills", label: "谋略", Icon: BookOpen },
+    { kind: "summon", label: "召唤", Icon: Sparkles },
   ];
 
   return (
@@ -7018,7 +7245,7 @@ const useSkillInfo = useCallback((name: string) => {
           按 Windows 桌面版逐场景复刻。方向键 / WASD 移动，J 确认、K 取消，触屏可直接使用画面内虚拟按键。
         </p>
         <p className={styles.activityNote}>
-          大厅：初出茅庐 新游戏 · 匡扶汉室 读档 · 厉兵秣马 设置 · 解甲归田 退出；探索时按 K 打开功能菜单
+          大厅：初出茅庐 新游戏 · 匡扶汉室 读档 · 厉兵秣马 设置 · 解甲归田 退出；探索时使用底部功能栏与顶栏按钮
         </p>
       </div>
       <div ref={frameWrapRef} className={`${styles.frameWrap} ${fullscreenView ? styles.frameWrapFull : ""}`}>
@@ -7407,6 +7634,8 @@ const useSkillInfo = useCallback((name: string) => {
                     {activity && <span><Ticket size="1em" /><b>{couponTickets}</b></span>}
                     <span><Gem size="1em" /><b>{Object.values(s.souls).reduce((sum, n) => sum + (Number(n) || 0), 0)}</b></span>
                     <button type="button" className={styles.fieldCheckinBtn} title={checkedInToday ? "今日已签到" : "每日签到"} onClick={() => openPanel("checkin")}><CalendarCheck size="1em" /><span>签到</span>{!checkedInToday && <i />}</button>
+                    <button type="button" className={styles.fieldTowerBtn} title={`千层塔限时试炼 · 第 ${towerFloor} 层`} onClick={() => openPanel("tower")}><Flame size="1em" /><span>千层塔 {towerFloor}</span></button>
+                    <button type="button" title="保存进度" onClick={() => openPanel("save")}><Save size="1em" /></button>
                     <button type="button" title="设置" onClick={() => openPanel("settings")}><Settings size="1em" /></button>
                   </div>
                 </div>
@@ -7899,6 +8128,189 @@ const useSkillInfo = useCallback((name: string) => {
                   ))}
                 </nav>
               )}
+
+              {panel.kind === "summon" && (() => {
+                const rolls = panel.rolls ?? null;
+                const reveal = panel.reveal ?? 0;
+                return (
+                  <div className={`${styles.panelBody} ${styles.summonBody}`} data-km-scroll="1">
+                    {rolls ? (
+                      <>
+                        <div className={styles.summonResultHead}>
+                          <Sparkles size="1.1em" />
+                          <b>召唤结果</b>
+                          <span>已揭晓 {Math.min(reveal, rolls.length)} / {rolls.length}</span>
+                        </div>
+                        <div className={styles.gachaGrid}>
+                          {rolls.map((roll, i) => {
+                            if (i >= reveal) {
+                              return <div key={i} className={`${styles.gachaCard} ${styles.gachaCardBack}`}>？</div>;
+                            }
+                            const rollPalette = data.palettes.get(roll.name)
+                              ?? data.palettes.get(data.characters.get(roll.name)?.profile ?? "")
+                              ?? null;
+                            return (
+                              <div key={i} className={styles.gachaCard} data-star={roll.star || undefined}>
+                                {roll.image
+                                  ? <TintedSprite className={styles.gachaIcon} src={roll.image} palette={rollPalette} alt="" />
+                                  : <span className={styles.gachaIconText}>{roll.name[0]}</span>}
+                                <b>{roll.star > 0 ? `${starText(roll.star)} ` : ""}{roll.name}</b>
+                                <i className={styles.rarityBadge} data-rarity={roll.rarity}>{roll.rarity}</i>
+                                <em>
+                                  {roll.kind === "soul"
+                                    ? `元神 ×${roll.souls ?? 1}`
+                                    : roll.kind === "upgrade"
+                                      ? `升至 ${roll.star}★`
+                                      : roll.kind === "char"
+                                        ? "新武将 · 已入待命"
+                                        : `重复转化 · 元神 +${roll.souls ?? 0}`}
+                                </em>
+                                <small>{roll.desc}</small>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {panel.note && <p className={styles.vendorNote}>{panel.note}</p>}
+                        <div className={styles.summonFoot}>
+                          <button type="button" className={styles.summonBtn} onClick={() => { if (reveal < rolls.length) mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, reveal: rolls.length } } : prev); }} disabled={reveal >= rolls.length}>
+                            {reveal < rolls.length ? "全部翻开" : "已全部揭晓"}
+                          </button>
+                          <button type="button" className={styles.summonBtnGhost} onClick={closeGachaRolls}>返回召唤</button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className={styles.summonHero}>
+                          <div className={styles.summonHeroIcon}><Sparkles size="1.8em" /></div>
+                          <div>
+                            <span className={styles.checkinKicker}>常驻武将招募 · 限时常驻开放</span>
+                            <h3>名将集结 <em>单抽 / 十连</em></h3>
+                            <p>使用游戏内「金」招募常驻武将或元神，抽中的新武将自动进入待命，重复武将与多余元神可助武将升星。</p>
+                            <div className={styles.summonWallet}>
+                              <span><Coins size="1em" /> 所持 <b>{s.money}</b> 金</span>
+                              <span><Gem size="1em" /> SSR+ 保底 <b>{s.gachaPity}/{GACHA_SSR_PITY}</b></span>
+                            </div>
+                          </div>
+                        </div>
+                        <div className={styles.summonRates}>
+                          <span>武将概率 {Math.round(GACHA_CHARACTER_RATE * 100)}%</span>
+                          {GACHA_STAR_RATES.map(([star, rate]) => (
+                            <b key={star} data-star={star}>{star}★ {Math.round(rate * 100)}%</b>
+                          ))}
+                          <span>元神概率 {Math.round((1 - GACHA_CHARACTER_RATE) * 100)}%，稀有度权重递减</span>
+                          {GACHA_SOUL_RARITY_WEIGHTS.map(([tier, weight]) => (
+                            <b key={tier}>{tier} {((1 - GACHA_CHARACTER_RATE) * weight).toFixed(2)}%</b>
+                          ))}
+                        </div>
+                        <p className={styles.partyHint}>
+                          常驻池收录原版基础属性武/智 ≤ {GACHA_STAT_CAP}（255×80%）的常规敌我武将（含杂兵）。
+                          重复同星武将转化元神（1★→2、2★→5、3★→12、4★→25、5★→50），新武将进入待命；已有低星直接升星。
+                          累计 300 抽（300 券 / 金）必出 SSR 或 Ultra 武将，抽出后保底计数清零。
+                        </p>
+                        <div className={styles.summonActions}>
+                          <button
+                            type="button"
+                            className={`${styles.summonBtn} ${panel.cursor === 0 ? styles.summonBtnOn : ""}`}
+                            disabled={s.money < GACHA_SINGLE_COST}
+                            onClick={() => pullGacha(1)}
+                          >
+                            <span>单抽</span>
+                            <b>{GACHA_SINGLE_COST} 金</b>
+                            <small>{s.money < GACHA_SINGLE_COST ? "金不足" : "J / 点击招募"}</small>
+                          </button>
+                          <button
+                            type="button"
+                            className={`${styles.summonBtn} ${panel.cursor === 1 ? styles.summonBtnOn : ""}`}
+                            disabled={s.money < GACHA_TEN_COST}
+                            onClick={() => pullGacha(10)}
+                          >
+                            <span>十连</span>
+                            <b>{GACHA_TEN_COST} 金</b>
+                            <small>{s.money < GACHA_TEN_COST ? "金不足" : "九折 · 必出多项奖励"}</small>
+                          </button>
+                        </div>
+                        <p className={styles.checkinNote}>W/S 切换单抽与十连，J 确认招募；抽奖动画与物品立绘会在结果区逐项揭晓。</p>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {panel.kind === "tower" && (() => {
+                const season = towerSeasonNow();
+                const floor = towerFloorInSeason(s, season.id);
+                const best = towerBestInSeason(s, season.id);
+                const bonus = towerBonusForFloor(floor);
+                const lineup = data ? towerLineupForFloor(data, floor) : [];
+                const soulFloor = Math.ceil(floor / 10) * 10;
+                const soulName = data ? towerStorySoulForFloor(data, soulFloor) : null;
+                const money = 100 + floor * 45 + s.level * 2;
+                const exp = 25 + floor * 15;
+                return (
+                  <div className={`${styles.panelBody} ${styles.towerBody}`} data-km-scroll="1">
+                    <div className={styles.towerHero}>
+                      <div className={styles.towerHeroIcon}><Flame size="1.9em" /></div>
+                      <div>
+                        <span className={styles.checkinKicker}>限时试炼 · 第 {season.id.replace(/-/g, "")} 期 · {season.label}</span>
+                        <h3>千层塔 <em>第 {floor} 层</em></h3>
+                        <p>本期剩余 <b>{season.days} 天 {season.hours} 小时</b>，赛季结束自动重置层数并开启下一期；本期最高已通关 <b>{best}</b> 层。</p>
+                      </div>
+                      <div className={styles.towerFloorMark}>
+                        <small>当前层</small>
+                        <strong>{floor}</strong>
+                        <span>最高 {best}</span>
+                      </div>
+                    </div>
+                    <div className={styles.towerSection}>
+                      <h4>本层敌方阵容 <small>全员 {ENEMY_MAX_STAR}★ · 已适配新增属性与装备</small></h4>
+                      <div className={styles.towerLineup}>
+                        {lineup.map((name, i) => {
+                          const c = data?.characters.get(name);
+                          const face = faceForProfile(c?.profile || name);
+                          const rarity = rarityOfStats(c?.stats);
+                          return (
+                            <div key={`${name}-${i}`} className={styles.towerEnemy}>
+                              {face ? <img src={face} alt="" /> : <span>{name[0]}</span>}
+                              <b>{name}</b>
+                              <em>{starText(ENEMY_MAX_STAR)}</em>
+                              <i className={styles.rarityBadge} data-rarity={rarity}>{rarity}</i>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div className={styles.towerSection}>
+                      <h4>敌方强化 <small>随层数递升</small></h4>
+                      <div className={styles.towerBonusGrid}>
+                        <span>装备等级 <b>Lv {bonus.equipLevel}</b></span>
+                        <span>兵力 <b>×{bonus.hpMul.toFixed(2)}</b></span>
+                        <span>攻击 <b>×{bonus.atkMul.toFixed(2)}</b></span>
+                        <span>防御 <b>×{bonus.defMul.toFixed(2)}</b></span>
+                        <span>暴击 <b>+{bonus.crit}%</b></span>
+                        <span>闪避 <b>+{bonus.dodge}%</b></span>
+                      </div>
+                    </div>
+                    <div className={styles.towerSection}>
+                      <h4>本层胜利奖励</h4>
+                      <div className={styles.towerRewards}>
+                        <span><Coins size="1em" /> 金 <b>+{money}</b></span>
+                        <span><Sparkles size="1em" /> 经验 <b>+{exp}</b></span>
+                        {floor % 5 === 0 && <span><Shield size="1em" /> 金仙丹 <b>×1</b></span>}
+                        {floor % 10 === 0
+                          ? <span className={styles.towerSoulReward}><Gem size="1em" /> {soulName ?? "剧情武将"}元神 <b>×5</b></span>
+                          : <span><Gem size="1em" /> 第 {soulFloor} 层必掉 {soulName ?? "剧情武将"}元神 ×5</span>}
+                      </div>
+                      <p className={styles.checkinNote}>每 5 层额外掉落金仙丹 ×1；每 10 层额外掉落剧情武将元神 ×5，可直接用于升星或合成。</p>
+                    </div>
+                    <div className={styles.summonFoot}>
+                      <button type="button" className={styles.towerStartBtn} onClick={startTowerFloor}>
+                        <Swords size="1.05em" /> 挑战第 {floor} 层 <b>J</b>
+                      </button>
+                      <span className={styles.towerHint}>战斗失败将返回当前区域皇宫，层数不下降</span>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {panel.kind === "checkin" && (() => {
                 const now = new Date();

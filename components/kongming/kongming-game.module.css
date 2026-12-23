@@ -4053,3 +4053,111 @@
   box-shadow: 0 0 0 1px rgba(255, 228, 168, 0.06), 0 1.4em 3em rgba(0, 0, 0, 0.72) !important;
 }
 .panelHead h2 { color: #f5dfad; letter-spacing: 0.16em; }
+/* ===== v0.108.47 探索导航、签到排版、敌将页、召唤与千层塔 ===== */
+.fieldHudRes button.fieldTowerBtn { width: auto; padding: 0 0.72em; gap: 0.3em; border-color: rgba(232, 143, 74, 0.55); color: #ffb877; }
+.fieldHudRes button.fieldTowerBtn span { display: inline; height: auto; padding: 0; border: none; background: none; box-shadow: none; color: inherit; font-size: 1em; }
+.fieldHudNav button { min-width: 3.35em; padding: 0.32em 0.72em; }
+
+/* 签到日历：子项不收缩，避免窄/矮容器里文字互相叠放 */
+.checkinCalendar { flex: 0 0 auto; align-items: stretch; }
+.checkinDay { gap: 0.22em; overflow: hidden; }
+.checkinDay > * { flex-shrink: 0; }
+.checkinDay header { flex-shrink: 0; line-height: 1.3; min-height: 1.3em; }
+.checkinPic { flex: 0 0 auto; }
+.checkinDay strong { flex-shrink: 0; line-height: 1.28; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.checkinDay em { flex-shrink: 0; line-height: 1.25; }
+.checkinDay footer { flex-shrink: 0; line-height: 1.4; margin-top: auto; }
+
+/* 部将查看敌人页：八项属性改双列四行，信息区下移，避免与属性行重叠 */
+.battleEnemyPage .enemyStats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.18em 0.9em; top: 10%; width: 32%; font-size: 3.75cqh; line-height: 1.35; }
+.battleEnemyPage .enemyStats > div { min-width: 0; gap: 0.4em; }
+.battleEnemyPage .enemyStats b { width: 1em; flex: 0 0 auto; }
+.battleEnemyPage .enemyStats span { width: 2.15em; flex: 0 0 auto; font-size: 0.94em; }
+.battleEnemyPage .enemyStats i { min-width: 1.4em; height: 1.9cqh; }
+.battleEnemyPage .enemyMeta { top: 36%; width: 32%; gap: 0.35em 0.8em; font-size: 3.45cqh; line-height: 1.35; }
+.battleEnemyPage .enemyPortrait strong { font-size: 3.7cqh; letter-spacing: 0.08em; max-width: 100%; text-align: center; overflow: hidden; text-overflow: ellipsis; }
+.battleEnemyPage .enemySkillPanel { top: 10%; height: 68%; }
+
+/* 召唤（常驻招募）面板 */
+.summonBody { display: flex; flex-direction: column; gap: 0.85em; }
+.summonHero { display: flex; align-items: center; gap: 1em; padding: 0.9em 1.05em; flex: 0 0 auto; border: 1px solid rgba(207, 172, 98, 0.34); border-radius: 0.45em; background: radial-gradient(70% 130% at 12% 50%, rgba(170, 121, 42, 0.26), transparent 62%), linear-gradient(145deg, rgba(30, 34, 42, 0.94), rgba(7, 11, 14, 0.97)); box-shadow: inset 0 0 0 1px rgba(255, 231, 174, 0.04), 0 0.6em 1.4em rgba(0, 0, 0, 0.38); }
+.summonHeroIcon { flex: 0 0 auto; display: grid; place-items: center; width: clamp(76px, 7.4cqw, 116px); aspect-ratio: 1; border: 1px solid rgba(232, 191, 105, 0.62); border-radius: 0.42em; background: radial-gradient(circle, rgba(170, 119, 40, 0.42), rgba(8, 11, 14, 0.96)); color: #f4d086; box-shadow: 0 0 1.3em rgba(224, 172, 72, 0.22); }
+.summonHero > div:last-child { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.24em; }
+.summonHero h3 { margin: 0; color: #f7e3b7; font-size: clamp(20px, 1.9vw, 30px); font-weight: 700; letter-spacing: 0.08em; }
+.summonHero h3 em { color: #f1c56a; font-style: normal; font-size: 0.62em; letter-spacing: 0.04em; }
+.summonHero p { margin: 0; color: #c8bca2; font-size: clamp(12px, 0.96vw, 15px); line-height: 1.5; }
+.summonWallet { display: flex; flex-wrap: wrap; gap: 0.45em 1em; margin-top: 0.2em; color: #d9b36c; font-size: clamp(12px, 0.96vw, 15px); }
+.summonWallet span { display: inline-flex; align-items: center; gap: 0.3em; }
+.summonWallet b { color: #ffe3a6; }
+.summonRates { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35em 0.55em; font-size: clamp(10px, 0.86vw, 13px); color: #a89c85; }
+.summonRates b { padding: 0.14em 0.5em; border: 1px solid rgba(207, 172, 98, 0.35); border-radius: 999px; color: #f0d391; font-weight: 500; }
+.summonRates b[data-star="5"] { border-color: #f0c66e; color: #ffe6a8; background: rgba(126, 88, 28, 0.45); }
+.summonActions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8em; margin-top: 0.15em; }
+.summonBtn, .summonBtnGhost { display: flex; flex-direction: column; align-items: center; gap: 0.2em; padding: 0.7em 0.9em; border: 1px solid rgba(199, 166, 96, 0.4); border-radius: 0.4em; background: linear-gradient(160deg, rgba(28, 35, 39, 0.95), rgba(8, 12, 15, 0.98)); color: #ecd7a7; font: inherit; cursor: pointer; transition: border-color 0.15s, background 0.15s, transform 0.15s; }
+.summonBtn span { font-size: clamp(15px, 1.35vw, 22px); letter-spacing: 0.12em; }
+.summonBtn b { color: #f5c66b; font-size: clamp(13px, 1.05vw, 17px); }
+.summonBtn small { color: #9f9580; font-size: clamp(10px, 0.82vw, 12px); }
+.summonBtn:hover:not(:disabled), .summonBtnOn { border-color: #e8c271; background: linear-gradient(160deg, rgba(88, 64, 26, 0.95), rgba(22, 17, 9, 0.98)); transform: translateY(-1px); }
+.summonBtn:disabled { opacity: 0.45; cursor: default; }
+.summonBtnGhost { width: auto; flex-direction: row; padding: 0.45em 1.1em; font-size: clamp(12px, 1vw, 16px); }
+.summonFoot { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.6em 0.9em; }
+.summonFoot .summonBtn { flex: 1; }
+.summonResultHead { display: flex; align-items: center; gap: 0.5em; color: #f5d896; font-size: clamp(13px, 1.1vw, 18px); letter-spacing: 0.1em; }
+.summonResultHead span { margin-left: auto; color: #9f9580; font-size: 0.82em; }
+.gachaCard { animation: summonCardIn 0.28s ease-out both; }
+@keyframes summonCardIn { from { opacity: 0; transform: translateY(0.4em) scale(0.94); } to { opacity: 1; transform: none; } }
+
+/* 千层塔限时试炼面板 */
+.towerBody { display: flex; flex-direction: column; gap: 0.8em; }
+.towerHero { display: flex; align-items: center; gap: 1em; padding: 0.85em 1em; flex: 0 0 auto; border: 1px solid rgba(232, 149, 82, 0.42); border-radius: 0.45em; background: radial-gradient(70% 130% at 10% 45%, rgba(173, 84, 34, 0.3), transparent 62%), linear-gradient(145deg, rgba(36, 28, 26, 0.95), rgba(8, 10, 13, 0.98)); box-shadow: inset 0 0 0 1px rgba(255, 210, 160, 0.05), 0 0.6em 1.4em rgba(0, 0, 0, 0.4); }
+.towerHeroIcon { flex: 0 0 auto; display: grid; place-items: center; width: clamp(70px, 6.8cqw, 108px); aspect-ratio: 1; border: 1px solid rgba(240, 160, 92, 0.62); border-radius: 0.42em; background: radial-gradient(circle, rgba(184, 88, 34, 0.5), rgba(10, 10, 12, 0.97)); color: #ffb46e; box-shadow: 0 0 1.3em rgba(226, 122, 52, 0.25); }
+.towerHero > div:nth-child(2) { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.22em; }
+.towerHero h3 { margin: 0; color: #fbdcae; font-size: clamp(20px, 1.9vw, 30px); font-weight: 700; letter-spacing: 0.08em; }
+.towerHero h3 em { color: #ffb46e; font-style: normal; font-size: 0.66em; letter-spacing: 0.04em; }
+.towerHero p { margin: 0; color: #cdbfa8; font-size: clamp(12px, 0.96vw, 15px); line-height: 1.5; }
+.towerHero p b { color: #ffc98c; }
+.towerFloorMark { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: clamp(72px, 6.5cqw, 104px); padding: 0.35em 0.6em; border: 1px solid rgba(240, 160, 92, 0.4); border-radius: 0.4em; background: rgba(8, 10, 12, 0.62); }
+.towerFloorMark small { color: #b9a88c; font-size: clamp(10px, 0.8vw, 12px); letter-spacing: 0.12em; }
+.towerFloorMark strong { color: #ffc07a; font-size: clamp(26px, 2.5vw, 42px); line-height: 1.05; font-variant-numeric: tabular-nums; }
+.towerFloorMark span { color: #9d927e; font-size: clamp(10px, 0.8vw, 12px); }
+.towerSection { flex: 0 0 auto; padding: 0.65em 0.85em; border: 1px solid rgba(197, 165, 95, 0.24); border-radius: 0.4em; background: linear-gradient(160deg, rgba(25, 31, 35, 0.9), rgba(7, 11, 14, 0.96)); }
+.towerSection h4 { display: flex; align-items: baseline; gap: 0.6em; margin: 0 0 0.5em; color: #eed6a3; font-size: clamp(13px, 1.05vw, 17px); font-weight: 600; letter-spacing: 0.1em; }
+.towerSection h4 small { color: #8f8673; font-size: 0.72em; font-weight: 400; letter-spacing: 0.04em; }
+.towerLineup { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.55em; }
+.towerEnemy { position: relative; display: flex; flex-direction: column; align-items: center; gap: 0.2em; padding: 0.4em 0.35em; border: 1px solid rgba(197, 165, 95, 0.26); border-radius: 0.35em; background: rgba(6, 9, 12, 0.68); min-width: 0; }
+.towerEnemy img, .towerEnemy > span { width: min(100%, clamp(52px, 5vw, 78px)); aspect-ratio: 1; object-fit: cover; object-position: center 20%; border: 1px solid rgba(207, 172, 98, 0.35); border-radius: 0.25em; image-rendering: pixelated; display: grid; place-items: center; color: #e9c987; font-size: 1.4em; background: #0b0f12; }
+.towerEnemy b { color: #ecd8b0; font-size: clamp(11px, 0.92vw, 14px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.towerEnemy em { color: #f0b25e; font-style: normal; font-size: clamp(10px, 0.8vw, 12px); }
+.towerEnemy i { position: absolute; top: 0.25em; right: 0.25em; font-size: 0.62em; }
+.towerBonusGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.35em 0.7em; color: #b9ad97; font-size: clamp(11px, 0.9vw, 14px); }
+.towerBonusGrid span { display: flex; align-items: center; justify-content: space-between; gap: 0.4em; padding: 0.18em 0.5em; border-radius: 0.25em; background: rgba(0, 0, 0, 0.28); }
+.towerBonusGrid b { color: #ffc98c; font-weight: 600; font-variant-numeric: tabular-nums; }
+.towerRewards { display: flex; flex-wrap: wrap; gap: 0.4em 0.6em; margin-bottom: 0.35em; }
+.towerRewards span { display: inline-flex; align-items: center; gap: 0.3em; padding: 0.22em 0.6em; border: 1px solid rgba(197, 165, 95, 0.28); border-radius: 999px; background: rgba(0, 0, 0, 0.3); color: #c9bca4; font-size: clamp(11px, 0.9vw, 14px); }
+.towerRewards b { color: #ffe0a2; }
+.towerSoulReward { border-color: rgba(240, 198, 110, 0.6) !important; background: rgba(104, 73, 25, 0.42) !important; color: #ffe4b0 !important; }
+.towerStartBtn { display: inline-flex; align-items: center; justify-content: center; gap: 0.45em; padding: 0.6em 1.4em; border: 1px solid #f0b25e; border-radius: 0.35em; background: linear-gradient(145deg, #8a4b1e, #2d170a); color: #fff1d0; font: inherit; font-size: clamp(14px, 1.2vw, 19px); letter-spacing: 0.12em; cursor: pointer; box-shadow: 0 0.3em 0.9em rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 220, 170, 0.24); transition: filter 0.15s, transform 0.15s; }
+.towerStartBtn b { padding: 0 0.4em; border: 1px solid rgba(255, 214, 150, 0.55); border-radius: 0.2em; color: #ffe2a8; font-size: 0.72em; font-weight: 600; }
+.towerStartBtn:hover { filter: brightness(1.14); transform: translateY(-1px); }
+.towerHint { color: #8f8673; font-size: clamp(10px, 0.82vw, 12px); letter-spacing: 0.04em; }
+
+/* 召唤结果与千层塔紧凑排版：1440×900 下无需滚动即可看到底部操作按钮 */
+.summonBody .gachaGrid { gap: 0.35em; }
+.summonBody .gachaCard { font-size: 0.72em; padding: 0.3em 0.25em; gap: 0.12em; }
+.summonBody .gachaIcon, .summonBody .gachaIconText { max-width: 48px; height: 48px; }
+.summonBody .gachaCard small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.25; }
+.towerBody { gap: 0.55em; }
+.towerHero { padding: 0.6em 0.85em; }
+.towerHeroIcon { width: clamp(54px, 5.4cqw, 84px); }
+.towerHero h3 { font-size: clamp(18px, 1.65vw, 26px); }
+.towerHero p { font-size: clamp(11px, 0.88vw, 14px); }
+.towerFloorMark { padding: 0.25em 0.5em; }
+.towerFloorMark strong { font-size: clamp(24px, 2.2vw, 36px); }
+.towerSection { padding: 0.45em 0.7em; }
+.towerSection h4 { margin-bottom: 0.3em; font-size: clamp(12px, 0.96vw, 15px); }
+.towerEnemy { padding: 0.25em 0.25em; gap: 0.1em; }
+.towerEnemy img, .towerEnemy > span { width: min(100%, clamp(42px, 3.8vw, 58px)); }
+.towerBonusGrid { gap: 0.25em 0.55em; font-size: clamp(10px, 0.82vw, 13px); }
+.towerRewards { gap: 0.3em 0.45em; margin-bottom: 0.25em; }
+.towerRewards span { padding: 0.14em 0.5em; font-size: clamp(10px, 0.82vw, 13px); }
+.towerStartBtn { padding: 0.45em 1.2em; font-size: clamp(13px, 1.08vw, 17px); }
