@@ -322,6 +322,19 @@ function destinationFor(
   return undefined;
 }
 
+/**
+ * 大地图 新野 (13,19) 同时叠加了「新野建成初期 / 后期 / 新野」三个阶段的传送点。
+ * 原版由场景物件叠放与脚本推进共同决定当前阶段，这里按章节选对应城市场景：
+ * 第 3~4 章新野建成初期，第 5 章新野建成后期，第 6 章起为新野大城。
+ */
+function stageTransitionAllowed(scene: Scene, targetScene: string, chapter: number) {
+  if (scene.level === 3 && /^新野/.test(targetScene)) {
+    const wanted = chapter >= 6 ? "新野" : chapter >= 5 ? "新野建成后期" : "新野建成初期";
+    return targetScene === wanted;
+  }
+  return true;
+}
+
 /** 场景里 NPC 的实际显示位置：剧情 SetEventPosition 优先于漫步状态，避免脚本移动后仍卡在初始格。 */
 function sceneEventPos(
   e: SceneEvent,
@@ -4464,6 +4477,7 @@ export default function KongmingGame({
     const trans = scene.transitions
       .filter((t) => {
         if (t.when !== 1) return false;
+        if (!stageTransitionAllowed(scene, t.scene, s.chapter)) return false;
         return dist(t.pos[0], t.pos[1], x, y) < 0.8;
       })
       .sort((a, b) => dist(a.pos[0], a.pos[1], x, y) - dist(b.pos[0], b.pos[1], x, y))[0];
@@ -5881,7 +5895,9 @@ const useSkillInfo = useCallback((name: string) => {
     // 点的是店门 / 城门：直接走门，别把旁边站着的 NPC 当成点选对象。
     const door = scene.transitions.find((t) => dist(t.pos[0], t.pos[1], gx, gy) < 2.2);
     if (door) {
-      const near = scene.transitions.find((t) => dist(t.pos[0], t.pos[1], last.x, last.y) < 1.4);
+      const near = scene.transitions
+        .filter((t) => stageTransitionAllowed(scene, t.scene, last.chapter) && dist(t.pos[0], t.pos[1], last.x, last.y) < 1.4)
+        .sort((a, b) => dist(a.pos[0], a.pos[1], last.x, last.y) - dist(b.pos[0], b.pos[1], last.x, last.y))[0];
       if (near) {
         void loadSceneByName(near.scene, near.tag || undefined, near.type, near.destTag);
         return;
