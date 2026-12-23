@@ -4529,8 +4529,7 @@ export default function KongmingGame({
       const auto = scene.events.find((e) => e.when === 0 && e.id
         && !autoEventDone.current.has(`${level}:${e.id}`)
         && !cur.flags[e.id]
-        && eventVisible(e, cur.flags, chapter)
-        && !(e.hideAfter && e.names.some((n) => n.name && cur.party.some((m) => m.name === n.name))));
+        && eventVisible(e, cur.flags, chapter));
       if (!auto) return;
       autoEventDone.current.add(`${level}:${auto.id}`);
       void runEvent(auto).finally(() => window.setTimeout(runOne, 350));
@@ -4540,7 +4539,7 @@ export default function KongmingGame({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [snap.screen, snap.scene?.level, runEvent]);
+  }, [snap.screen, snap.scene?.level, snap.flags, runEvent]);
 
   const triggerOnEnter = useCallback(async (scene: Scene, x: number, y: number) => {
     if (locked.current) return;
@@ -5623,7 +5622,6 @@ const useSkillInfo = useCallback((name: string) => {
       .filter((e) => {
         if (!e.id || e.when !== 1) return false;
         if (!eventVisible(e, s.flags, chapterName(s.chapter))) return false;
-        if (e.hideAfter && e.names.some((n) => n.name && s.party.some((m) => m.name === n.name))) return false;
         const walk = npcWalkRef.current[npcWalkKey(e)];
         const p = sceneEventPos(e, scene.level, s.eventPos, walk);
         return dist(p[0], p[1], nx, ny) < 0.8;
@@ -5659,7 +5657,6 @@ const useSkillInfo = useCallback((name: string) => {
       // startHide 的 NPC 还没出现在脚本里，不能占住格子；徐州南门的陈登
       // 在第一章尚未登场，却会挡住唯一的出城通道。
       if (!eventVisible(e, s.flags, chapterName(s.chapter))) return false;
-      if (e.hideAfter && e.names.some((n) => n.name && s.party.some((m) => m.name === n.name))) return false;
       // 店铺店主是独立 GameObject，身体和阴影在 shop.pos（柜台后），事件格则
       // 落在柜台前沿。阻挡用柜台后实体位置，对话锚点用事件格，两者分开。
       const shop = shopNpcFor(scene.level);
@@ -5863,7 +5860,7 @@ const useSkillInfo = useCallback((name: string) => {
     };
     const pick = (test: (e: SceneEvent) => boolean) =>
       scene.events
-        .filter((e) => e.when === 2 && e.id && eventVisible(e, s.flags, chapterName(s.chapter)) && !(e.hideAfter && e.names.some((n) => n.name && s.party.some((m) => m.name === n.name))) && test(e))
+        .filter((e) => e.when === 2 && e.id && eventVisible(e, s.flags, chapterName(s.chapter)) && test(e))
         .sort((a, b) => dist(at(a)[0], at(a)[1], s.x, s.y) - dist(at(b)[0], at(b)[1], s.x, s.y))[0];
     const ev = pick(facing) ?? pick(canTalk);
     if (ev) { await runEvent(ev); return; }
@@ -5886,7 +5883,6 @@ const useSkillInfo = useCallback((name: string) => {
     return scene.events.some((e) => {
       if (!e.id || e.when !== 2) return false;
       if (!eventVisible(e, st.flags, chapterName(st.chapter))) return false;
-      if (e.hideAfter && e.names.some((n) => n.name && st.party.some((m) => m.name === n.name))) return false;
       const shop = shopNpcFor(scene.level);
       const walk = npcWalkRef.current[npcWalkKey(e)];
       const p = shop?.event === String(e.id)
@@ -6829,7 +6825,6 @@ const useSkillInfo = useCallback((name: string) => {
       ([k, actor]) => k.startsWith(`${e.id}#`) && actor.active === true,
     );
     if (eventSpawnsOnTrigger(scene?.level, e.id) && !s.flags[e.id] && !s.eventPos[e.id] && !spawnedByChildActor) return false;
-    if (e.hideAfter && e.names.some((n) => n.name && s.party.some((m) => m.name === n.name))) return false;
     const k = `${e.id}:${e.pos[0]}:${e.pos[1]}`;
     if (seenEvents.has(k)) return false;
     seenEvents.add(k);
