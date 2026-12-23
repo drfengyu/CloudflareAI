@@ -55,6 +55,9 @@ import type { ActivityCouponView } from "@/lib/activity/coupons";
 import { KongmingCouponPanel } from "./kongming-coupon-panel";
 import { gameAudio } from "@/lib/game/audio";
 import { SoundToggle } from "@/components/activity/sound-toggle";
+import {
+  Backpack, BookOpen, ChevronLeft, Coins, Compass, Crown, Flame, Gem, LogOut, Save, ScrollText, Settings, Shield, ShoppingBag, Sparkles, Swords, Tent, Ticket, Users, type LucideIcon,
+} from "lucide-react";
 import { TintedSprite, TintedSvgSprite } from "./tinted-sprite";
 import {
   BAG_SIZE,
@@ -218,6 +221,39 @@ const ROOT_ITEMS: PanelKind[] = [
   "settings",
 ];
 const ROOT_LABELS = ["部将", "武将", "队列", "装备", "物品", "谋略", "阵形", "元神", "图鉴", "商城", "剧情", "保存", "设置"];
+const ROOT_DESCS = [
+  "属性 · 星级 · 军师",
+  "常驻武将名录",
+  "出战与待命编成",
+  "武器 · 防具 · 护具",
+  "使用 · 转交 · 查看",
+  "计策与谋略点",
+  "阵形与站位加成",
+  "元神升星 · 合成",
+  "全武将收集图鉴",
+  "券兑换 · 元神 · 装备",
+  "当前剧情与进度",
+  "保存当前征程",
+  "音效 · 画面 · 操作",
+  "返回游戏",
+];
+const ROOT_ICONS: Record<string, LucideIcon> = {
+  root: Tent,
+  generals: Users,
+  roster: Crown,
+  party: Swords,
+  equipment: Shield,
+  inventory: Backpack,
+  skills: Flame,
+  formations: Compass,
+  souls: Sparkles,
+  codex: BookOpen,
+  mall: ShoppingBag,
+  story: ScrollText,
+  save: Save,
+  settings: Settings,
+  back: ChevronLeft,
+};
 
 interface PanelState {
   kind: PanelKind;
@@ -6893,6 +6929,13 @@ const useSkillInfo = useCallback((name: string) => {
     }
     return [...totals.entries()].map(([name, count]) => ({ name, count }));
   })();
+  const lobbyNavItems: { kind: PanelKind; label: string; Icon: LucideIcon }[] = [
+    { kind: "mall", label: "商城", Icon: ShoppingBag },
+    { kind: "generals", label: "部将", Icon: Users },
+    { kind: "inventory", label: "背包", Icon: Backpack },
+    { kind: "root", label: "军帐", Icon: Tent },
+    { kind: "souls", label: "元神", Icon: Sparkles },
+  ];
 
   return (
     <div className={styles.root} data-scene={s.scene?.level ?? ""} data-pos={`${s.x},${s.y}`}>
@@ -6909,7 +6952,7 @@ const useSkillInfo = useCallback((name: string) => {
           按 Windows 桌面版逐场景复刻。方向键 / WASD 移动，J 确认、K 取消，触屏可直接使用画面内虚拟按键。
         </p>
         <p className={styles.activityNote}>
-          封面四项：解甲归田 退出 · 厉兵秣马 设置 · 匡扶汉室 读取存档 · 初出茅庐 开始新游戏
+          大厅：初出茅庐 新游戏 · 匡扶汉室 读档 · 厉兵秣马 设置 · 解甲归田 退出；探索时按 K 打开军帐功能区
         </p>
       </div>
       <div ref={frameWrapRef} className={`${styles.frameWrap} ${fullscreenView ? styles.frameWrapFull : ""}`}>
@@ -7286,6 +7329,29 @@ const useSkillInfo = useCallback((name: string) => {
               )}
             </svg>
 
+            {s.screen === "field" && !s.panel && !s.shop && !s.coupon && !s.room && !s.battle && !s.dialogue && (
+              <div className={styles.fieldHud}>
+                <div className={styles.fieldHudTop}>
+                  <div className={styles.fieldHudPlace}>
+                    <small>{chapterName(s.chapter)}</small>
+                    <strong>{scene.name}</strong>
+                  </div>
+                  <div className={styles.fieldHudRes}>
+                    <span><Coins size="1em" /><b>{s.money}</b></span>
+                    {activity && <span><Ticket size="1em" /><b>{couponTickets}</b></span>}
+                    <span><Gem size="1em" /><b>{Object.values(s.souls).reduce((sum, n) => sum + (Number(n) || 0), 0)}</b></span>
+                    <button type="button" title="设置" onClick={() => openPanel("settings")}><Settings size="1em" /></button>
+                  </div>
+                </div>
+                <nav className={styles.fieldHudNav}>
+                  {lobbyNavItems.map(({ kind, label, Icon }) => (
+                    <button key={kind} type="button" onClick={() => openPanel(kind)}>
+                      <Icon size="1.05em" /><span>{label}</span>
+                    </button>
+                  ))}
+                </nav>
+              </div>
+            )}
           </div>
         )}
 
@@ -7659,30 +7725,99 @@ const useSkillInfo = useCallback((name: string) => {
           </div>
         )}
 
-        {panel && (
+        {panel && panel.kind === "root" && (
+          <div className={styles.hubScreen}>
+            <div className={styles.hubWash} />
+            <div className={styles.hubTopbar}>
+              <div className={styles.hubProfile}>
+                <div className={styles.hubAvatar}>
+                  <img src={faceForProfile(s.party[0]?.profile ?? "刘备") ?? "/game-assets/kongming/faces/刘备.png"} alt="" />
+                </div>
+                <div className={styles.hubProfileText}>
+                  <strong>{s.party[0]?.name ?? "刘备"} <em>Lv.{s.level}</em></strong>
+                  <span>{chapterName(s.chapter)} · {scene?.name ?? "舆图"}</span>
+                </div>
+              </div>
+              <div className={styles.hubResBar}>
+                <span className={styles.hubResPill}><Coins size="1.15em" /><b>{s.money}</b><small>金</small></span>
+                {activity && <span className={styles.hubResPill}><Ticket size="1.15em" /><b>{couponTickets}</b><small>孔明券</small></span>}
+                <span className={styles.hubResPill}><Gem size="1.15em" /><b>{Object.values(s.souls).reduce((sum, n) => sum + (Number(n) || 0), 0)}</b><small>元神</small></span>
+                <button type="button" className={styles.hubRoundBtn} title="返回探索" onClick={closePanel}><LogOut size="1.15em" /></button>
+              </div>
+            </div>
+            <div className={styles.hubMain}>
+              <aside className={styles.hubSide}>
+                <span className={styles.hubKicker}>中军大帐 · 军帐功能区</span>
+                <h1>调兵遣将</h1>
+                <p>选择右侧功能卡片进入对应军帐页面。方向键 / WASD 移动光标，J 确认，K 返回探索。</p>
+                <div className={styles.hubStats}>
+                  <span><b>{s.party.length}</b><small>出战部将</small></span>
+                  <span><b>{s.reserve.length}</b><small>待命部将</small></span>
+                  <span><b>{Object.values(s.souls).reduce((sum, n) => sum + (Number(n) || 0), 0)}</b><small>持有元神</small></span>
+                </div>
+                <div className={styles.hubSideActions}>
+                  <button type="button" onClick={closePanel}><Swords size="1.15em" /><span><strong>继续征战</strong><small>返回当前场景</small></span></button>
+                  <button type="button" onClick={() => openPanel("save")}><Save size="1.15em" /><span><strong>保存进度</strong><small>写入存档槽</small></span></button>
+                  <button type="button" onClick={() => openPanel("settings")}><Settings size="1.15em" /><span><strong>系统设置</strong><small>音效 · 速度 · 界面</small></span></button>
+                </div>
+              </aside>
+              <div className={styles.hubPanel}>
+                <div className={styles.hubPanelHead}>
+                  <h2>军帐功能区</h2>
+                  <span className={styles.hubHint}><b>J</b> 确认　<b>K</b> 返回　<b>W/S</b> 移动</span>
+                </div>
+                <ul className={styles.rootMenu}>
+                  {rootLabels.map((label, i) => {
+                    const kind = ROOT_ITEMS[i] ?? "back";
+                    const Icon = ROOT_ICONS[kind] ?? Sparkles;
+                    return (
+                      <li
+                        key={label}
+                        data-kind={kind}
+                        className={panel.cursor === i ? styles.menuOn : undefined}
+                        onMouseEnter={() => mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev)}
+                        onClick={() => {
+                          mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev);
+                          fireKey("KeyJ");
+                        }}
+                      >
+                        <span className={styles.rootMenuIcon}><Icon size="1.35em" /></span>
+                        <strong>{label}</strong>
+                        <em>{ROOT_DESCS[i] ?? ""}</em>
+                        <span className={styles.rootMenuArrow}>{panel.cursor === i ? "◆" : ""}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </div>
+            <div className={styles.hubBottomBar}>
+              <span className={styles.hubFoot}>© 本宮ひろ志 / M&amp;M / 集英社 / CAPCOM 1991</span>
+              <nav className={styles.hubNav}>
+                {lobbyNavItems.map(({ kind, label, Icon }) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    className={kind === "root" ? styles.hubNavOn : undefined}
+                    onClick={() => { if (kind !== "root") openPanel(kind); }}
+                  >
+                    <span className={styles.hubNavIcon}><Icon size="1.2em" /></span>
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </nav>
+              <button type="button" className={styles.hubCloseBtn} onClick={closePanel}>返回探索 <b>K</b></button>
+            </div>
+          </div>
+        )}
+
+        {panel && panel.kind !== "root" && (
           <div className={styles.panelLayer}>
             <div className={styles.panel}>
               <div className={styles.panelHead}>
                 <h2>{panelTitle[panel.kind] ?? "军帐"}</h2>
                 <span>K 返回</span>
               </div>
-
-              {panel.kind === "root" && (
-                <ul className={styles.rootMenu}>
-                  {rootLabels.map((label, i) => (
-                    <li
-                      key={label}
-                      className={panel.cursor === i ? styles.menuOn : undefined}
-                      onClick={() => {
-                        mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev);
-                        fireKey("KeyJ");
-                      }}
-                    >
-                      <span>{panel.cursor === i ? "◆" : ""}</span>{label}
-                    </li>
-                  ))}
-                </ul>
-              )}
 
               {panel.kind === "generals" && (() => {
                 const owned = [...s.party, ...s.reserve];
@@ -8607,7 +8742,7 @@ const useSkillInfo = useCallback((name: string) => {
         {s.toast && <div className={styles.toast}>{s.toast}</div>}
         {s.faded && <div className={styles.fade} />}
         <BattleStartWipe active={battleStartWipe} />
-        {(s.screen === "field" || s.screen === "battle" || s.screen === "title" || s.screen === "prologue") && (
+        {(s.screen === "field" || s.screen === "battle" || s.screen === "title" || s.screen === "prologue") && s.panel?.kind !== "root" && (
           <div className={styles.touchControls} data-touch={touchMode ? "1" : "0"}>
             {(s.screen === "field" || s.screen === "battle" || s.screen === "title") && (
               <div className={styles.touchDpad}>
