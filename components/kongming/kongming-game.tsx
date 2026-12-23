@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   CHAPTER_NAMES,
   attackFrameForModel,
@@ -1683,6 +1683,28 @@ function BattleStartWipe({ active }: { active: boolean }) {
   return <div className={styles.battleStartWipe} style={style} aria-hidden="true" />;
 }
 
+/** 交易金额：货币图标代替「金 / 券」文字，后面直接跟金额。 */
+function Money({ kind = "gold", amount }: { kind?: "gold" | "coupon"; amount: ReactNode }) {
+  return (
+    <span className={styles.currencyInline} title={kind === "gold" ? "金" : "券"}>
+      {kind === "gold" ? <Coins size="1em" /> : <Ticket size="1em" />}
+      <b>{amount}</b>
+    </span>
+  );
+}
+
+/** 交易文本里的「N 金 / N 券」统一渲染为货币图标 + 金额，不再直接显示货币文字。 */
+const CURRENCY_TEXT_SPLIT = /(\d[\d,]*(?:\.\d+)?\s*(?:金|券))/g;
+function renderCurrencyText(text: string): ReactNode {
+  const parts = text.split(CURRENCY_TEXT_SPLIT);
+  if (parts.length === 1) return text;
+  return parts.map((part, i) => {
+    const match = part.match(/^(\d[\d,]*(?:\.\d+)?)\s*(金|券)$/);
+    if (!match) return part;
+    return <Money key={i} kind={match[2] === "金" ? "gold" : "coupon"} amount={match[1]} />;
+  });
+}
+
 export default function KongmingGame({
   userId = null,
   activity = null,
@@ -1845,6 +1867,8 @@ export default function KongmingGame({
   const openShopRef = useRef<(() => Promise<void>) | null>(null);
   const openCouponRef = useRef<(() => void) | null>(null);
   const locked = useRef(false);
+  /** 战斗入场过渡期间防止连点/键盘重复触发 runBattle，导致两套战斗循环同时挂起。 */
+  const battleStarting = useRef(false);
   const activeEvent = useRef<SceneEvent | null>(null);
   const currentSceneToken = useRef(0);
   const maskCache = useRef<Map<number, Uint8Array>>(new Map());
@@ -3107,6 +3131,8 @@ export default function KongmingGame({
 
   const runBattle = useCallback(async (enemyNames: string[], config?: { money?: number; exp?: number; name?: string; wild?: boolean; towerFloor?: number }) => {
     const s = snapRef.current;
+    if (battleStarting.current || s.battle) return;
+    battleStarting.current = true;
     const battleNames = enemyNames.length ? enemyNames : ["兵士", "兵士"];
     const towerFloor = config?.towerFloor ?? 0;
     const { players, enemies } = makeBattleUnits(battleNames, s.formation, config?.name, !!config?.wild, towerFloor);
@@ -3143,6 +3169,7 @@ export default function KongmingGame({
     }));
     await sleep(500);
     setBattleStartWipe(false);
+    battleStarting.current = false;
 
     for (const name of [...new Set(battleNames)]) {
       mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, log: [`${name} 出现了`] } } : prev);
@@ -4103,7 +4130,7 @@ export default function KongmingGame({
     if (!ev?.id) return false;
     if (isCouponEventId(ev.id)) {
       if (ev.id.endsWith("r")) {
-        await talk("掌柜", "券商", "寄存物品、取回物品，或是试试常驻武将招募，都可在右柜台办理。");
+        await talk("掌柜", "券商", `寄存物品、取回物品，或是试试常驻武将招募，都可在右柜台办理。\n常驻招募：单抽 ${GACHA_SINGLE_COST} 金 · 十连 ${GACHA_TEN_COST} 金，累计 ${GACHA_SSR_PITY} 抽必出 SSR 以上武将。`);
         mutate((prev) => ({
           ...prev,
           room: { tab: "gacha", storageMode: "deposit", cursor: 0, member: 0, rolls: null, reveal: 0, note: null },
@@ -4309,7 +4336,26 @@ export default function KongmingGame({
         switch (name) {
           case "Talk": {
             const role = dialogueRole(Number(args[0]), ev);
-            const content = String(args[1] ?? "");
+            let content = String(args[1] ?? "");
+            // 道具店 / 武器店欢迎语后补充本店在售价目，宿与训练场则沿用原版 Lua 文本里的价格。
+            const st = snapRef.current;
+            if (st.scene && content.includes("欢迎光临") && (content.includes("道具店") || content.includes("武器店"))) {
+              const kind = content.includes("武器店") ? "武器店" : "道具店";
+              const prevScene = d.scenes.find((x) => x.level === st.previousLevel && !["武", "道具"].includes(x.name.trim()));
+              const townText = `${st.scene.name} ${prevScene?.name ?? ""}`;
+              const typed = d.content.shops.filter((x) => x.name.endsWith(kind));
+              const shop = typed.find((x) => {
+                const town = x.name.split("-")[0];
+                return town.length > 0 && townText.includes(town);
+              }) ?? typed.find((x) => townText.includes(x.name.split("-")[0])) ?? typed[0] ?? d.content.shops[0];
+              if (shop) {
+                const lines = shop.items.map((name) => {
+                  const price = d.equipment.get(name)?.price ?? d.items.get(name)?.price ?? 50;
+                  return `${name} ${price} 金`;
+                });
+                if (lines.length > 0) content += `\n本店价目：${lines.join("　")}`;
+              }
+            }
             await talk(role.name, role.profile, content, false);
             return true;
           }
@@ -4649,9 +4695,22 @@ export default function KongmingGame({
             return row?.next ?? 0;
           }
           case "ParametersInScene": {
+            const tableName = s.scene?.name.trim() ?? "";
+            const parameters = d.content.parameters ?? {};
+            const table = parameters[tableName]
+              ?? Object.entries(parameters).find(([key]) => tableName.includes(key))?.[1];
             const prev = d.scenes.find((x) => x.level === s.previousLevel && !isIndoorScene(x.name) && !x.name.includes("民房"));
-            const key = prev?.name.trim() || s.scene?.name.trim() || "";
-            const params = d.content.parameters?.[s.scene?.name.trim() ?? ""]?.[key];
+            const candidates = [prev?.name.trim(), s.scene?.name.trim()].filter((x): x is string => Boolean(x));
+            let params: string[] | undefined;
+            if (table) {
+              for (const key of candidates) {
+                if (table[key]?.length) { params = table[key]; break; }
+              }
+              if (!params) {
+                const matched = Object.keys(table).find((key) => candidates.some((c) => c.includes(key) || key.includes(c)));
+                if (matched) params = table[matched];
+              }
+            }
             if (params && params.length > 0) return params.slice();
             return ["30"];
           }
@@ -5091,8 +5150,30 @@ const openShop = useCallback(async () => {
 
   const loadSave = useCallback((save: SavePayload, slot?: number) => {
     const d = currentData();
-    const scene = d.scenes.find((x) => x.level === save.sceneLevel) ?? d.scenes[0];
+    // 旧档 / 云存档可能缺字段或记录了没有地图的场景；读档前先补齐可安全渲染的基础结构，避免整页黑屏或卡住。
+    const scene = d.scenes.find((x) => x.level === save.sceneLevel && x.map)
+      ?? d.scenes.find((x) => x.level === 11 && x.map)
+      ?? d.scenes.find((x) => x.map)
+      ?? d.scenes.find((x) => x.level === save.sceneLevel)
+      ?? d.scenes[0];
     if (!scene) return;
+    save = {
+      ...save,
+      party: Array.isArray(save.party) ? save.party.filter((m) => m && m.name) : [],
+      reserve: Array.isArray(save.reserve) ? save.reserve.filter((m) => m && m.name) : [],
+      archived: Array.isArray(save.archived) ? save.archived.filter((m) => m && m.name) : [],
+      flags: save.flags && typeof save.flags === "object" ? save.flags : {},
+      souls: save.souls && typeof save.souls === "object" ? save.souls : {},
+      storage: Array.isArray(save.storage) ? save.storage : [],
+      x: Number.isFinite(Number(save.x)) ? Number(save.x) : 0,
+      y: Number.isFinite(Number(save.y)) ? Number(save.y) : 0,
+      dir: Array.isArray(save.dir) && save.dir.length >= 2 ? save.dir : [0, -1],
+      money: Math.max(0, Number(save.money) || 0),
+      level: Math.max(1, Math.floor(Number(save.level) || 1)),
+      exp: Math.max(0, Number(save.exp) || 0),
+      chapter: Math.max(1, Math.floor(Number(save.chapter) || 1)),
+      previousLevel: Number.isFinite(Number(save.previousLevel)) ? Number(save.previousLevel) : 0,
+    };
     const repairedFlags = repairStuckXingyangFlag(
       pruneInvalidEventFlags(save.flags, d.scenes),
       save.sceneLevel,
@@ -7119,6 +7200,27 @@ const useSkillInfo = useCallback((name: string) => {
 
   const scene = s.scene;
   const map = scene?.map ?? null;
+  // 除 J/K 外，不同功能块还会用到 Q/E、L、Tab 等键；切到对应功能时把这些虚拟键补到触屏操作区。
+  const virtualExtras: { code: string; label: string; sub: string }[] = [];
+  if (s.panel) {
+    if (GENERAL_MODULE_KINDS.includes(s.panel.kind)) {
+      virtualExtras.push(
+        { code: "KeyQ", label: "Q", sub: "上页" },
+        { code: "KeyE", label: "E", sub: "下页" },
+      );
+      if (s.panel.kind === "generals") virtualExtras.push({ code: "KeyL", label: "L", sub: "升星" });
+      if (s.panel.kind === "party") virtualExtras.push({ code: "Tab", label: "Tab", sub: "待命" });
+    }
+    if (s.panel.kind === "inventory" && s.panel.stage !== "transfer") {
+      virtualExtras.push({ code: "KeyL", label: "L", sub: "转交" });
+    }
+  }
+  if (!s.panel && s.room && s.room.tab === "storage" && s.room.storageMode === "deposit") {
+    virtualExtras.push(
+      { code: "KeyQ", label: "Q", sub: "上一位" },
+      { code: "KeyE", label: "E", sub: "下一位" },
+    );
+  }
   // 桌面版 Camera.orthographicSize=7：固定 14 个地块高，16:9 即 25×14 格。
   // 之前按 1366×768 直接当逻辑分辨率，实际看到 42×24 格，整体缩得过小。
   const viewW = 800;
@@ -7694,14 +7796,25 @@ const useSkillInfo = useCallback((name: string) => {
                     <small>{chapterName(s.chapter)}</small>
                     <strong>{scene.name}</strong>
                   </div>
-                  <div className={styles.fieldHudRes}>
-                    <span><Coins size="1em" /><b>{s.money}</b></span>
-                    {activity && <span><Ticket size="1em" /><b>{couponTickets}</b></span>}
-                    <span><Gem size="1em" /><b>{Object.values(s.souls).reduce((sum, n) => sum + (Number(n) || 0), 0)}</b></span>
-                    <button type="button" className={styles.fieldCheckinBtn} title={checkedInToday ? "今日已签到" : "每日签到"} onClick={() => openPanel("checkin")}><CalendarCheck size="1em" /><span>签到</span>{!checkedInToday && <i />}</button>
-                    <button type="button" className={styles.fieldTowerBtn} title={`千层塔限时试炼 · 第 ${towerFloor} 层`} onClick={() => openPanel("tower")}><Flame size="1em" /><span>千层塔 {towerFloor}</span></button>
-                    <button type="button" title="保存进度" onClick={() => openPanel("save")}><Save size="1em" /></button>
-                    <button type="button" title="设置" onClick={() => openPanel("settings")}><Settings size="1em" /></button>
+                  <div className={styles.fieldHudRight}>
+                    <div className={styles.fieldHudRes}>
+                      <span><Coins size="1em" /><b>{s.money}</b></span>
+                      {activity && <span><Ticket size="1em" /><b>{couponTickets}</b></span>}
+                      <span><Gem size="1em" /><b>{Object.values(s.souls).reduce((sum, n) => sum + (Number(n) || 0), 0)}</b></span>
+                      <button type="button" className={styles.fieldSaveBtn} title="保存进度" aria-label="保存进度" onClick={() => openPanel("save")}><Save size="1.55em" /></button>
+                      <button type="button" title="设置" aria-label="设置" onClick={() => openPanel("settings")}><Settings size="1.1em" /></button>
+                    </div>
+                    <div className={styles.fieldHudActivities} aria-label="游戏活动">
+                      <small>游戏活动</small>
+                      <div>
+                        <button type="button" className={styles.fieldCheckinBtn} title={checkedInToday ? "今日已签到" : "每日签到"} onClick={() => openPanel("checkin")}>
+                          <CalendarCheck size="1.8em" /><span>签到</span>{!checkedInToday && <i />}
+                        </button>
+                        <button type="button" className={styles.fieldTowerBtn} title={`千层塔限时试炼 · 第 ${towerFloor} 层`} onClick={() => openPanel("tower")}>
+                          <Flame size="1.8em" /><span>千层塔 {towerFloor}</span>
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
                 <nav className={styles.fieldHudNav}>
@@ -8100,8 +8213,8 @@ const useSkillInfo = useCallback((name: string) => {
                 </div>
               </div>
               <div className={styles.hubResBar}>
-                <span className={styles.hubResPill}><Coins size="1.15em" /><b>{s.money}</b><small>金</small></span>
-                {activity && <span className={styles.hubResPill}><Ticket size="1.15em" /><b>{couponTickets}</b><small>孔明券</small></span>}
+                <span className={styles.hubResPill} title="金"><Coins size="1.15em" /><b>{s.money}</b></span>
+                {activity && <span className={styles.hubResPill} title="孔明券"><Ticket size="1.15em" /><b>{couponTickets}</b></span>}
                 <span className={styles.hubResPill}><Gem size="1.15em" /><b>{Object.values(s.souls).reduce((sum, n) => sum + (Number(n) || 0), 0)}</b><small>元神</small></span>
                 <button type="button" className={styles.hubCheckinBtn} title={checkedInToday ? "今日已签到" : "每日签到"} onClick={() => openPanel("checkin")}><CalendarCheck size="1.1em" /><b>签到</b>{!checkedInToday && <i />}</button>
                 <button type="button" className={styles.hubRoundBtn} title="返回探索" onClick={closePanel}><LogOut size="1.15em" /></button>
@@ -8252,7 +8365,7 @@ const useSkillInfo = useCallback((name: string) => {
                             <h3>名将集结 <em>单抽 / 十连</em></h3>
                             <p>使用游戏内「金」招募常驻武将或元神，抽中的新武将自动进入待命，重复武将与多余元神可助武将升星。</p>
                             <div className={styles.summonWallet}>
-                              <span><Coins size="1em" /> 所持 <b>{s.money}</b> 金</span>
+                              <span><Coins size="1em" /> 所持 <Money amount={s.money} /></span>
                               <span><Gem size="1em" /> SSR+ 保底 <b>{s.gachaPity}/{GACHA_SSR_PITY}</b></span>
                             </div>
                           </div>
@@ -8280,7 +8393,7 @@ const useSkillInfo = useCallback((name: string) => {
                             onClick={() => pullGacha(1)}
                           >
                             <span>单抽</span>
-                            <b>{GACHA_SINGLE_COST} 金</b>
+                            <b><Money amount={GACHA_SINGLE_COST} /></b>
                             <small>{s.money < GACHA_SINGLE_COST ? "金不足" : "J / 点击招募"}</small>
                           </button>
                           <button
@@ -8290,7 +8403,7 @@ const useSkillInfo = useCallback((name: string) => {
                             onClick={() => pullGacha(10)}
                           >
                             <span>十连</span>
-                            <b>{GACHA_TEN_COST} 金</b>
+                            <b><Money amount={GACHA_TEN_COST} /></b>
                             <small>{s.money < GACHA_TEN_COST ? "金不足" : "九折 · 必出多项奖励"}</small>
                           </button>
                         </div>
@@ -8457,9 +8570,23 @@ const useSkillInfo = useCallback((name: string) => {
                   <div className={`${styles.panelBody} ${styles.generalBody}`} data-km-scroll="1">
                     <div className={styles.memberTabs}>
                       {s.party.map((member, i) => (
-                        <span key={member.key} className={inParty && (panel.member ?? 0) === i ? styles.tabOn : undefined}>{member.name}{starText(member.star)}{member.id === s.adviser ? "·军师" : ""}</span>
+                        <span
+                          key={member.key}
+                          role="button"
+                          tabIndex={0}
+                          className={inParty && (panel.member ?? 0) === i ? styles.tabOn : undefined}
+                          onClick={() => mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, member: i } } : prev)}
+                        >{member.name}{starText(member.star)}{member.id === s.adviser ? "·军师" : ""}</span>
                       ))}
-                      {!inParty && <span key={m.key} className={styles.tabOn}>待命·{m.name}{starText(m.star)}</span>}
+                      {!inParty && (
+                        <span
+                          key={m.key}
+                          role="button"
+                          tabIndex={0}
+                          className={styles.tabOn}
+                          onClick={() => mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, member: s.party.length } } : prev)}
+                        >待命·{m.name}{starText(m.star)}</span>
+                      )}
                       <small>A/D 切换（出战 + 待命 {owned.length}）　J 任军师／卸任（仅出战）　L 升星</small>
                     </div>
                     <div className={styles.moneyLine}>
@@ -8687,7 +8814,7 @@ const useSkillInfo = useCallback((name: string) => {
                           }}
                         >
                           <span>[{offer.category}] {offer.label}</span>
-                          <span>{offer.tickets} 张券{short ? "（券不足）" : ""}　<em>{offer.desc}</em></span>
+                          <span><Money kind="coupon" amount={offer.tickets} />{short ? "（券不足）" : ""}　<em>{offer.desc}</em></span>
                         </div>
                       );
                     })}
@@ -8844,10 +8971,16 @@ const useSkillInfo = useCallback((name: string) => {
                 }
                 return (
                   <div className={styles.panelBody} data-km-scroll="1">
-                    <div className={styles.moneyLine}>所持金 <b>{s.money}</b></div>
+                    <div className={styles.moneyLine}>所持 <Money amount={s.money} /></div>
                     <div className={styles.memberTabs}>
                       {s.party.map((member, i) => (
-                        <span key={member.key} className={memberIdx === i ? styles.tabOn : undefined}>{member.name}</span>
+                        <span
+                          key={member.key}
+                          role="button"
+                          tabIndex={0}
+                          className={memberIdx === i ? styles.tabOn : undefined}
+                          onClick={() => mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, member: i, cursor: 0, stage: undefined, item: null } } : prev)}
+                        >{member.name}</span>
                       ))}
                       <small>A/D 切换武将</small>
                     </div>
@@ -8879,7 +9012,13 @@ const useSkillInfo = useCallback((name: string) => {
                 <div className={styles.panelBody} data-km-scroll="1">
                   <div className={styles.memberTabs}>
                     {s.party.map((m, i) => (
-                      <span key={m.key} className={(panel.member ?? 0) === i ? styles.tabOn : undefined}>{m.name}</span>
+                      <span
+                        key={m.key}
+                        role="button"
+                        tabIndex={0}
+                        className={(panel.member ?? 0) === i ? styles.tabOn : undefined}
+                        onClick={() => mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, member: i, cursor: 0 } } : prev)}
+                      >{m.name}</span>
                     ))}
                     <small>A/D 切换</small>
                   </div>
@@ -8950,7 +9089,7 @@ const useSkillInfo = useCallback((name: string) => {
                     {skills.length > 0 ? (
                       <div className={styles.menuSkillGrid}>
                         {skills.map((name, i) => (
-                          <div key={name} data-km-cursor={panel.cursor === i ? "1" : undefined} className={`${styles.menuSkillCell} ${panel.cursor === i ? styles.rowOn : ""}`}>
+                          <div key={name} data-km-cursor={panel.cursor === i ? "1" : undefined} className={`${styles.menuSkillCell} ${panel.cursor === i ? styles.rowOn : ""}`} role="button" tabIndex={0} onClick={() => mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev)}>
                             <span>{panel.cursor === i ? "◆ " : ""}{name}</span>
                             <em>SP {data.skills.get(name)?.cost ?? 0}</em>
                           </div>
@@ -8979,7 +9118,14 @@ const useSkillInfo = useCallback((name: string) => {
                         // 原版 FormationCommand：不满 5 人只认默认阵形。
                         const few = !active && !short && aliveCount < 5 && name !== data.content.start.defaultFormation;
                         return (
-                          <div key={name} data-km-cursor={panel.cursor === i ? "1" : undefined} className={`${styles.formationCard} ${panel.cursor === i ? styles.rowOn : ""} ${short || few ? styles.formationShort : ""}`}>
+                          <div key={name} data-km-cursor={panel.cursor === i ? "1" : undefined} className={`${styles.formationCard} ${panel.cursor === i ? styles.rowOn : ""} ${short || few ? styles.formationShort : ""}`}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => {
+                            mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev);
+                            fireKey("KeyJ");
+                          }}
+                        >
                             <div>
                               <strong>{name}</strong>
                               <span>{active ? "使用中" : short ? `SP 不足 ${cost}` : few ? "人数不足 需 5 人" : cost > 0 ? `J 布阵 ${cost} SP` : "J 布阵"}</span>
@@ -9003,7 +9149,17 @@ const useSkillInfo = useCallback((name: string) => {
               {(panel.kind === "save" || panel.kind === "load") && (
                 <div className={styles.panelBody}>
                   {[0, 1, 2].map((slot) => (
-                    <div key={slot} className={`${styles.saveRow} ${panel.cursor === slot ? styles.rowOn : ""}`}>
+                    <div
+                      key={slot}
+                      data-km-cursor={panel.cursor === slot ? "1" : undefined}
+                      className={`${styles.saveRow} ${panel.cursor === slot ? styles.rowOn : ""}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: slot } } : prev);
+                        fireKey("KeyJ");
+                      }}
+                    >
                       <span>存档 {slot + 1}</span>
                       <b>{saveLabel(savesRef.current[slot])}</b>
                     </div>
@@ -9013,7 +9169,7 @@ const useSkillInfo = useCallback((name: string) => {
 
               {panel.kind === "settings" && (
                 <div className={styles.panelBody}>
-                  <div className={styles.settingRow}><span>文字速度</span><b>{s.speed.toFixed(2)}×</b></div>
+                  <div className={styles.settingRow} role="button" tabIndex={0} onClick={() => mutate((prev) => ({ ...prev, speed: prev.speed >= 2 ? 0.75 : prev.speed + 0.25 }))}><span>文字速度</span><b>{s.speed.toFixed(2)}×</b></div>
                   <p className={styles.emptyText}>J / W / S 调整</p>
                   <div className={styles.settingRow}><span>操作</span><b>WASD · J · K</b></div>
                 </div>
@@ -9028,10 +9184,20 @@ const useSkillInfo = useCallback((name: string) => {
           return (
             <div className={styles.panelLayer}>
               <div className={styles.shopBox}>
-                <div className={styles.panelHead}><h2>{s.shop.title}</h2><span>所持 {s.money} 金{activity ? ` · ${activity.couponName} ${couponTickets} 张` : ""}</span></div>
+                <div className={styles.panelHead}><h2>{s.shop.title}</h2><span>所持 <Money amount={s.money} />{activity ? <> · {activity.couponName} <Money kind="coupon" amount={couponTickets} /></> : ""}</span></div>
                 <div className={styles.memberTabs}>
-                  <span className={mode === "buy" ? styles.tabOn : undefined}>购买</span>
-                  <span className={mode === "sell" ? styles.tabOn : undefined}>出售随身物品</span>
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    className={mode === "buy" ? styles.tabOn : undefined}
+                    onClick={() => { if (mode !== "buy") mutate((prev) => prev.shop ? { ...prev, shop: { ...prev.shop, mode: "buy", cursor: 0, note: null } } : prev); }}
+                  >购买</span>
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    className={mode === "sell" ? styles.tabOn : undefined}
+                    onClick={() => { if (mode !== "sell") mutate((prev) => prev.shop ? { ...prev, shop: { ...prev.shop, mode: "sell", sellCursor: 0, note: null } } : prev); }}
+                  >出售随身物品</span>
                   <small>A/D 切换　J 确认　K {mode === "sell" ? "返回购买" : "离开"}</small>
                 </div>
                 <div className={styles.panelBody} data-km-scroll="1">
@@ -9045,7 +9211,7 @@ const useSkillInfo = useCallback((name: string) => {
                         fireKey("KeyJ");
                       }}
                     >
-                      <span>{it.name}{data.equipment.get(it.name) ? `（${equipSummary(data.equipment.get(it.name))}）` : ""}</span><span>{it.price} 金</span>
+                      <span>{it.name}{data.equipment.get(it.name) ? `（${equipSummary(data.equipment.get(it.name))}）` : ""}</span><span><Money amount={it.price} /></span>
                     </div>
                   )) : sellList.length > 0 ? sellList.map((entry, i) => (
                     <div
@@ -9057,7 +9223,7 @@ const useSkillInfo = useCallback((name: string) => {
                         fireKey("KeyJ");
                       }}
                     >
-                      <span>{s.party[entry.member]?.name ?? ""} · {entry.name} × {entry.count}</span><span>{entry.price} 金</span>
+                      <span>{s.party[entry.member]?.name ?? ""} · {entry.name} × {entry.count}</span><span><Money amount={entry.price} /></span>
                     </div>
                   )) : <p className={styles.emptyText}>武将身上没有可出售的物品</p>}
                   {s.shop.note && <p className={styles.vendorNote}>{s.shop.note}</p>}
@@ -9075,7 +9241,7 @@ const useSkillInfo = useCallback((name: string) => {
             <div className={`${styles.shopBox} ${styles.couponBox}`}>
               <div className={styles.panelHead}>
                 <h2>{sceneLabel(s.scene) || "徐州券房"}</h2>
-                <span>所持 {s.money} 金{activity ? ` · ${activity.couponName} ${couponTickets} 张` : ""}</span>
+                <span>所持 <Money amount={s.money} />{activity ? <> · {activity.couponName} <Money kind="coupon" amount={couponTickets} /></> : ""}</span>
               </div>
               <div className={`${styles.panelBody} ${styles.couponColumns}`}>
                 {!activity ? (
@@ -9091,7 +9257,7 @@ const useSkillInfo = useCallback((name: string) => {
                     <section className={`${styles.couponColumn} ${s.coupon!.tab === "coupon" ? styles.couponColumnOn : ""}`}>
                       <header>
                         <h3>活动券换金</h3>
-                        <p>本期 {activity.couponName} · 现有 {couponTickets} 张</p>
+                        <p>本期 {activity.couponName} · 现有 <Money kind="coupon" amount={couponTickets} /></p>
                       </header>
                       {couponGoldOffers.map((offer, index) => (
                         <button
@@ -9107,8 +9273,8 @@ const useSkillInfo = useCallback((name: string) => {
                             void redeemCouponsAtVendor(index);
                           }}
                         >
-                          <span>{offer.tickets} 张 {activity.couponName}</span>
-                          <b>{offer.gold} 金</b>
+                          <span><Money kind="coupon" amount={offer.tickets} /> {activity.couponName}</span>
+                          <b><Money amount={offer.gold} /></b>
                           <small>{couponTickets < offer.tickets ? "券不足" : "点击兑换"}</small>
                         </button>
                       ))}
@@ -9117,7 +9283,7 @@ const useSkillInfo = useCallback((name: string) => {
                     <section className={`${styles.couponColumn} ${s.coupon!.tab === "tcr" ? styles.couponColumnOn : ""}`}>
                       <header>
                         <h3>金换 tcr</h3>
-                        <p>现有 {s.money} 金 · 今日可用 {s.coupon!.dailyGoldLeft} 金</p>
+                        <p>现有 <Money amount={s.money} /> · 今日可用 <Money amount={s.coupon!.dailyGoldLeft} /></p>
                       </header>
                       {goldTcrOffers.map((offer, index) => (
                         <button
@@ -9137,16 +9303,16 @@ const useSkillInfo = useCallback((name: string) => {
                             void exchangeTcrAtVendor(index);
                           }}
                         >
-                          <span>{offer.gold} 金</span>
+                          <span><Money amount={offer.gold} /></span>
                           <b>{offer.tcr} tcr</b>
                           <small>{s.coupon!.dailyGoldLeft < offer.gold ? "超出今日上限" : "点击兑换"}</small>
                         </button>
                       ))}
                     </section>
                     <p className={styles.couponCurrencyNote}>
-                      交易货币：活动券 ×{couponTickets} · 金 {s.money}；{goldPerTcr} 金 = 1 tcr，到账后 {tcrValidDays} 天有效。
+                      交易货币：<Money kind="coupon" amount={couponTickets} /> · <Money amount={s.money} />；<Money amount={goldPerTcr} /> = 1 tcr，到账后 {tcrValidDays} 天有效。
                       <br />
-                      本档活动累计：充值（券换金）{s.activityRechargeGold ?? 0} 金 · 消费（金币交易）{s.activityConsumeGold ?? 0} 金
+                      本档活动累计：充值（券换金）<Money amount={s.activityRechargeGold ?? 0} /> · 消费（金币交易）<Money amount={s.activityConsumeGold ?? 0} />
                     </p>
                   </>
                 )}
@@ -9167,7 +9333,7 @@ const useSkillInfo = useCallback((name: string) => {
               <div className={`${styles.shopBox} ${styles.couponBox}`}>
                 <div className={styles.panelHead}>
                   <h2>券房 · 右柜台</h2>
-                  <span>所持 {s.money} 金 · 寄存 {s.storage.length} 件 · 元神 {soulTotal}</span>
+                  <span>所持 <Money amount={s.money} /> · 寄存 {s.storage.length} 件 · 元神 {soulTotal}</span>
                 </div>
                 {r.rolls ? (
                   <>
@@ -9227,9 +9393,9 @@ const useSkillInfo = useCallback((name: string) => {
                     </div>
                     {r.tab === "gacha" ? (
                       <div className={styles.panelBody} data-km-scroll="1">
-                        <div className={styles.moneyLine}>常驻武将招募　<b>所持 {s.money} 金</b>　SSR+ 保底进度 <b>{s.gachaPity}/{GACHA_SSR_PITY}</b></div>
+                        <div className={styles.moneyLine}>常驻武将招募　<b>所持 <Money amount={s.money} /></b>　SSR+ 保底进度 <b>{s.gachaPity}/{GACHA_SSR_PITY}</b></div>
                         <p className={styles.partyHint}>
-                          单抽 {GACHA_SINGLE_COST} 金 · 十连 {GACHA_TEN_COST} 金。常驻池仅收录原版基础属性武/智 ≤ {GACHA_STAT_CAP}（255×80%）的常规敌我武将（含杂兵）。
+                          单抽 <Money amount={GACHA_SINGLE_COST} /> · 十连 <Money amount={GACHA_TEN_COST} />。常驻池仅收录原版基础属性武/智 ≤ {GACHA_STAT_CAP}（255×80%）的常规敌我武将（含杂兵）。
                           武将概率 {Math.round(GACHA_CHARACTER_RATE * 100)}%：
                           {GACHA_STAR_RATES.map(([star, rate]) => `${star}★ ${Math.round(rate * 100)}%`).join(" / ")}；
                           元神概率 {Math.round((1 - GACHA_CHARACTER_RATE) * 100)}%：稀有度权重递减（
@@ -9245,7 +9411,7 @@ const useSkillInfo = useCallback((name: string) => {
                             onClick={() => pullGacha(1)}
                           >
                             <span>单抽</span>
-                            <b>{GACHA_SINGLE_COST} 金</b>
+                            <b><Money amount={GACHA_SINGLE_COST} /></b>
                             <small>{s.money < GACHA_SINGLE_COST ? "金不足" : "点击招募"}</small>
                           </button>
                           <button
@@ -9255,7 +9421,7 @@ const useSkillInfo = useCallback((name: string) => {
                             onClick={() => pullGacha(10)}
                           >
                             <span>十连</span>
-                            <b>{GACHA_TEN_COST} 金</b>
+                            <b><Money amount={GACHA_TEN_COST} /></b>
                             <small>{s.money < GACHA_TEN_COST ? "金不足" : "点击招募（九折）"}</small>
                           </button>
                         </div>
@@ -9265,7 +9431,13 @@ const useSkillInfo = useCallback((name: string) => {
                       <div className={styles.panelBody} data-km-scroll="1">
                         <div className={styles.memberTabs}>
                           {s.party.map((m, i) => (
-                            <span key={m.key} className={r.member === i ? styles.tabOn : undefined}>{m.name}</span>
+                            <span
+                              key={m.key}
+                              role="button"
+                              tabIndex={0}
+                              className={r.member === i ? styles.tabOn : undefined}
+                              onClick={() => mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, member: i, cursor: 0, note: null } } : prev)}
+                            >{m.name}</span>
                           ))}
                           <small>Q/E 切换武将</small>
                         </div>
@@ -9330,7 +9502,7 @@ const useSkillInfo = useCallback((name: string) => {
             )}
             {s.dialogue.name && <div className={styles.dialogueName}>{s.dialogue.name}</div>}
             <div className={`${styles.dialogueTextBox} ${showDialoguePortrait ? "" : styles.noPortrait}`}>
-              <p className={styles.dialogueText}>{s.dialogue.text}</p>
+              <p className={styles.dialogueText}>{renderCurrencyText(s.dialogue.text)}</p>
               {s.dialogue.ask && (
                 <div className={styles.choices}>
                   {["是", "否"].map((label, i) => (
@@ -9341,7 +9513,7 @@ const useSkillInfo = useCallback((name: string) => {
                       className={s.dialogue?.choice === i ? styles.choiceOn : undefined}
                       onClick={(e) => { e.stopPropagation(); finishDialogue(i === 0); }}
                     >
-                      {s.dialogue?.choice === i ? "◆ " : ""}{label}
+                      {s.dialogue?.choice === i ? "◆ " : ""}{renderCurrencyText(label)}
                     </span>
                   ))}
                 </div>
@@ -9367,6 +9539,21 @@ const useSkillInfo = useCallback((name: string) => {
                 <button type="button" aria-label="向左" className={`${styles.touchKey} ${styles.touchLeft}`} onPointerDown={(e) => virtualPress(e, "KeyA", true)} onPointerUp={stopVirtual} onPointerLeave={stopVirtual} onPointerCancel={stopVirtual}>A</button>
                 {(s.screen !== "title" || s.panel) && <button type="button" aria-label="向下" className={`${styles.touchKey} ${styles.touchDown}`} onPointerDown={(e) => virtualPress(e, "KeyS", true)} onPointerUp={stopVirtual} onPointerLeave={stopVirtual} onPointerCancel={stopVirtual}>S</button>}
                 <button type="button" aria-label="向右" className={`${styles.touchKey} ${styles.touchRight}`} onPointerDown={(e) => virtualPress(e, "KeyD", true)} onPointerUp={stopVirtual} onPointerLeave={stopVirtual} onPointerCancel={stopVirtual}>D</button>
+              </div>
+            )}
+            {virtualExtras.length > 0 && (
+              <div className={styles.touchExtras}>
+                {virtualExtras.map((k) => (
+                  <button
+                    key={k.code}
+                    type="button"
+                    aria-label={`${k.sub} ${k.label}`}
+                    className={`${styles.touchKey} ${styles.touchExtraKey}`}
+                    onPointerDown={(e) => virtualPress(e, k.code)}
+                  >
+                    {k.label}<small>{k.sub}</small>
+                  </button>
+                ))}
               </div>
             )}
             <div className={styles.touchActions}>

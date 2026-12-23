@@ -3183,6 +3183,40 @@
   border-color: rgba(198, 210, 228, 0.42);
 }
 
+/* 功能专有虚拟键（Q/E 切页、L 升星/转交、Tab 待命），位于 J/K 上方 */
+.touchExtras {
+  position: absolute;
+  right: 1.2%;
+  bottom: calc(0.8% + clamp(52px, 6.2vw, 76px) + 16%);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: clamp(6px, 0.9vw, 12px);
+  max-width: 46%;
+  pointer-events: none;
+}
+.touchExtraKey {
+  pointer-events: auto;
+  flex-direction: row;
+  gap: 0.28em;
+  width: auto;
+  min-width: clamp(48px, 5.1vw, 66px);
+  height: clamp(34px, 3.7vw, 48px);
+  padding: 0 clamp(9px, 1vw, 15px);
+  border-radius: 999px;
+  background: rgba(24, 31, 38, 0.55);
+  border-color: rgba(240, 204, 128, 0.52);
+  color: #ffe6b0;
+  font-size: clamp(12px, 1.25vw, 17px);
+}
+.touchExtraKey small {
+  font-size: 0.62em;
+  font-weight: 500;
+  opacity: 0.86;
+  letter-spacing: 0.02em;
+}
+
 /* ------------------------------------------------------------------ */
 /* 元神库 / 券房常驻招募                                                */
 /* ------------------------------------------------------------------ */
@@ -3571,8 +3605,8 @@
   left: 13.5%;
   right: 1.8%;
   bottom: 1.6%;
-  min-height: 23%;
-  max-height: 44%;
+  min-height: 28%;
+  max-height: 46%;
   filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.5));
 }
 
@@ -3627,7 +3661,8 @@
   right: 2.6%;
   top: 15%;
   bottom: 9%;
-  padding: 0.15em 0.55em;
+  padding: 0.18em 0.6em;
+  gap: 0.12em;
   border-radius: 3px;
   background: linear-gradient(90deg, rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.1) 68%, transparent);
 }
@@ -3637,6 +3672,7 @@
 }
 
 .dialogueText {
+  flex: 0 1 auto;
   color: #fff9e8;
   font-weight: 600;
   line-height: 1.5;
@@ -3653,9 +3689,13 @@
 }
 
 .choices {
-  gap: 1.1em;
-  margin-top: 0.22em;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 1em;
+  margin-top: 0.16em;
   color: #e8dfc8;
+  font-size: clamp(12px, 1.5vw, 22px);
+  line-height: 1.25;
 }
 
 .choices span {
@@ -4057,6 +4097,47 @@
 .fieldHudRes button.fieldTowerBtn { width: auto; padding: 0 0.72em; gap: 0.3em; border-color: rgba(232, 143, 74, 0.55); color: #ffb877; }
 .fieldHudRes button.fieldTowerBtn span { display: inline; height: auto; padding: 0; border: none; background: none; box-shadow: none; color: inherit; font-size: 1em; }
 .fieldHudNav button { min-width: 3.35em; padding: 0.32em 0.72em; }
+
+/* 顶部右侧：第一列资源与存档/设置，第二列游戏活动模块（签到 / 千层塔） */
+.fieldHudRight { display: flex; align-items: flex-start; justify-content: flex-end; gap: 0.7em; flex-wrap: nowrap; }
+.fieldHudRes { flex: 0 1 auto; }
+.fieldHudRes button.fieldSaveBtn {
+  width: 2.9em; height: 2.9em; padding: 0; border-color: rgba(240, 204, 128, 0.72);
+  background: radial-gradient(circle at 35% 28%, rgba(126, 92, 36, 0.92), rgba(12, 16, 17, 0.96));
+  color: #ffe2a2; box-shadow: 0 0.25em 0.7em rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 238, 190, 0.25);
+}
+.fieldHudRes button.fieldSaveBtn svg { width: 1.6em; height: 1.6em; stroke-width: 2.1; }
+.fieldHudActivities {
+  display: flex; flex-direction: column; align-items: stretch; gap: 0.3em; padding: 0.32em 0.45em 0.45em;
+  border: 1px solid rgba(214, 177, 98, 0.42); border-radius: 0.55em;
+  background: linear-gradient(165deg, rgba(22, 29, 33, 0.92), rgba(5, 9, 12, 0.95));
+  box-shadow: 0 0.3em 0.9em rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 231, 174, 0.08);
+  pointer-events: auto;
+}
+.fieldHudActivities > small { color: #d9b36c; font-size: clamp(9px, 0.82cqw, 13px); letter-spacing: 0.2em; text-align: center; text-shadow: 0 1px 2px #000; }
+.fieldHudActivities > div { display: flex; align-items: stretch; gap: 0.4em; }
+.fieldHudActivities button {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.16em;
+  width: clamp(56px, 5.2cqw, 88px); min-height: clamp(54px, 5.1cqw, 86px); padding: 0.4em 0.25em 0.35em;
+  border: 1px solid rgba(214, 177, 98, 0.5); border-radius: 0.48em;
+  background: radial-gradient(circle at 50% 26%, rgba(112, 80, 30, 0.52), rgba(7, 11, 14, 0.95));
+  color: #f3d18a; font: inherit; cursor: pointer; pointer-events: auto;
+  box-shadow: inset 0 1px 0 rgba(255, 236, 190, 0.14), 0 0.25em 0.6em rgba(0, 0, 0, 0.4);
+  transition: border-color 0.15s, filter 0.15s, transform 0.15s;
+}
+.fieldHudActivities button:hover { border-color: #ffe1a0; filter: brightness(1.14); transform: translateY(-1px); }
+.fieldHudActivities button svg { width: 1.8em; height: 1.8em; flex: 0 0 auto; filter: drop-shadow(0 0.08em 0.16em rgba(0, 0, 0, 0.55)); }
+.fieldHudActivities button span { font-size: clamp(10px, 0.9cqw, 15px); line-height: 1.2; white-space: nowrap; letter-spacing: 0.04em; text-shadow: 0 1px 2px #000; }
+.fieldHudActivities button.fieldTowerBtn { border-color: rgba(232, 143, 74, 0.68); color: #ffc089; background: radial-gradient(circle at 50% 26%, rgba(148, 66, 24, 0.55), rgba(10, 8, 7, 0.96)); }
+.fieldHudActivities button i {
+  position: absolute; top: 0.15em; right: 0.15em; width: 0.55em; height: 0.55em; border-radius: 50%;
+  background: #ef5b45; box-shadow: 0 0 0 2px rgba(8, 12, 14, 0.95);
+}
+
+/* 交易文本中的货币图标 + 金额 */
+.currencyInline { display: inline-flex; align-items: center; gap: 0.18em; margin: 0 0.12em; vertical-align: -0.12em; color: #f3d18a; white-space: nowrap; }
+.currencyInline svg { width: 1em; height: 1em; flex: 0 0 auto; color: #f0c873; }
+.currencyInline b { font-weight: 700; font-variant-numeric: tabular-nums; }
 
 /* 签到日历：子项不收缩，避免窄/矮容器里文字互相叠放 */
 .checkinCalendar { flex: 0 0 auto; align-items: stretch; }
