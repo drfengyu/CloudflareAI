@@ -8,11 +8,11 @@ import {
   loginAction,
   registerAction,
   githubSignIn,
+  linuxdoSignIn,
   type AuthActionState,
 } from "@/app/(auth)/actions";
 import { Button } from "@/components/ui/button";
 import { IconLinuxDo } from "@/components/icons/linuxdo";
-import { signIn } from "next-auth/react";
 
 function GithubIcon({ className }: { className?: string }) {
   return (
@@ -131,16 +131,17 @@ export function AuthForm({
             )}
 
             {channels.linuxdo && (
-              <Button
-                type="button"
-                variant="outline"
-                size="lg"
-                className="w-full"
-                onClick={() => signIn("linuxdo", { callbackUrl: "/dashboard" })}
-              >
-                <IconLinuxDo className="h-4 w-4" />
-                使用 LinuxDO 继续
-              </Button>
+              <form action={linuxdoSignIn}>
+                <Button
+                  type="submit"
+                  variant="outline"
+                  size="lg"
+                  className="w-full"
+                >
+                  <IconLinuxDo className="h-4 w-4" />
+                  使用 LinuxDO 继续
+                </Button>
+              </form>
             )}
           </div>
         )}

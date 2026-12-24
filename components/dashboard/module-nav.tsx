@@ -23,6 +23,7 @@ export function ModuleNav({ userRole = 1 }: { userRole?: number }) {
           <Link
             key={group.title}
             href={group.items[0].href}
+            prefetch={false}
             aria-current={group.title === current.title ? "page" : undefined}
             className={pillTabClass(group.title === current.title)}
           >
@@ -39,6 +40,7 @@ export function ModuleNav({ userRole = 1 }: { userRole?: number }) {
             <li key={item.href}>
               <Link
                 href={item.href}
+                prefetch={false}
                 aria-current={active ? "page" : undefined}
                 className={cn(
                   "flex items-center gap-2 border-b-2 px-2.5 py-1.5 text-[13px] transition-colors",

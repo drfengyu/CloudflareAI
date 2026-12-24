@@ -3,6 +3,7 @@ import { after } from "next/server";
 import { AppHeader } from "@/components/dashboard/app-header";
 import { ModuleNav } from "@/components/dashboard/module-nav";
 import { MobileNav } from "@/components/dashboard/mobile-nav";
+import { Toaster } from "@/components/ui/sonner";
 import { auth, signOut } from "@/auth";
 import { db } from "@/lib/db/d1-http";
 import { options } from "@/lib/db/schema";
@@ -40,21 +41,19 @@ type HeaderUser = React.ComponentProps<typeof AppHeader>["user"];
 async function HeaderData({
   user,
   userId,
-  siteName,
   signOutAction,
 }: {
   user?: HeaderUser;
   userId?: string;
-  siteName: string;
   signOutAction: () => void;
 }) {
-  const [unreadCount, recentMessages, currency] = userId
-    ? await Promise.all([
-        countUnread(userId).catch(() => 0),
-        listRecentMessages(userId, 5).catch(() => []),
-        getCurrencySnapshot(userId).catch(() => null),
-      ])
-    : [0, [] as MessagePreview[], null as CurrencySnapshot | null];
+  const [unreadCount, recentMessages, currency, siteName] = await Promise.all([
+    userId ? countUnread(userId).catch(() => 0) : 0,
+    userId ? listRecentMessages(userId, 5).catch(() => []) : ([] as MessagePreview[]),
+    userId ? getCurrencySnapshot(userId).catch(() => null) : (null as CurrencySnapshot | null),
+    // 站点名放在 Suspense 边界里取，首字节不再被这一次 D1 查询拖住。
+    getCachedSiteName().catch(() => "Cloudflare AI"),
+  ]);
 
   return (
     <AppHeader
@@ -78,8 +77,6 @@ export default async function DashboardLayout({
   // role 已存在 JWT 中（auth.ts 的 jwt callback 首次登录时写入），直接从 session 读取，
   // 避免每次导航都查用户表。旧 token 可能没有 role，回退到 1（普通用户）。
   const userRole = session?.user?.role ?? 1;
-
-  const siteName = await getCachedSiteName();
   const userId = session?.user?.id;
 
   async function signOutAction() {
@@ -102,7 +99,7 @@ export default async function DashboardLayout({
           <AppHeader
             user={session?.user}
             signOutAction={signOutAction}
-            siteName={siteName}
+            siteName="Cloudflare AI"
             unreadCount={0}
             recentMessages={[]}
             currency={null}
@@ -112,7 +109,6 @@ export default async function DashboardLayout({
         <HeaderData
           user={session?.user}
           userId={userId}
-          siteName={siteName}
           signOutAction={signOutAction}
         />
       </Suspense>
@@ -120,7 +116,8 @@ export default async function DashboardLayout({
       <ModuleNav userRole={userRole} />
       {/* 窄屏下底部标签栏会盖住内容，给 main 留出它的高度 */}
       <main className="flex-1 overflow-y-auto pb-14 md:pb-0">{children}</main>
-      <MobileNav userRole={userRole} siteName={siteName} />
+      <MobileNav userRole={userRole} />
+      <Toaster position="top-center" richColors />
     </div>
   );
 }

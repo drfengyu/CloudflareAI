@@ -121,6 +121,10 @@ export async function githubSignIn() {
   await signIn("github", { redirectTo: "/dashboard" });
 }
 
+export async function linuxdoSignIn() {
+  await signIn("linuxdo", { redirectTo: "/dashboard" });
+}
+
 export async function loginAction(
   _prev: AuthActionState,
   formData: FormData,

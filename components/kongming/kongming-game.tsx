@@ -1367,6 +1367,49 @@ function isSaveLike(value: unknown): value is SavePayload {
   );
 }
 
+/** 把当前探索状态序列化成存档载荷：手动存档与移动端后台快照共用。 */
+function makeSavePayload(
+  s: Snap,
+  previousScene: SavePayload["previousScene"],
+): SavePayload | null {
+  if (!s.scene) return null;
+  return {
+    version: 1,
+    savedAt: Date.now(),
+    sceneLevel: s.scene.level,
+    sceneName: s.scene.name,
+    previousLevel: s.previousLevel,
+    previousScene,
+    x: s.x,
+    y: s.y,
+    dir: s.dir,
+    party: s.party,
+    reserve: s.reserve,
+    archived: s.archived,
+    shopTier: s.shopTier,
+    souls: s.souls,
+    gachaPity: s.gachaPity,
+    checkinDates: s.checkinDates,
+    defeatedEnemies: s.defeatedEnemies,
+    towerSeason: s.towerSeason,
+    towerFloor: s.towerFloor,
+    towerBest: s.towerBest,
+    storage: s.storage,
+    money: s.money,
+    activityRechargeGold: s.activityRechargeGold ?? 0,
+    activityConsumeGold: s.activityConsumeGold ?? 0,
+    mp: s.mp,
+    maxMp: s.maxMp,
+    adviser: s.adviser,
+    level: s.level,
+    exp: s.exp,
+    flags: s.flags,
+    openedChests: s.openedChests,
+    formation: s.formation,
+    chapter: s.chapter,
+  };
+}
+
 /**
  * 账号云端存档合并：每个槽位独立比较 savedAt，较新的胜出并写回本地；
  * 本地比云端新（或云端缺省）的槽位返回给调用方上传，避免一台设备覆盖另一台的新进度。
@@ -2039,6 +2082,8 @@ export default function KongmingGame({
 } = {}) {
   /** 存档键前缀：按登录用户隔离，保证各账号存档互不覆盖。 */
   const savePrefix = `${LEGACY_SAVE_PREFIX}${userId ?? "guest"}.`;
+  /** 当前标签页的游戏画面快照：移动端切后台被系统回收后重载，可回到切走前的探索画面。 */
+  const liveKey = `${savePrefix}live`;
   const [snap, setSnap] = useState<Snap>(EMPTY_SNAP);
   const frameWrapRef = useRef<HTMLDivElement | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
@@ -2180,10 +2225,6 @@ export default function KongmingGame({
   const battleStarting = useRef(false);
   const activeEvent = useRef<SceneEvent | null>(null);
   const currentSceneToken = useRef(0);
-  const cloudSyncRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cloudSyncRetryCount = useRef(0);
-  const cloudSyncWarned = useRef(false);
-  const syncCloudSavesRef = useRef<(() => Promise<void>) | null>(null);
   const maskCache = useRef<Map<number, Uint8Array>>(new Map());
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bannerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2272,54 +2313,6 @@ export default function KongmingGame({
       return false;
     }
   }, [toast, userId]);
-
-  /** 拉取账号云存档并按槽位 savedAt 合并：新档覆盖旧档，另一台设备缺的本地档补传。 */
-  const syncCloudSaves = useCallback(async () => {
-    if (!userId) return;
-    try {
-      const res = await fetch("/api/kongming/saves", { method: "GET", cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const body = (await res.json()) as { slots?: Record<string, unknown> };
-      const local = readSaves(savePrefix);
-      // 登录前以游客身份玩过的存档存放在 guest 前缀；账号首次登录、本地和云端都还没有
-      // 任何槽位时，把 guest 存档接管上传，避免“大厅能看到旧档、登录后云存档却是空的”。
-      const accountEmpty = !local[0] && !local[1] && !local[2];
-      const cloudEmpty = !body?.slots || Object.keys(body.slots).length === 0;
-      if (accountEmpty && cloudEmpty) {
-        const guest = readSaves(`${LEGACY_SAVE_PREFIX}guest.`);
-        for (let i = 0; i < 3; i++) if (guest[i]) local[i] = guest[i];
-      }
-      const { merged, uploadSlots } = mergeCloudSaves(local, body?.slots);
-      for (let i = 0; i < 3; i++) {
-        const entry = merged[i];
-        if (!entry) continue;
-        localStorage.setItem(savePrefix + i, JSON.stringify(entry));
-      }
-      savesRef.current = merged;
-      setSavesRev((v) => v + 1);
-      cloudSyncRetryCount.current = 0;
-      cloudSyncWarned.current = false;
-      for (const slot of uploadSlots) {
-        const payload = merged[slot];
-        if (payload) void pushCloudSave(slot, payload, true);
-      }
-    } catch (error) {
-      console.warn("[kongming] cloud save pull failed", error);
-      if (!cloudSyncWarned.current) {
-        cloudSyncWarned.current = true;
-        toast("云存档同步失败，稍后会自动重试");
-      }
-      // 网络抖动 / 登录会话刚建立时接口可能暂时 401/5xx；最多自动退避重试 3 次。
-      if (cloudSyncRetryCount.current < 3 && !cloudSyncRetryRef.current) {
-        cloudSyncRetryCount.current += 1;
-        cloudSyncRetryRef.current = setTimeout(() => {
-          cloudSyncRetryRef.current = null;
-          void syncCloudSavesRef.current?.();
-        }, 4000 * cloudSyncRetryCount.current);
-      }
-    }
-  }, [pushCloudSave, savePrefix, toast, userId]);
-  syncCloudSavesRef.current = syncCloudSaves;
 
   /**
    * 活动券兑来的金：已在游戏里就直接入账；还在封面 / 加载页就先落
@@ -2428,7 +2421,6 @@ export default function KongmingGame({
   useEffect(() => () => {
     gameAudio.setBgm(null);
     gameAudio.setTheme(null);
-    if (cloudSyncRetryRef.current) clearTimeout(cloudSyncRetryRef.current);
   }, []);
 
   useEffect(() => {
@@ -2445,23 +2437,6 @@ export default function KongmingGame({
         toast("游戏数据加载失败，请刷新重试");
       });
   }, [mutate, toast, savePrefix]);
-
-  useEffect(() => {
-    if (!data || !userId) return;
-    void syncCloudSaves();
-    const onFocus = () => void syncCloudSaves();
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") void syncCloudSaves();
-    };
-    window.addEventListener("focus", onFocus);
-    window.addEventListener("online", onFocus);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      window.removeEventListener("online", onFocus);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [data, syncCloudSaves, userId]);
 
   const currentData = useCallback(() => {
     const d = dataRef.current;
@@ -3574,8 +3549,9 @@ export default function KongmingGame({
 
   /** 全军覆没卡：回到标题并清掉本场残留，键盘与点击都可离开。 */
   const leaveGameOver = useCallback(() => {
+    try { sessionStorage.removeItem(`${savePrefix}live`); } catch { /* ignore */ }
     mutate((prev) => ({ ...prev, screen: "title", scene: null, party: [], battle: null, gameoverReason: "" }));
-  }, [mutate]);
+  }, [mutate, savePrefix]);
 
   const consumeInventory = useCallback((name: string, count = 1) => {
     mutate((prev) => {
@@ -5246,6 +5222,7 @@ export default function KongmingGame({
           case "AlternateInScene":
             return undefined;
           case "BackToTitle":
+            try { sessionStorage.removeItem(`${savePrefix}live`); } catch { /* ignore */ }
             mutate((prev) => ({ ...prev, screen: "title", scene: null, battle: null, dialogue: null }));
             return undefined;
           case "TeamAddHp": {
@@ -5618,43 +5595,8 @@ const openShop = useCallback(async () => {
   const closePanel = useCallback(() => mutate((prev) => ({ ...prev, panel: null })), [mutate]);
 
   const saveGame = useCallback((slot: number) => {
-    const s = snapRef.current;
-    if (!s.scene) return;
-    const payload: SavePayload = {
-      version: 1,
-      savedAt: Date.now(),
-      sceneLevel: s.scene.level,
-      sceneName: s.scene.name,
-      previousLevel: s.previousLevel,
-      previousScene: prevSceneRef.current,
-      x: s.x,
-      y: s.y,
-      dir: s.dir,
-      party: s.party,
-      reserve: s.reserve,
-      archived: s.archived,
-      shopTier: s.shopTier,
-      souls: s.souls,
-      gachaPity: s.gachaPity,
-      checkinDates: s.checkinDates,
-      defeatedEnemies: s.defeatedEnemies,
-      towerSeason: s.towerSeason,
-      towerFloor: s.towerFloor,
-      towerBest: s.towerBest,
-      storage: s.storage,
-      money: s.money,
-      activityRechargeGold: s.activityRechargeGold ?? 0,
-      activityConsumeGold: s.activityConsumeGold ?? 0,
-      mp: s.mp,
-      maxMp: s.maxMp,
-      adviser: s.adviser,
-      level: s.level,
-      exp: s.exp,
-      flags: s.flags,
-      openedChests: s.openedChests,
-      formation: s.formation,
-      chapter: s.chapter,
-    };
+    const payload = makeSavePayload(snapRef.current, prevSceneRef.current);
+    if (!payload) return;
     localStorage.setItem(savePrefix + slot, JSON.stringify(payload));
     savesRef.current = { ...savesRef.current, [slot]: payload };
     setSavesRev((v) => v + 1);
@@ -5773,7 +5715,6 @@ const openShop = useCallback(async () => {
       localStorage.setItem(savePrefix + slot, JSON.stringify(repaired));
       savesRef.current = { ...savesRef.current, [slot]: repaired };
       setSavesRev((v) => v + 1);
-      if (userId) void pushCloudSave(slot, repaired);
     }
     save = repaired;
     trailRef.current = seedVisiblePartyTrail(scene, save.x, save.y, save.dir, Math.max(0, save.party.length - 1));
@@ -5922,6 +5863,38 @@ const openShop = useCallback(async () => {
       toast("读取存档失败：存档数据异常");
     }
   }, [adviserMaxMpOf, autoEquip, blockedAt, currentData, giveItemToParty, makeMember, mutate, pushCloudSave, recalcHp, repairStoryParty, runAutoEvents, savePrefix, seedVisiblePartyTrail, spawnFor, toast, userId]);
+
+  // 页面被移动端系统回收到后台并重载时，从 sessionStorage 的实时快照恢复探索画面；
+  // 只在首次数据加载完成、仍停在标题时尝试一次，正常进游戏 / 主动回标题后不再触发。
+  const liveRestoreState = useRef<"idle" | "restoring" | "done">("idle");
+  useEffect(() => {
+    if (!data || snap.screen !== "title" || liveRestoreState.current !== "idle") return;
+    liveRestoreState.current = "restoring";
+    let restore: SavePayload | null = null;
+    try {
+      const raw = sessionStorage.getItem(liveKey);
+      if (raw) {
+        sessionStorage.removeItem(liveKey);
+        const parsed = JSON.parse(raw) as { savedAt?: number; save?: unknown };
+        if (
+          parsed?.save &&
+          isSaveLike(parsed.save) &&
+          Date.now() - Number(parsed.savedAt || 0) <= 24 * 60 * 60 * 1000
+        ) {
+          restore = parsed.save;
+        }
+      }
+    } catch {
+      restore = null;
+    }
+    if (!restore) {
+      liveRestoreState.current = "done";
+      return;
+    }
+    void loadSave(restore).finally(() => {
+      liveRestoreState.current = "done";
+    });
+  }, [data, liveKey, loadSave, snap.screen]);
 
   /**
    * 军帐 · 物品使用：单体道具（赤心丹 / 铜仙丹 / 银仙丹 / 金仙丹 / 招魂丹）需要先选目标，
@@ -7847,15 +7820,6 @@ const useSkillInfo = useCallback((name: string) => {
       setResumeEpoch((value) => value + 1);
       window.requestAnimationFrame(() => {
         window.dispatchEvent(new Event("resize"));
-        const wrap = frameWrapRef.current;
-        if (wrap) {
-          // 强制 WebKit 重建一次合成层，再恢复原样式，不改变布局。
-          const prevTransform = wrap.style.transform;
-          wrap.style.transform = "translateZ(0)";
-          void wrap.offsetWidth;
-          wrap.style.transform = prevTransform;
-          void wrap.offsetHeight;
-        }
         // 动态视口单位在后台可能停留在旧高度，回到前台后让浏览器重新计算地址栏视口。
         void document.documentElement.offsetHeight;
       });
@@ -7872,6 +7836,32 @@ const useSkillInfo = useCallback((name: string) => {
       window.removeEventListener("focus", refreshAfterResume);
     };
   }, [stopVirtual]);
+
+  // 手机浏览器在后台内存吃紧时会把整个标签页回收掉，切回来页面会重载并停在标题页。
+  // 切到后台 / 页面卸载前把当前探索画面（场景、坐标、队伍、旗标）写进 sessionStorage，
+  // 重载后自动读回这份快照，保持离开前的游戏画面而不是回到标题。
+  useEffect(() => {
+    const persistLive = () => {
+      const s = snapRef.current;
+      if (!s.ready || !s.scene || (s.screen !== "field" && s.screen !== "battle")) return;
+      const payload = makeSavePayload(s, prevSceneRef.current);
+      if (!payload) return;
+      try {
+        sessionStorage.setItem(liveKey, JSON.stringify({ savedAt: Date.now(), save: payload }));
+      } catch {
+        // 隐私模式或容量不足时不阻塞页面切后台。
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") persistLive();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", persistLive);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", persistLive);
+    };
+  }, [liveKey]);
 
   const s = snap;
   if (!s.ready || !data) {

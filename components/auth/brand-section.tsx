@@ -1,5 +1,3 @@
-"use client";
-
 import { Cpu, Zap, Shield } from "lucide-react";
 
 export function BrandSection() {

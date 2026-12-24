@@ -1,19 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Boxes, LayoutDashboard, ListChecks, Wallet } from "lucide-react";
-import {
-  Sheet,
-  SheetContent,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-import { SidebarNav } from "./sidebar";
 
-/** 底部主导航：窄屏下高频入口直接够得着，完整分组仍收在「菜单」抽屉里。 */
+/** 底部主导航：窄屏下高频入口直接够得着，完整分组收在按需加载的「菜单」抽屉里。 */
 const TABS = [
   { href: "/dashboard", label: "看板", icon: LayoutDashboard },
   { href: "/models", label: "模型库", icon: Boxes },
@@ -21,14 +14,21 @@ const TABS = [
   { href: "/wallet", label: "钱包", icon: Wallet },
 ];
 
-export function MobileNav({
-  userRole,
-  siteName,
-}: {
-  userRole?: number;
-  siteName?: string;
-}) {
-  const [open, setOpen] = useState(false);
+const MobileMenu = dynamic(() => import("./mobile-menu"), {
+  ssr: false,
+  loading: () => (
+    <span className="flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] text-muted-foreground">
+      <span className="flex h-[18px] items-center gap-[3px]">
+        <span className="h-[3px] w-[3px] rounded-full bg-current" />
+        <span className="h-[3px] w-[3px] rounded-full bg-current" />
+        <span className="h-[3px] w-[3px] rounded-full bg-current" />
+      </span>
+      菜单
+    </span>
+  ),
+});
+
+export function MobileNav({ userRole }: { userRole?: number }) {
   const pathname = usePathname();
 
   return (
@@ -45,6 +45,7 @@ export function MobileNav({
           <Link
             key={tab.href}
             href={tab.href}
+            prefetch={false}
             className={cn(
               "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] transition-colors",
               active ? "text-primary" : "text-muted-foreground",
@@ -57,35 +58,7 @@ export function MobileNav({
         );
       })}
 
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetTrigger asChild>
-          <button
-            type="button"
-            className={cn(
-              "flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] transition-colors",
-              open ? "text-primary" : "text-muted-foreground",
-            )}
-          >
-            <span className="flex h-[18px] items-center gap-[3px]">
-              <span className="h-[3px] w-[3px] rounded-full bg-current" />
-              <span className="h-[3px] w-[3px] rounded-full bg-current" />
-              <span className="h-[3px] w-[3px] rounded-full bg-current" />
-            </span>
-            菜单
-          </button>
-        </SheetTrigger>
-        <SheetContent
-          side="left"
-          className="flex w-64 flex-col gap-0 border-r-sidebar-border bg-sidebar p-0 text-sidebar-foreground"
-        >
-          <SheetTitle className="sr-only">导航菜单</SheetTitle>
-          <SidebarNav
-            userRole={userRole}
-            siteName={siteName}
-            onNavigate={() => setOpen(false)}
-          />
-        </SheetContent>
-      </Sheet>
+      <MobileMenu userRole={userRole} />
     </nav>
   );
 }

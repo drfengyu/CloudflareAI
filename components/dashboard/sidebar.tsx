@@ -30,6 +30,7 @@ export function SidebarNav({
     <>
       <Link
         href="/dashboard"
+        prefetch={false}
         onClick={onNavigate}
         className="flex items-center gap-2 px-5 py-4 font-serif text-[15px] font-semibold tracking-[0.06em]"
       >
@@ -75,6 +76,7 @@ export function SidebarNav({
                       <li key={item.href}>
                         <Link
                           href={item.href}
+                          prefetch={false}
                           onClick={onNavigate}
                           className={cn(
                             "flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition-colors",
