@@ -1908,6 +1908,13 @@ function resetSceneLoadPercent() {
   for (const listener of sceneLoadListeners) listener(0);
 }
 
+/** 加载动画至少完整展示这么久，避免底图命中缓存时遮罩一闪而过、看不到武将跑动。 */
+const SCENE_LOADING_MIN_MS = 650;
+function waitSceneLoadingAtLeast(startedAt: number, minMs = SCENE_LOADING_MIN_MS) {
+  const rest = Math.max(160, minMs - (Date.now() - startedAt));
+  return new Promise<void>((resolve) => window.setTimeout(resolve, rest));
+}
+
 const sceneImagePromises = new Map<string, Promise<void>>();
 
 function preloadSceneMapImage(src: string): Promise<void> {
@@ -2009,7 +2016,17 @@ function SceneLoadingOverlay({
 }) {
   const sequence = attackSequenceForModel(model);
   const hasAttackFrames = sequence.length > 0;
-  const hasReadyFrames = !hasAttackFrames && Boolean(battleReadyFrameForModel(model, 0));
+  const readyFrames = hasAttackFrames
+    ? []
+    : [0, 1].map((f) => battleReadyFrameForModel(model, f)).filter((src): src is string => Boolean(src));
+  const fallbackSrc = faceForProfile(profile) ?? faceForProfile(heroName);
+  const frames = Array.from(new Set(
+    hasAttackFrames
+      ? sequence.map((f) => attackFrameForModel(model, f)).filter((src): src is string => Boolean(src))
+      : readyFrames.length > 0
+        ? readyFrames
+        : fallbackSrc ? [fallbackSrc] : [],
+  ));
   const [frameIndex, setFrameIndex] = useState(0);
   const [percent, setPercent] = useState(sceneLoadPercent);
   useEffect(() => {
@@ -2022,25 +2039,25 @@ function SceneLoadingOverlay({
     const timer = window.setInterval(() => setFrameIndex((value) => value + 1), 130);
     return () => window.clearInterval(timer);
   }, []);
-  const frameNo = hasAttackFrames ? sequence[frameIndex % sequence.length] : frameIndex % 2;
-  const src = hasAttackFrames
-    ? attackFrameForModel(model, frameNo)
-    : hasReadyFrames
-      ? battleReadyFrameForModel(model, frameNo)
-      : faceForProfile(profile) ?? faceForProfile(heroName);
+  const activeFrame = frames.length > 0 ? frameIndex % frames.length : 0;
   return (
     <div className={styles.sceneLoadingOverlay} role="status" aria-live="polite">
       <div className={styles.sceneLoadingCard}>
         <div className={styles.sceneLoadingStage} aria-hidden="true">
           <span className={styles.sceneLoadingGround} />
-          {src && (
-            <img
-              key={`${model}-${frameNo}`}
-              className={styles.sceneLoadingHero}
-              src={src}
-              alt=""
-              draggable={false}
-            />
+          {frames.length > 0 && (
+            // 跑动动画挂在不重挂载的容器上：逐帧换图不会把「向右前进」重置回起点。
+            <div className={styles.sceneLoadingRunner}>
+              {frames.map((frameSrc, i) => (
+                <img
+                  key={frameSrc}
+                  className={`${styles.sceneLoadingHero} ${i === activeFrame ? styles.sceneLoadingHeroOn : ""}`}
+                  src={frameSrc}
+                  alt=""
+                  draggable={false}
+                />
+              ))}
+            </div>
           )}
         </div>
         <strong>{heroName}正在加载中，已完成{percent}%…</strong>
@@ -3186,13 +3203,14 @@ export default function KongmingGame({
       const heroPool: { name: string; profile: string; model: string | null }[] = memberPool.length > 0 ? memberPool : charPool;
       const picked = heroPool[Math.floor(Math.random() * heroPool.length)]
         ?? { name: current.party?.[0]?.name ?? "刘备", profile: current.party?.[0]?.profile ?? "刘备", model: null };
+      const loadingStartedAt = Date.now();
       resetSceneLoadPercent();
       setSceneLoading({ name: scene.name, heroName: picked.name, profile: picked.profile, model: picked.model });
       sceneSwitchingRef.current = true;
       try {
         await preloadSceneMapImage(mapSrc);
-        // 让 100% 进度条至少停留一瞬，避免加载完成瞬间遮罩就消失。
-        await new Promise((resolve) => window.setTimeout(resolve, 160));
+        // 让武将在进度条上完整跑一段，同时把 100% 进度条至少停留一瞬，避免加载完成瞬间遮罩就消失。
+        await waitSceneLoadingAtLeast(loadingStartedAt);
       } finally {
         sceneSwitchingRef.current = false;
         setSceneLoading(null);
@@ -4356,9 +4374,10 @@ export default function KongmingGame({
         gameoverReason: "",
         party: prev.party.map((m) => (m.dead ? (DEFEAT_REVIVE_NAMES.has(m.name) ? { ...m, hp: m.maxHp, dead: false } : m) : m)),
       }));
-      locked.current = false;
       if (palace) {
-        loadScene(palace.level, undefined, false);
+        // 必须等宫殿底图与加载动画走完再结束战斗：否则剧情战会带着旧场景继续执行后续脚本，
+        // 遮罩也会在切场中途被后续状态改动打断，表现为战败回宫加载异常。
+        await loadScene(palace.level, undefined, false);
         mutate((prev) => ({
           ...prev,
           toast: `兵败！退回${palace.name}休整——刘备等关键武将已复位，其余阵亡武将需用「招魂」复活`,
@@ -4367,6 +4386,7 @@ export default function KongmingGame({
         mutate((prev) => ({ ...prev, toast: "兵败！" }));
       }
       await sleep(300);
+      locked.current = false;
       finishBattle(result);
       return result;
     }
@@ -5636,12 +5656,13 @@ const openShop = useCallback(async () => {
       const first = memberPool[0];
       const picked = heroPool[Math.floor(Math.random() * heroPool.length)]
         ?? { name: first?.name ?? "刘备", profile: first?.profile ?? "刘备", model: null };
+      const loadingStartedAt = Date.now();
       resetSceneLoadPercent();
       setSceneLoading({ name: scene.name, heroName: picked.name, profile: picked.profile, model: picked.model });
       sceneSwitchingRef.current = true;
       try {
         await preloadSceneMapImage(loadMapSrc);
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 160));
+        await waitSceneLoadingAtLeast(loadingStartedAt);
       } finally {
         sceneSwitchingRef.current = false;
         setSceneLoading(null);
@@ -8764,8 +8785,8 @@ const useSkillInfo = useCallback((name: string) => {
                     </>
                   )}
                   {battle.outcome.kind === "flee" && <p className={styles.battleOutcomeText}>暂且避其锋芒，来日再战。</p>}
-                  {battle.outcome.kind === "lose" && <p className={styles.battleOutcomeText}>刘玄德兵败，只得暂避锋芒。</p>}
-                  <span className={styles.battleResultNext}>{battle.outcome.kind === "lose" ? "J / 点击 返回标题" : "J / 点击 继续行军"}</span>
+                  {battle.outcome.kind === "lose" && <p className={styles.battleOutcomeText}>刘玄德兵败，退回宫殿休整。</p>}
+                  <span className={styles.battleResultNext}>{battle.outcome.kind === "lose" ? "J / 点击 返回皇宫" : "J / 点击 继续行军"}</span>
                 </div>
               </div>
             )}

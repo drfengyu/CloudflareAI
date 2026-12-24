@@ -2959,21 +2959,36 @@
   background: linear-gradient(90deg, transparent, rgba(214, 176, 104, .5), transparent);
 }
 
-.sceneLoadingHero {
+.sceneLoadingRunner {
   position: absolute;
   left: 0;
   bottom: 12px;
   width: 76px;
   height: 76px;
-  object-fit: contain;
-  image-rendering: pixelated;
-  filter: drop-shadow(0 4px 4px rgba(0, 0, 0, .55));
   animation: sceneHeroAdvance 1.45s linear infinite;
+  will-change: transform;
 }
 
 @keyframes sceneHeroAdvance {
-  0% { transform: translateX(-78px) scaleX(1); }
-  100% { transform: translateX(240px) scaleX(1); }
+  0% { transform: translateX(8px); }
+  100% { transform: translateX(156px); }
+}
+
+.sceneLoadingHero {
+  position: absolute;
+  inset: 0;
+  width: 76px;
+  height: 76px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 4px 4px rgba(0, 0, 0, .55));
+  opacity: 0;
+  visibility: hidden;
+}
+
+.sceneLoadingHeroOn {
+  opacity: 1;
+  visibility: visible;
 }
 
 .sceneLoadingBar {
