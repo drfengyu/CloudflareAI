@@ -2905,6 +2905,93 @@
   background: #000;
 }
 
+/* 切场底图预载遮罩：避免新场景图片未加载完成时画面空白、操作无反馈像假死。 */
+.sceneLoadingOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 45%, rgba(33, 39, 28, .88), rgba(6, 8, 5, .96) 72%);
+  backdrop-filter: blur(2px);
+}
+
+.sceneLoadingCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  min-width: 320px;
+  padding: 20px 30px 22px;
+  border: 1px solid rgba(214, 176, 104, .55);
+  border-radius: 10px;
+  color: #ead8ae;
+  background: linear-gradient(160deg, rgba(39, 30, 19, .96), rgba(15, 11, 8, .96));
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .5);
+  letter-spacing: .08em;
+}
+
+.sceneLoadingCard strong {
+  font-size: 18px;
+}
+
+.sceneLoadingCard small {
+  font-size: 12px;
+  color: rgba(234, 216, 174, .72);
+}
+
+.sceneLoadingStage {
+  position: relative;
+  width: 240px;
+  height: 96px;
+  overflow: hidden;
+  border-bottom: 1px solid rgba(214, 176, 104, .28);
+  background: linear-gradient(180deg, rgba(70, 59, 38, .18), rgba(0, 0, 0, .2));
+}
+
+.sceneLoadingGround {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 12px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, rgba(214, 176, 104, .5), transparent);
+}
+
+.sceneLoadingHero {
+  position: absolute;
+  left: 0;
+  bottom: 12px;
+  width: 76px;
+  height: 76px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 4px 4px rgba(0, 0, 0, .55));
+  animation: sceneHeroAdvance 1.45s linear infinite;
+}
+
+@keyframes sceneHeroAdvance {
+  0% { transform: translateX(-78px) scaleX(1); }
+  100% { transform: translateX(240px) scaleX(1); }
+}
+
+.sceneLoadingBar {
+  width: 240px;
+  height: 6px;
+  overflow: hidden;
+  border: 1px solid rgba(214, 176, 104, .4);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, .45);
+}
+
+.sceneLoadingBar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #9b7332, #e7c67c);
+  transition: width .16s linear;
+}
+
 /* 原版 SceneFader.battleStartCanvasGroup：遇敌动画帧图铺满整屏（preserveAspect=false）。 */
 .battleStartWipe {
   position: absolute;

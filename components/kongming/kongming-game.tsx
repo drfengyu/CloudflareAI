@@ -1845,6 +1845,164 @@ function renderCurrencyText(text: string): ReactNode {
   });
 }
 
+/**
+ * 切场前预载并解码目标场景底图。
+ *
+ * 过去直接切场景、把新 PNG 交给 SVG `<image href>` 异步加载：网络稍慢时画面长时间
+ * 只有底色，输入看着像“假死”。现在先显示“正在进入”遮罩等图片 load + decode（最多
+ * 1.8s，超时放行继续后台加载），再一次性切场景，避免空白帧和误判卡死。
+ */
+/** 切场预载进度：独立小订阅，避免百分比每跳一次就重绘整个游戏组件。 */
+let sceneLoadPercent = 0;
+const sceneLoadListeners = new Set<(percent: number) => void>();
+function publishSceneLoadPercent(percent: number) {
+  const next = Math.max(sceneLoadPercent, Math.min(100, Math.round(percent)));
+  sceneLoadPercent = next;
+  for (const listener of sceneLoadListeners) listener(next);
+}
+function resetSceneLoadPercent() {
+  sceneLoadPercent = 0;
+  for (const listener of sceneLoadListeners) listener(0);
+}
+
+const sceneImagePromises = new Map<string, Promise<void>>();
+
+function preloadSceneMapImage(src: string): Promise<void> {
+  const cached = sceneImagePromises.get(src);
+  if (cached) {
+    publishSceneLoadPercent(100);
+    return cached;
+  }
+  const task = (async () => {
+    if (typeof window === "undefined") { publishSceneLoadPercent(100); return; }
+    publishSceneLoadPercent(4);
+    // 没有 Content-Length 或等待响应头时按时间缓慢推进，保证百分比始终有反馈。
+    let simulated = 4;
+    let simTimer = window.setInterval(() => {
+      simulated = Math.min(90, simulated + 2.2);
+      publishSceneLoadPercent(simulated);
+    }, 180);
+    const stopSim = () => window.clearInterval(simTimer);
+    let decoded = false;
+    try {
+      const res = await fetch(src, { cache: "force-cache" });
+      if (res.ok && res.body) {
+        const total = Number(res.headers.get("content-length") || 0);
+        const reader = res.body.getReader();
+        const chunks: BlobPart[] = [];
+        let received = 0;
+        if (total > 0) stopSim();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            chunks.push(value);
+            received += value.length;
+            if (total > 0) publishSceneLoadPercent(6 + (received / total) * 86);
+            else simulated = Math.min(90, Math.max(simulated, 6 + received / 4096));
+          }
+        }
+        const blob = new Blob(chunks, { type: res.headers.get("content-type") || "image/png" });
+        const objectUrl = URL.createObjectURL(blob);
+        const bitmap = new Image();
+        bitmap.decoding = "async";
+        await new Promise<void>((resolve) => {
+          bitmap.onload = () => resolve();
+          bitmap.onerror = () => resolve();
+          bitmap.src = objectUrl;
+        });
+        if (typeof bitmap.decode === "function") await bitmap.decode().catch(() => {});
+        URL.revokeObjectURL(objectUrl);
+        decoded = true;
+      }
+    } catch {
+      // 流式读取失败时退回普通 Image 加载（仍走 HTTP 缓存）。
+    }
+    if (!decoded) {
+      const img = new Image();
+      img.decoding = "async";
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          resolve();
+        };
+        const timer = window.setTimeout(finish, 1800);
+        img.onload = () => {
+          if (typeof img.decode === "function") img.decode().then(finish).catch(finish);
+          else finish();
+        };
+        img.onerror = finish;
+        img.src = src;
+      });
+    }
+    stopSim();
+    publishSceneLoadPercent(100);
+  })();
+  sceneImagePromises.set(src, task);
+  return task;
+}
+
+/** 切场加载动画：随机武将攻击帧 + 向右行进 + 百分比文案。 */
+function SceneLoadingOverlay({
+  sceneName,
+  heroName,
+  profile,
+  model,
+}: {
+  sceneName: string;
+  heroName: string;
+  profile: string;
+  model: string | null;
+}) {
+  const sequence = attackSequenceForModel(model);
+  const hasAttackFrames = sequence.length > 0;
+  const hasReadyFrames = !hasAttackFrames && Boolean(battleReadyFrameForModel(model, 0));
+  const [frameIndex, setFrameIndex] = useState(0);
+  const [percent, setPercent] = useState(sceneLoadPercent);
+  useEffect(() => {
+    const listener = (value: number) => setPercent(value);
+    sceneLoadListeners.add(listener);
+    listener(sceneLoadPercent);
+    return () => { sceneLoadListeners.delete(listener); };
+  }, []);
+  useEffect(() => {
+    const timer = window.setInterval(() => setFrameIndex((value) => value + 1), 130);
+    return () => window.clearInterval(timer);
+  }, []);
+  const frameNo = hasAttackFrames ? sequence[frameIndex % sequence.length] : frameIndex % 2;
+  const src = hasAttackFrames
+    ? attackFrameForModel(model, frameNo)
+    : hasReadyFrames
+      ? battleReadyFrameForModel(model, frameNo)
+      : faceForProfile(profile) ?? faceForProfile(heroName);
+  return (
+    <div className={styles.sceneLoadingOverlay} role="status" aria-live="polite">
+      <div className={styles.sceneLoadingCard}>
+        <div className={styles.sceneLoadingStage} aria-hidden="true">
+          <span className={styles.sceneLoadingGround} />
+          {src && (
+            <img
+              key={`${model}-${frameNo}`}
+              className={styles.sceneLoadingHero}
+              src={src}
+              alt=""
+              draggable={false}
+            />
+          )}
+        </div>
+        <strong>{heroName}正在加载中，已完成{percent}%…</strong>
+        <small>正在进入 {sceneName}</small>
+        <div className={styles.sceneLoadingBar}>
+          <i style={{ width: `${percent}%` }} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function KongmingGame({
   userId = null,
   activity = null,
@@ -1966,6 +2124,8 @@ export default function KongmingGame({
   const npcWaitAccRef = useRef<Record<string, number>>({});
   const npcTickRef = useRef(0);
   const [npcClock, setNpcClock] = useState(0);
+  const [sceneLoading, setSceneLoading] = useState<{ name: string; heroName: string; profile: string; model: string | null } | null>(null);
+  const sceneSwitchingRef = useRef(false);
   const [battleAnimFrame, setBattleAnimFrame] = useState(0);
   const [battleStartWipe, setBattleStartWipe] = useState(false);
   const snapRef = useRef<Snap>(EMPTY_SNAP);
@@ -3023,11 +3183,38 @@ export default function KongmingGame({
     return { party: next, archived };
   }, [makeMember]);
 
-  const loadScene = useCallback((level: number, tag?: string, keepPrevious = true, at?: { x: number; y: number; dir: [number, number] } | null, destTag?: number | null) => {
+  const loadScene = useCallback(async (level: number, tag?: string, keepPrevious = true, at?: { x: number; y: number; dir: [number, number] } | null, destTag?: number | null) => {
     arrivalGuardRef.current = null;
     const d = currentData();
     const scene = d.scenes.find((s) => s.level === level) ?? d.scenes[0];
     if (!scene) return;
+    if (sceneSwitchingRef.current) return;
+    const mapSrc = scene.map?.src;
+    if (mapSrc && !sceneImagePromises.has(mapSrc)) {
+      // 随机挑一名带攻击帧的武将做加载动画；队伍、待命都没有时从全部武将数据里抽。
+      const current = snapRef.current;
+      const memberPool = [...(current.party ?? []), ...(current.reserve ?? []), ...(current.archived ?? [])]
+        .filter((m) => Boolean(m.model) && attackSequenceForModel(m.model).length > 0);
+      const charPool = [...d.characters.values()]
+        .filter((c) => Boolean(c.modelTexture) && attackSequenceForModel(c.modelTexture).length > 0)
+        .map((c) => ({ name: c.name, profile: c.profile ?? c.name, model: c.modelTexture }));
+      const heroPool: { name: string; profile: string; model: string | null }[] = memberPool.length > 0 ? memberPool : charPool;
+      const picked = heroPool[Math.floor(Math.random() * heroPool.length)]
+        ?? { name: current.party?.[0]?.name ?? "刘备", profile: current.party?.[0]?.profile ?? "刘备", model: null };
+      resetSceneLoadPercent();
+      setSceneLoading({ name: scene.name, heroName: picked.name, profile: picked.profile, model: picked.model });
+      sceneSwitchingRef.current = true;
+      try {
+        await preloadSceneMapImage(mapSrc);
+        // 让 100% 进度条至少停留一瞬，避免加载完成瞬间遮罩就消失。
+        await new Promise((resolve) => window.setTimeout(resolve, 160));
+      } finally {
+        sceneSwitchingRef.current = false;
+        setSceneLoading(null);
+      }
+    } else if (mapSrc) {
+      await preloadSceneMapImage(mapSrc);
+    }
     const prev = snapRef.current;
     if (prev.scene && prev.scene.level !== level) {
       returnPosRef.current = { level: prev.scene.level, x: prev.x, y: prev.y, dir: prev.dir };
@@ -3096,7 +3283,7 @@ export default function KongmingGame({
     }
   }, [blockedAt, currentData, mutate, runAutoEvents, seedVisiblePartyTrail, spawnFor]);
 
-  const loadSceneByName = useCallback((name: string, tag: string | undefined, type: number, destTag?: number | null) => {
+  const loadSceneByName = useCallback(async (name: string, tag: string | undefined, type: number, destTag?: number | null) => {
     const current = snapRef.current;
     if (type === 2) {
       // 原版 TransitionPoint.TransitionType.SameScene（=2）：不换场景，只在当前场景里按 tag
@@ -3136,7 +3323,7 @@ export default function KongmingGame({
       }
       // 有对应入口门（含唯一入口兜底）就用门格，否则退回离开时的坐标。
       const hasGate = !!destinationFor(target, prevTag || undefined);
-      loadScene(
+      await loadScene(
         level,
         prevTag || undefined,
         true,
@@ -3150,7 +3337,7 @@ export default function KongmingGame({
       toast(`找不到场景：${name}`);
       return;
     }
-    loadScene(target.level, tag, true, null, destTag);
+    await loadScene(target.level, tag, true, null, destTag);
   }, [chooseScene, currentData, loadScene, seedVisiblePartyTrail, toast]);
 
   /* ------------------------------------------------------------------ */
@@ -4643,7 +4830,7 @@ export default function KongmingGame({
       }));
     };
     const applySceneByTag = async (type: number, name: string, tag?: string) => {
-      loadSceneByName(name, tag, type);
+      await loadSceneByName(name, tag, type);
       await sleep(280);
     };
     const host = {
@@ -6365,7 +6552,7 @@ const useSkillInfo = useCallback((name: string) => {
 
   const boxed = useCallback(() => {
     const s = snapRef.current;
-    return s.screen === "field" && !s.panel && !s.shop && !s.coupon && !s.room && !s.battle;
+    return s.screen === "field" && !s.panel && !s.shop && !s.coupon && !s.room && !s.battle && !sceneSwitchingRef.current;
   }, []);
 
   const move = useCallback(async (dx: number, dy: number) => {
@@ -6567,7 +6754,7 @@ const useSkillInfo = useCallback((name: string) => {
 
   const interact = useCallback(async () => {
     const s = snapRef.current;
-    if (!s.scene || locked.current) return;
+    if (!s.scene || locked.current || sceneSwitchingRef.current) return;
     if (performance.now() < suppressInteractUntil.current) return;
     const scene = s.scene;
     const shop = shopNpcFor(scene.level);
@@ -9960,6 +10147,14 @@ const useSkillInfo = useCallback((name: string) => {
         {s.banner && <div className={styles.banner}>{s.banner}</div>}
         {s.toast && <div className={styles.toast}>{s.toast}</div>}
         {s.faded && <div className={styles.fade} />}
+        {sceneLoading && (
+          <SceneLoadingOverlay
+            sceneName={sceneLoading.name}
+            heroName={sceneLoading.heroName}
+            profile={sceneLoading.profile}
+            model={sceneLoading.model}
+          />
+        )}
         <BattleStartWipe active={battleStartWipe} />
         {(s.screen === "field" || s.screen === "battle" || s.screen === "title" || s.screen === "prologue") && s.panel?.kind !== "root" && (
           <div className={styles.touchControls} data-touch={touchMode ? "1" : "0"}>
