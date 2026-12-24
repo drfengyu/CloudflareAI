@@ -388,6 +388,31 @@ function towerRewardForFloor(floor: number, playerLevel: number) {
   const exp = Math.max(1, Math.round((25 + f * 15) / 5));
   return { money, exp };
 }
+/**
+ * 原版《吞食天地2》计策成功率：按「施术者智力 − 受术者智力」查 16 分制表，
+ * 暗杀计 / 叛离计 / 缚杀计 / 伪退计（数据 hitRate = -0.5）成功率再减半；
+ * 回复 / 招魂 / 血路计等 hitRate = 10000 的计策必定成功。
+ */
+function skillSuccessRate(sk: SkillData, casterLer: number, targetLer: number) {
+  if (sk.hitRate >= 10000) return 1;
+  const diff = Math.max(1, Math.round(casterLer || 1)) - Math.max(1, Math.round(targetLer || 1));
+  let sixteenths: number;
+  if (diff >= 120) sixteenths = 16;
+  else if (diff >= 50) sixteenths = 12;
+  else if (diff >= 15) sixteenths = 10;
+  else if (diff >= 0) sixteenths = 7;
+  else if (diff >= -14) sixteenths = 6;
+  else if (diff >= -59) sixteenths = 4;
+  else if (diff >= -99) sixteenths = 2;
+  else sixteenths = 1;
+  const rate = sixteenths / 16;
+  return Math.max(1 / 32, Math.min(1, sk.hitRate === -0.5 ? rate * 0.5 : rate));
+}
+/** 原版全体计策按「目标数 − 1」分摊（2 人时仍为全额，保留原作特性）。 */
+function skillGroupFactor(targetCount: number, allTargets: boolean) {
+  if (!allTargets || targetCount <= 1) return 1;
+  return 1 / (targetCount - 1);
+}
 /** 千层塔按等级取基准兵力：对原版全部 hpLevel 成长曲线取平均（未乘 HP_MULT 与星级）。 */
 function towerLevelHpBase(d: GameData, level: number) {
   const lv = Math.max(1, Math.floor(level));
@@ -3487,15 +3512,22 @@ export default function KongmingGame({
       return Math.max(1, Math.floor((base * variance * critPower * attackMag * hurtMag * guard) / 10000));
     };
 
-    const skillDamage = (attacker: BattleUnit, defender: BattleUnit, sk: SkillData) => {
+    const skillDamage = (attacker: BattleUnit, defender: BattleUnit, sk: SkillData, groupFactor = 1) => {
       if (sk.damageCoef > 0) {
         // 兵力已整体 ×10；普攻公式随攻击者兵力同比放大，计策伤害也同比放大以保持比例。
-        const raw = (sk.damageCoef * attacker.ler * HP_MULT) / 3200;
+        // 全体计策按「目标数 − 1」分摊，单体为全额。
+        const raw = (sk.damageCoef * attacker.ler * HP_MULT) / 3200 * groupFactor;
         let dmg = raw * (0.85 + Math.random() * 0.3) * (1 + attacker.hp / Math.max(1, attacker.maxHp));
         // 千层塔与剧情 / 野外一致：计策伤害按正常公式结算，通过限制可用计策等级控制强度。
         return Math.max(1, Math.round(dmg));
       }
       return damageOf(attacker, defender, { crit: false });
+    };
+    /** 回复计策按施术者「武力与智力较高的一项」计算，全体按目标数分摊；保底 40×HP_MULT。 */
+    const skillHeal = (attacker: BattleUnit, sk: SkillData, groupFactor = 1) => {
+      const power = Math.max(attacker.str, attacker.ler);
+      const base = Math.max(40 * HP_MULT, Math.round((sk.damageCoef || 800) * power / 2400) * HP_MULT);
+      return Math.max(1, Math.round(base * groupFactor));
     };
 
     const hpAfter = (u: BattleUnit, nextHp: number): BattleUnit => ({ ...u, hp: clamp(Math.round(nextHp), 0, u.maxHp) });
@@ -3608,6 +3640,7 @@ export default function KongmingGame({
 
     while (!finished) {
       round;
+      allOut = false;
       // 原版 BattleSystem.Executing：Turn++ 后先跑 TurnStart 脚本。
       await runConditionEvents("turnStart", round);
       if (forced !== null) break;
@@ -3688,10 +3721,15 @@ export default function KongmingGame({
                 const targets = action.all
                   ? pool
                   : [units.find((u) => u.key === action.target)].filter(Boolean) as BattleUnit[];
+                const groupFactor = skillGroupFactor(targets.length, !!action.all);
                 await playSpellFx(targets, sk);
                 if (ourSide) {
-                  const heal = Math.max(40 * HP_MULT, Math.round((sk.damageCoef || 800) * current.ler / 2400) * HP_MULT);
+                  const heal = skillHeal(current, sk, groupFactor);
                   for (const t of targets) {
+                    if (Math.random() >= skillSuccessRate(sk, current.ler, t.ler)) {
+                      addLog(`${current.name} 使用 ${sk.name}，${t.name} 抵抗，计策落空`);
+                      continue;
+                    }
                     const amount = Math.min(heal, t.maxHp - t.hp);
                     Object.assign(t, hpAfter(t, sk.resurrect ? t.maxHp : t.hp + heal));
                     addLog(sk.resurrect
@@ -3700,7 +3738,11 @@ export default function KongmingGame({
                   }
                 } else {
                   for (const t of targets) {
-                    const dmg = skillDamage(current, t, sk);
+                    if (Math.random() >= skillSuccessRate(sk, current.ler, t.ler)) {
+                      addLog(`${current.name} 施放 ${sk.name}，${t.name} 抵抗，计策落空`);
+                      continue;
+                    }
+                    const dmg = skillDamage(current, t, sk, groupFactor);
                     Object.assign(t, hpAfter(t, t.hp - dmg));
                     addLog(`${current.name} 施放 ${sk.name}，${t.name} 损失 ${dmg}`);
                   }
@@ -3788,9 +3830,10 @@ export default function KongmingGame({
               const sk = data?.skills.get(name);
               return Boolean(sk) && affordable(name) && ((sk as SkillData).property & 14) !== 0;
             });
+            const enemyHasInjured = units.some((u) => u.side === "enemy" && u.hp > 0 && u.hp < u.maxHp);
             const healSkills = current.skills.filter((name) => {
               const sk = data?.skills.get(name);
-              return Boolean(sk) && affordable(name) && ((sk as SkillData).property & 16) !== 0;
+              return Boolean(sk) && affordable(name) && ((sk as SkillData).property & 16) !== 0 && enemyHasInjured;
             });
             const buffSkills = current.skills.filter((name) => {
               const sk = data?.skills.get(name);
@@ -3840,18 +3883,42 @@ export default function KongmingGame({
               current.mp = Math.max(0, current.mp - sk.cost);
               updateUnits(units);
               if (sk.heal) {
-                const enemy = units.filter((u) => u.side === "enemy" && u.hp > 0)[0];
-                if (enemy) {
-                  await playSpellFx([enemy], sk);
-                  const heal = Math.max(20 * HP_MULT, Math.round((sk.damageCoef || 800) * current.ler / 2600) * HP_MULT);
-                  Object.assign(enemy, hpAfter(enemy, enemy.hp + heal));
-                  addLog(`${current.name} 使用 ${sk.name}，${enemy.name} 恢复 ${heal}`);
+                const livingAllies = units.filter((u) => u.side === "enemy" && u.hp > 0);
+                const injured = livingAllies.filter((u) => u.hp < u.maxHp);
+                const pool = injured.length > 0 ? injured : livingAllies;
+                const lowest = pool.slice().sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+                const healTargets = ((sk.targetScope & 1) !== 0 && pool.length > 1)
+                  ? pool
+                  : (lowest ? [lowest] : []);
+                if (healTargets.length > 0) {
+                  const groupFactor = skillGroupFactor(healTargets.length, healTargets.length > 1);
+                  await playSpellFx(healTargets, sk);
+                  const heal = skillHeal(current, sk, groupFactor);
+                  for (const enemy of healTargets) {
+                    if (Math.random() >= skillSuccessRate(sk, current.ler, enemy.ler)) {
+                      addLog(`${current.name} 施放 ${sk.name}，${enemy.name} 抵抗，计策落空`);
+                      continue;
+                    }
+                    const amount = Math.min(heal, enemy.maxHp - enemy.hp);
+                    Object.assign(enemy, hpAfter(enemy, enemy.hp + heal));
+                    addLog(`${current.name} 使用 ${sk.name}，${enemy.name} 恢复 ${Math.max(0, amount)}`);
+                  }
                 }
               } else {
-                await playSpellFx([target], sk);
-                const dmg = skillDamage(current, target, sk);
-                Object.assign(target, hpAfter(target, target.hp - dmg));
-                addLog(`${current.name} 施放 ${sk.name}，${target.name} 损失 ${dmg}`);
+                const groupTargets = ((sk.targetScope & 1) !== 0 && alivePlayers.length > 1)
+                  ? alivePlayers
+                  : [target];
+                const groupFactor = skillGroupFactor(groupTargets.length, groupTargets.length > 1);
+                await playSpellFx(groupTargets, sk);
+                for (const t of groupTargets) {
+                  if (Math.random() >= skillSuccessRate(sk, current.ler, t.ler)) {
+                    addLog(`${current.name} 施放 ${sk.name}，${t.name} 抵抗，计策落空`);
+                    continue;
+                  }
+                  const dmg = skillDamage(current, t, sk, groupFactor);
+                  Object.assign(t, hpAfter(t, t.hp - dmg));
+                  addLog(`${current.name} 施放 ${sk.name}，${t.name} 损失 ${dmg}`);
+                }
               }
             }
           } else {
