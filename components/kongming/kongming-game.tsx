@@ -381,6 +381,13 @@ function towerEnemyStarForFloor(floor: number) {
   const f = clampTowerFloor(floor);
   return Math.min(TOWER_ENEMY_MAX_STAR, TOWER_MIN_STAR + Math.floor((f - 1) / 7));
 }
+/** 千层塔胜利奖励：原公式（金 100 + 层数×45 + 等级×2，经验 25 + 层数×15）统一下调为 1/5，四舍五入取整。 */
+function towerRewardForFloor(floor: number, playerLevel: number) {
+  const f = clampTowerFloor(floor);
+  const money = Math.max(1, Math.round((100 + f * 45 + playerLevel * 2) / 5));
+  const exp = Math.max(1, Math.round((25 + f * 15) / 5));
+  return { money, exp };
+}
 /** 千层塔按等级取基准兵力：对原版全部 hpLevel 成长曲线取平均（未乘 HP_MULT 与星级）。 */
 function towerLevelHpBase(d: GameData, level: number) {
   const lv = Math.max(1, Math.floor(level));
@@ -3885,11 +3892,12 @@ export default function KongmingGame({
       if (!u) return m;
       return { ...m, hp: u.hp, maxHp: u.maxHp, dead: u.hp <= 0 };
     });
-    const rewardMoney = won ? (towerFloor > 0
-      ? 100 + towerFloor * 45 + snapRef.current.level * 2
+    const towerReward = towerFloor > 0 ? towerRewardForFloor(towerFloor, snapRef.current.level) : null;
+    const rewardMoney = won ? (towerReward
+      ? towerReward.money
       : Math.max(20, (config?.money && config.money > 0 ? config.money : 0) + 30 + snapRef.current.level * 4)) : 0;
-    const rewardExp = won ? (towerFloor > 0
-      ? 25 + towerFloor * 15
+    const rewardExp = won ? (towerReward
+      ? towerReward.exp
       : Math.max(12, config?.exp && config.exp > 0 ? config.exp : 8 + snapRef.current.level * 2)) : 0;
     const leveled = rewardExp > 0
       ? addExp(rewardExp, snapRef.current.level, snapRef.current.exp)
@@ -8552,8 +8560,7 @@ const useSkillInfo = useCallback((name: string) => {
                 const lineup = data ? towerLineupForFloor(data, floor) : [];
                 const soulFloor = Math.ceil(floor / 10) * 10;
                 const soulName = data ? towerStorySoulForFloor(data, soulFloor) : null;
-                const money = 100 + floor * 45 + s.level * 2;
-                const exp = 25 + floor * 15;
+                const { money, exp } = towerRewardForFloor(floor, s.level);
                 return (
                   <div className={`${styles.panelBody} ${styles.towerBody}`} data-km-scroll="1">
                     <div className={styles.towerHero}>
