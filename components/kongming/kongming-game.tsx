@@ -1884,15 +1884,19 @@ function preloadSceneMapImage(src: string): Promise<void> {
     }, 180);
     const stopSim = () => window.clearInterval(simTimer);
     let decoded = false;
+    // 服务端/网络偶发挂起时 fetch 永远不返回；用 AbortController 给响应头和流式读取封顶，
+    // 超时后退回普通 Image（同样 1.8s 上限），保证读档 / 切场景永远不会被底图卡死。
+    const controller = new AbortController();
+    const abortTimer = window.setTimeout(() => controller.abort(), 3200);
     try {
-      const res = await fetch(src, { cache: "force-cache" });
+      const res = await fetch(src, { cache: "force-cache", signal: controller.signal });
       if (res.ok && res.body) {
         const total = Number(res.headers.get("content-length") || 0);
         const reader = res.body.getReader();
         const chunks: BlobPart[] = [];
         let received = 0;
         if (total > 0) stopSim();
-        while (true) {
+        while (!controller.signal.aborted) {
           const { done, value } = await reader.read();
           if (done) break;
           if (value) {
@@ -1902,6 +1906,7 @@ function preloadSceneMapImage(src: string): Promise<void> {
             else simulated = Math.min(90, Math.max(simulated, 6 + received / 4096));
           }
         }
+        if (controller.signal.aborted) throw new Error("preload aborted");
         const blob = new Blob(chunks, { type: res.headers.get("content-type") || "image/png" });
         const objectUrl = URL.createObjectURL(blob);
         const bitmap = new Image();
@@ -1916,7 +1921,9 @@ function preloadSceneMapImage(src: string): Promise<void> {
         decoded = true;
       }
     } catch {
-      // 流式读取失败时退回普通 Image 加载（仍走 HTTP 缓存）。
+      // 流式读取失败 / 超时中止时退回普通 Image 加载（仍走 HTTP 缓存）。
+    } finally {
+      window.clearTimeout(abortTimer);
     }
     if (!decoded) {
       const img = new Image();
@@ -2194,6 +2201,9 @@ export default function KongmingGame({
   // 只能用整数倍放大 + 整像素定位，否则瓦片会被浏览器重采样，烘焙阴影边缘出现半像素断层。
   const [viewScale, setViewScale] = useState(1);
   const [viewOffset, setViewOffset] = useState({ x: 0, y: 0 });
+  // 移动端切到其他 App 再回来时，WebView 可能保留旧的合成层或 0 尺寸测量结果；
+  // 用 epoch 触发重新测量与一帧重绘，避免整页停留在空白画面。
+  const [resumeEpoch, setResumeEpoch] = useState(0);
   // 坐标网格：按 G 切换，给场景坐标对表用（每格左上角写 gx,gy）。
   const [gridOn, setGridOn] = useState(false);
   const suppressInteractUntil = useRef(0);
@@ -2224,7 +2234,7 @@ export default function KongmingGame({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [snap.screen]);
+  }, [snap.screen, resumeEpoch]);
 
   const mutate = useCallback((fn: (prev: Snap) => Snap) => {
     const next = fn(snapRef.current);
@@ -5652,7 +5662,7 @@ const openShop = useCallback(async () => {
     if (userId) void pushCloudSave(slot, payload);
   }, [mutate, toast, savePrefix, pushCloudSave, userId]);
 
-  const loadSave = useCallback((save: SavePayload, slot?: number) => {
+  const loadSave = useCallback(async (save: SavePayload, slot?: number) => {
     const d = currentData();
     // 读档先解除上一局残留的输入锁 / 移动锁，避免返回标题前正处于事件或战斗过渡时读档后无法移动。
     locked.current = false;
@@ -5667,13 +5677,44 @@ const openShop = useCallback(async () => {
       ?? d.scenes.find((x) => x.level === save.sceneLevel)
       ?? d.scenes[0];
     if (!scene) return;
+    if (sceneSwitchingRef.current) return;
+    // 读档同样先预载并解码目标底图：以前读档直接切场景，大图（如大地图 2MB）交给
+    // <image> 异步加载，期间整页只有底色、输入无响应，看起来就是“读取存档空白卡死”。
+    const loadMapSrc = scene.map?.src;
+    if (loadMapSrc && !sceneImagePromises.has(loadMapSrc)) {
+      const memberPool = [
+        ...(Array.isArray(save.party) ? save.party : []),
+        ...(Array.isArray(save.reserve) ? save.reserve : []),
+        ...(Array.isArray(save.archived) ? save.archived : []),
+      ].filter((m) => m && typeof m.model === "string" && attackSequenceForModel(m.model).length > 0);
+      const charPool = [...d.characters.values()]
+        .filter((c) => Boolean(c.modelTexture) && attackSequenceForModel(c.modelTexture).length > 0)
+        .map((c) => ({ name: c.name, profile: c.profile ?? c.name, model: c.modelTexture }));
+      const heroPool: { name: string; profile: string; model: string | null }[] = memberPool.length > 0 ? memberPool : charPool;
+      const first = memberPool[0];
+      const picked = heroPool[Math.floor(Math.random() * heroPool.length)]
+        ?? { name: first?.name ?? "刘备", profile: first?.profile ?? "刘备", model: null };
+      resetSceneLoadPercent();
+      setSceneLoading({ name: scene.name, heroName: picked.name, profile: picked.profile, model: picked.model });
+      sceneSwitchingRef.current = true;
+      try {
+        await preloadSceneMapImage(loadMapSrc);
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 160));
+      } finally {
+        sceneSwitchingRef.current = false;
+        setSceneLoading(null);
+      }
+    } else if (loadMapSrc) {
+      await preloadSceneMapImage(loadMapSrc);
+    }
+    try {
     save = {
       ...save,
-      party: Array.isArray(save.party) ? save.party.filter((m) => m && m.name) : [],
-      reserve: Array.isArray(save.reserve) ? save.reserve.filter((m) => m && m.name) : [],
-      archived: Array.isArray(save.archived) ? save.archived.filter((m) => m && m.name) : [],
-      flags: save.flags && typeof save.flags === "object" ? save.flags : {},
-      souls: save.souls && typeof save.souls === "object" ? save.souls : {},
+      party: Array.isArray(save.party) ? save.party.filter((m) => m && typeof m === "object" && typeof m.name === "string" && m.name.trim()) : [],
+      reserve: Array.isArray(save.reserve) ? save.reserve.filter((m) => m && typeof m === "object" && typeof m.name === "string" && m.name.trim()) : [],
+      archived: Array.isArray(save.archived) ? save.archived.filter((m) => m && typeof m === "object" && typeof m.name === "string" && m.name.trim()) : [],
+      flags: save.flags && typeof save.flags === "object" && !Array.isArray(save.flags) ? save.flags : {},
+      souls: save.souls && typeof save.souls === "object" && !Array.isArray(save.souls) ? save.souls : {},
       storage: Array.isArray(save.storage) ? save.storage : [],
       x: Number.isFinite(Number(save.x)) ? Math.round(Number(save.x)) : 0,
       y: Number.isFinite(Number(save.y)) ? Math.round(Number(save.y)) : 0,
@@ -5695,6 +5736,14 @@ const openShop = useCallback(async () => {
         ? save.formation
         : (d.content.start.defaultFormation ?? "散开阵"),
     };
+    // 异常云档 / 旧档偶尔会出现超过 5 人的出战队伍；截回上限并转入待命，避免首帧渲染过多跟随者卡死。
+    if (save.party.length > PARTY_LIMIT) {
+      save = {
+        ...save,
+        party: save.party.slice(0, PARTY_LIMIT),
+        reserve: [...save.party.slice(PARTY_LIMIT), ...(save.reserve ?? [])],
+      };
+    }
     // 云存档可能来自旧版地图或被写坏坐标：落点若在地图外或墙体里，角色会看不见也走不动。
     // 这里先校验落点，非法时回到当前场景默认入口 / 最近可走格，并把修复后的坐标写回存档。
     const sceneMap = scene.map;
@@ -5737,17 +5786,23 @@ const openShop = useCallback(async () => {
       const c = d.characters.get(m.name);
       const level = Math.max(1, Math.min(999, Math.floor(Number(m.level) || save.level || 1)));
       const id = Number.isFinite(Number(m.id)) ? Number(m.id) : (c?.id ?? 0);
+      const safeEquipment: Record<string, string> = {};
+      if (m.equipment && typeof m.equipment === "object" && !Array.isArray(m.equipment)) {
+        for (const [slotKey, itemName] of Object.entries(m.equipment)) {
+          if (typeof itemName === "string" && itemName.trim()) safeEquipment[slotKey] = itemName;
+        }
+      }
       return {
         ...m,
-        key: m.key || `c${id}-${m.name}`,
+        key: typeof m.key === "string" && m.key ? m.key : `c${id}-${m.name}`,
         id,
-        profile: m.profile || c?.profile || m.name,
-        model: m.model ?? c?.modelTexture ?? null,
+        profile: typeof m.profile === "string" && m.profile ? m.profile : (c?.profile || m.name),
+        model: typeof m.model === "string" ? m.model : (c?.modelTexture ?? null),
         level,
         hp: Number.isFinite(Number(m.hp)) ? Math.max(0, Number(m.hp)) : 0,
         maxHp: Number.isFinite(Number(m.maxHp)) ? Math.max(1, Number(m.maxHp)) : 1,
-        equipment: m.equipment && typeof m.equipment === "object" && !Array.isArray(m.equipment) ? m.equipment : {},
-        skills: Array.isArray(m.skills) ? m.skills : [],
+        equipment: safeEquipment,
+        skills: Array.isArray(m.skills) ? m.skills.filter((skill): skill is string => typeof skill === "string") : [],
         star: clampStar(m.star ?? 1),
         bag: normalizeBag(m.bag),
         dead: m.dead === true,
@@ -5862,6 +5917,10 @@ const openShop = useCallback(async () => {
     const spawn = { x: save.x, y: save.y };
     currentSceneToken.current++;
     setTimeout(() => runAutoEvents(scene, spawn, currentSceneToken.current), 520);
+    } catch {
+      // 极端损坏的云存档 / 手改存档不能让读档点击静默失败或留下白屏。
+      toast("读取存档失败：存档数据异常");
+    }
   }, [adviserMaxMpOf, autoEquip, blockedAt, currentData, giveItemToParty, makeMember, mutate, pushCloudSave, recalcHp, repairStoryParty, runAutoEvents, savePrefix, seedVisiblePartyTrail, spawnFor, toast, userId]);
 
   /**
@@ -7773,6 +7832,47 @@ const useSkillInfo = useCallback((name: string) => {
     };
   }, [stopVirtual]);
 
+  // 移动端把浏览器切到后台再切回来时，恢复被挂起的输入状态并强制重绘一帧：
+  // 部分 WebView 会保留旧的合成层或 0 尺寸测量结果，导致整个游戏画面空白。
+  const resumeAtRef = useRef(0);
+  useEffect(() => {
+    const refreshAfterResume = () => {
+      if (typeof document === "undefined" || document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - resumeAtRef.current < 300) return;
+      resumeAtRef.current = now;
+      moving.current = false;
+      heldKeys.current.clear();
+      stopVirtual();
+      setResumeEpoch((value) => value + 1);
+      window.requestAnimationFrame(() => {
+        window.dispatchEvent(new Event("resize"));
+        const wrap = frameWrapRef.current;
+        if (wrap) {
+          // 强制 WebKit 重建一次合成层，再恢复原样式，不改变布局。
+          const prevTransform = wrap.style.transform;
+          wrap.style.transform = "translateZ(0)";
+          void wrap.offsetWidth;
+          wrap.style.transform = prevTransform;
+          void wrap.offsetHeight;
+        }
+        // 动态视口单位在后台可能停留在旧高度，回到前台后让浏览器重新计算地址栏视口。
+        void document.documentElement.offsetHeight;
+      });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refreshAfterResume();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pageshow", refreshAfterResume);
+    window.addEventListener("focus", refreshAfterResume);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pageshow", refreshAfterResume);
+      window.removeEventListener("focus", refreshAfterResume);
+    };
+  }, [stopVirtual]);
+
   const s = snap;
   if (!s.ready || !data) {
     return (
@@ -7974,7 +8074,17 @@ const useSkillInfo = useCallback((name: string) => {
     }
     return [...totals.entries()].map(([name, count]) => ({ name, count }));
   })();
-  /** 底部快捷栏（探索通用）：商城 / 部将 / 背包 / 阵形 / 谋略 / 召唤。 */
+  /** 探索底部快捷栏：商城 / 部将 / 背包 / 阵形 / 谋略 / 召唤 / 存档。 */
+  const fieldNavItems: { kind: PanelKind; label: string; Icon: LucideIcon }[] = [
+    { kind: "mall", label: "商城", Icon: ShoppingBag },
+    { kind: "generals", label: "部将", Icon: Users },
+    { kind: "inventory", label: "背包", Icon: Backpack },
+    { kind: "formations", label: "阵形", Icon: Swords },
+    { kind: "skills", label: "谋略", Icon: BookOpen },
+    { kind: "summon", label: "召唤", Icon: Sparkles },
+    { kind: "save", label: "存档", Icon: Save },
+  ];
+  /** 军帐内部底部快捷栏：商城 / 部将 / 背包 / 阵形 / 谋略 / 召唤。 */
   const hubNavItems: { kind: PanelKind; label: string; Icon: LucideIcon }[] = [
     { kind: "mall", label: "商城", Icon: ShoppingBag },
     { kind: "generals", label: "部将", Icon: Users },
@@ -8388,7 +8498,6 @@ const useSkillInfo = useCallback((name: string) => {
                       <span><Coins size="1em" /><b>{s.money}</b></span>
                       {activity && <span><Ticket size="1em" /><b>{couponTickets}</b></span>}
                       <span><Gem size="1em" /><b>{Object.values(s.souls).reduce((sum, n) => sum + (Number(n) || 0), 0)}</b></span>
-                      <button type="button" className={styles.fieldSaveBtn} title="保存进度" aria-label="保存进度" onClick={() => openPanel("save")}><Save size="1.55em" /></button>
                       <button type="button" title="设置" aria-label="设置" onClick={() => openPanel("settings")}><Settings size="1.1em" /></button>
                     </div>
                     <div className={styles.fieldHudActivities} aria-label="游戏活动">
@@ -8404,8 +8513,8 @@ const useSkillInfo = useCallback((name: string) => {
                     </div>
                   </div>
                 </div>
-                <nav className={styles.fieldHudNav}>
-                  {hubNavItems.map(({ kind, label, Icon }) => (
+                <nav className={styles.fieldHudNav} data-touch={touchMode ? "1" : "0"}>
+                  {fieldNavItems.map(({ kind, label, Icon }) => (
                     <button key={kind} type="button" onClick={() => openPanel(kind)}>
                       <Icon size="1.05em" /><span>{label}</span>
                     </button>

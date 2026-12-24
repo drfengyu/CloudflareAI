@@ -4200,6 +4200,26 @@
 .fieldHudRes button.fieldTowerBtn { width: auto; padding: 0 0.72em; gap: 0.3em; border-color: rgba(232, 143, 74, 0.55); color: #ffb877; }
 .fieldHudRes button.fieldTowerBtn span { display: inline; height: auto; padding: 0; border: none; background: none; box-shadow: none; color: inherit; font-size: 1em; }
 .fieldHudNav button { min-width: 3.35em; padding: 0.32em 0.72em; }
+/* 触屏小屏时底部功能栏缩成 4 列两行，居中避开左右虚拟方向键与 J/K。 */
+@media (max-width: 720px), (max-height: 600px) {
+  .fieldHudNav[data-touch="1"] {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    width: min(46%, 220px);
+    gap: 0.08em;
+    padding: 0.18em 0.22em;
+    bottom: 2%;
+  }
+  .fieldHudNav[data-touch="1"] button {
+    min-width: 0;
+    padding: 0.22em 0.12em;
+    border-right: none;
+    gap: 0.06em;
+    font-size: clamp(9px, 1.05cqw, 14px);
+    letter-spacing: 0.02em;
+  }
+  .fieldHudNav[data-touch="1"] button svg { width: 1.05em; height: 1.05em; }
+}
 
 /* 顶部右侧：第一列资源与存档/设置，第二列游戏活动模块（签到 / 千层塔） */
 .fieldHudRight { display: flex; align-items: flex-start; justify-content: flex-end; gap: 0.7em; flex-wrap: nowrap; }
