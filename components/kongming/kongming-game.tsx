@@ -3499,7 +3499,7 @@ export default function KongmingGame({
       const level = snapRef.current.level;
       const atk = Math.max(1, attacker.atk);
       const str = Math.max(1, attacker.str);
-      const hp = Math.min(65535, Math.max(0, attacker.hp));
+      const hp = Math.max(0, attacker.hp); // 兵力已整体 ×10，不能再按原版 16 位上限 65535 截断
       const def = Math.max(4, defender.def);
       const variance = [0.8, 0.9, 1.0, 1.1, 1.2][Math.floor(Math.random() * 5)] ?? 1;
       const critPower = opts?.crit ? attacker.critPower * ((opts.hitIndex ?? 0) % 2 === 0 ? 1.2 : 1.0) : 1;
@@ -3575,8 +3575,9 @@ export default function KongmingGame({
       const clip = effect ? SPELL_EFFECT_CLIP[effect] : undefined;
       // 原版 AnimEffect 的音效按法术属性走：火=Fire、水=Water、石=Stone，
       // 恢复/复活分别是 Heal / Resurrect，其它（嘲骂、策反）用 Skill。
+      const isHealSpell = sk.property === 16 && !sk.resurrect;
       const se = sk.resurrect ? "Resurrect"
-        : sk.heal ? "Heal"
+        : isHealSpell ? "Heal"
           : effect?.startsWith("Fire") ? "Fire"
             : effect?.startsWith("Water") ? "Water"
               : effect?.startsWith("Stone") ? "Stone"
@@ -3597,7 +3598,7 @@ export default function KongmingGame({
           target: targets[0].key,
           frame: null,
           hurt: false,
-          spell: { effect, frame, heal: !!sk.heal || !!sk.resurrect, name: sk.name, targets: keys },
+          spell: { effect, frame, heal: isHealSpell || !!sk.resurrect, name: sk.name, targets: keys },
         });
         await sleep(step);
       }
@@ -3717,24 +3718,35 @@ export default function KongmingGame({
               if (snapRef.current.mp >= cost) {
                 mutate((prev) => ({ ...prev, mp: prev.mp - cost }));
                 const ourSide = !!(sk.heal || sk.resurrect);
-                const pool = units.filter((u) => (ourSide ? u.side === "player" : u.side === "enemy") && u.hp > 0);
+                const isResurrect = !!sk.resurrect;
+                const isHealSpell = sk.property === 16 && !isResurrect;
+                const pool = units.filter((u) => {
+                  if (isResurrect) return u.side === "player" && u.hp <= 0;
+                  return u.side === (ourSide ? "player" : "enemy") && u.hp > 0;
+                });
                 const targets = action.all
                   ? pool
                   : [units.find((u) => u.key === action.target)].filter(Boolean) as BattleUnit[];
                 const groupFactor = skillGroupFactor(targets.length, !!action.all);
                 await playSpellFx(targets, sk);
                 if (ourSide) {
-                  const heal = skillHeal(current, sk, groupFactor);
-                  for (const t of targets) {
-                    if (Math.random() >= skillSuccessRate(sk, current.ler, t.ler)) {
-                      addLog(`${current.name} 使用 ${sk.name}，${t.name} 抵抗，计策落空`);
-                      continue;
+                  if (!isHealSpell && !isResurrect) {
+                    // property 32 的辅助计策（减策 / 杀毒 / 血路 / 解策等）只借用了 heal 标记做友方目标，
+                    // 不是回复计策，不能按回复公式给目标回血。
+                    for (const t of targets) addLog(`${current.name} 使用 ${sk.name}，${t.name} 受到效果`);
+                  } else {
+                    const heal = skillHeal(current, sk, groupFactor);
+                    for (const t of targets) {
+                      if (Math.random() >= skillSuccessRate(sk, current.ler, t.ler)) {
+                        addLog(`${current.name} 使用 ${sk.name}，${t.name} 抵抗，计策落空`);
+                        continue;
+                      }
+                      const amount = Math.min(heal, t.maxHp - t.hp);
+                      Object.assign(t, hpAfter(t, isResurrect ? t.maxHp : t.hp + heal));
+                      addLog(isResurrect
+                        ? `${current.name} 使用 ${sk.name}，${t.name} 复归`
+                        : `${current.name} 使用 ${sk.name}，${t.name} 恢复 ${Math.max(0, amount)}`);
                     }
-                    const amount = Math.min(heal, t.maxHp - t.hp);
-                    Object.assign(t, hpAfter(t, sk.resurrect ? t.maxHp : t.hp + heal));
-                    addLog(sk.resurrect
-                      ? `${current.name} 使用 ${sk.name}，${t.name} 复归`
-                      : `${current.name} 使用 ${sk.name}，${t.name} 恢复 ${Math.max(0, amount)}`);
                   }
                 } else {
                   for (const t of targets) {
@@ -3882,7 +3894,7 @@ export default function KongmingGame({
             if (sk) {
               current.mp = Math.max(0, current.mp - sk.cost);
               updateUnits(units);
-              if (sk.heal) {
+              if (sk.property === 16 && !sk.resurrect) {
                 const livingAllies = units.filter((u) => u.side === "enemy" && u.hp > 0);
                 const injured = livingAllies.filter((u) => u.hp < u.maxHp);
                 const pool = injured.length > 0 ? injured : livingAllies;
@@ -3904,6 +3916,9 @@ export default function KongmingGame({
                     addLog(`${current.name} 使用 ${sk.name}，${enemy.name} 恢复 ${Math.max(0, amount)}`);
                   }
                 }
+              } else if (sk.property === 32) {
+                // 敌方辅助 / 控制计策暂未实现具体增益，不能误走回复分支给敌人回血。
+                addLog(`${current.name} 使用 ${sk.name}`);
               } else {
                 const groupTargets = ((sk.targetScope & 1) !== 0 && alivePlayers.length > 1)
                   ? alivePlayers
@@ -6771,7 +6786,12 @@ const useSkillInfo = useCallback((name: string) => {
       const pendingItem = b.item ? dataRef.current?.items.get(b.item) : undefined;
       const pendingItemKind = itemEffectKind(pendingItem);
       const itemTargetList = () => b.units.filter((u) => u.side === "player" && (pendingItemKind === "revive" ? u.hp <= 0 : u.hp > 0));
-      const targetList = () => (b.item ? itemTargetList() : (pendingSkill?.heal || pendingSkill?.resurrect ? allies : enemies));
+      const targetList = () => {
+        if (b.item) return itemTargetList();
+        if (pendingSkill?.resurrect) return b.units.filter((u) => u.side === "player" && u.hp <= 0);
+        if (pendingSkill?.heal) return allies;
+        return enemies;
+      };
       // 原版 TeamManager.SkillsInBattle 取的是军师的计策，与当前行动的是谁无关。
       const battleAdviser = s.adviser == null ? null : s.party.find((m) => m.id === s.adviser) ?? null;
       const skills = battleAdviser ? memberSkillsAtLevel(battleAdviser, s.level) : [];
@@ -6856,6 +6876,10 @@ const useSkillInfo = useCallback((name: string) => {
           const skillName = skills[b.cursor];
           const sk = skillName ? dataRef.current?.skills.get(skillName) : undefined;
           if (sk) {
+            if (sk.resurrect && !b.units.some((u) => u.side === "player" && u.hp <= 0)) {
+              toast("没有可复归的武将");
+              return;
+            }
             // 原版 SkillCommand：targetScope 带 Single(2) 才进选目标界面，否则直接打全体。
             if ((sk.targetScope & 2) !== 0) {
               mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, menu: "target", cursor: 0, skill: skillName, allTargets: false } } : prev);
@@ -8328,8 +8352,9 @@ const useSkillInfo = useCallback((name: string) => {
                   const itemKind = itemEffectKind(itemData);
                   const sk = battle.menu === "target" && !itemData && battle.skill ? data.skills.get(battle.skill) : undefined;
                   const ourSide = !!itemData || !!(sk?.heal || sk?.resurrect);
+                  const needDead = itemKind === "revive" || !!sk?.resurrect;
                   const list = battle.menu === "target"
-                    ? battle.units.filter((u) => u.side === (ourSide ? "player" : "enemy") && (itemKind === "revive" ? u.hp <= 0 : u.hp > 0))
+                    ? battle.units.filter((u) => u.side === (ourSide ? "player" : "enemy") && (needDead ? u.hp <= 0 : u.hp > 0))
                     : enemies;
                   const canAll = !itemData && !!sk && (sk.targetScope & 1) !== 0;
                   const all = canAll && !!battle.allTargets;
@@ -8340,7 +8365,7 @@ const useSkillInfo = useCallback((name: string) => {
                         {itemData
                           ? `${battle.item} · ${itemKind === "revive" ? "选择阵亡武将" : "选择使用对象"}`
                           : battle.menu === "target"
-                            ? `${battle.skill} · ${all ? "全体" : "单体"}${ourSide ? "回复" : ""}`
+                            ? `${battle.skill} · ${all ? "全体" : "单体"}${sk?.resurrect ? "复归" : sk?.property === 16 ? "回复" : ourSide ? "辅助" : ""}`
                             : "攻击 · 选择目标"}
                       </p>
                       <div className={styles.battleTargetNow}>
