@@ -28,6 +28,7 @@ export function AppHeader({
   signOutAction,
   siteName = "Cloudflare AI",
   unreadCount = 0,
+  claimableCount = 0,
   recentMessages = [],
   currency = null,
 }: {
@@ -36,6 +37,8 @@ export function AppHeader({
   siteName?: string;
   /** 站内信未读数；不传（如登录页）时不渲染铃铛。 */
   unreadCount?: number;
+  /** 站内信中待领取附件数，供铃铛悬浮窗「一键领取」显示。 */
+  claimableCount?: number;
   recentMessages?: MessagePreview[];
   /** 顶栏货币条数据；读取失败时传 null，让余额位置静默消失而不是拖垮布局。 */
   currency?: CurrencySnapshot | null;
@@ -56,7 +59,7 @@ export function AppHeader({
       </Link>
       <div className="ml-auto flex items-center gap-1">
         {user && currency ? <CurrencyBar snapshot={currency} /> : null}
-        {user ? <MessageBell unreadCount={unreadCount} recent={recentMessages} /> : null}
+        {user ? <MessageBell unreadCount={unreadCount} claimableCount={claimableCount} recent={recentMessages} /> : null}
         <ThemeSwitch />
       <DropdownMenu>
         <DropdownMenuTrigger className="ml-1 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring">

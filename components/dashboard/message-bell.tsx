@@ -1,7 +1,11 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Bell } from "lucide-react";
+import { toast } from "sonner";
+import { claimAllAttachments } from "@/app/(dashboard)/messages/actions";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,18 +18,42 @@ import { formatCnRelativeTime } from "@/lib/date";
 import type { MessagePreview } from "@/lib/message/messages";
 
 /**
- * 顶栏铃铛：未读数 + 最近几封。
+ * 顶栏铃铛：未读数 + 最近几封 + 一键领取全部未领附件。
  *
  * 计数由服务端在布局里算好传进来，点进 /messages 才算读过；这里不自己发请求，
  * 免得每次导航都为了几个数字再打一次 D1。
  */
 export function MessageBell({
   unreadCount,
+  claimableCount = 0,
   recent,
 }: {
   unreadCount: number;
+  claimableCount?: number;
   recent: MessagePreview[];
 }) {
+  const router = useRouter();
+  const [claiming, setClaiming] = useState(false);
+
+  async function handleClaimAll() {
+    if (claiming) return;
+    setClaiming(true);
+    try {
+      const result = await claimAllAttachments();
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      if (result.failedCount > 0) toast.warning(result.message);
+      else toast.success(result.message);
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "一键领取失败");
+    } finally {
+      setClaiming(false);
+    }
+  }
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -40,11 +68,29 @@ export function MessageBell({
         ) : null}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-80">
-        <DropdownMenuLabel className="flex items-center justify-between normal-case">
+        <DropdownMenuLabel className="flex items-center justify-between gap-2 normal-case">
           <span>站内信</span>
-          {unreadCount > 0 ? (
-            <span className="text-[11px] font-normal text-muted-foreground">
-              {unreadCount} 封未读
+          {unreadCount > 0 || claimableCount > 0 ? (
+            <span className="flex items-center gap-2 text-[11px] font-normal text-muted-foreground">
+              {unreadCount > 0 ? (
+                <span>{unreadCount} 封未读</span>
+              ) : (
+                <span>有附件待领取</span>
+              )}
+              {claimableCount > 0 ? (
+                <button
+                  type="button"
+                  disabled={claiming}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void handleClaimAll();
+                  }}
+                  className="rounded bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium text-[color:var(--primary)] transition-colors hover:bg-primary/25 disabled:cursor-wait disabled:opacity-60"
+                >
+                  {claiming ? "领取中…" : "一键领取"}
+                </button>
+              ) : null}
             </span>
           ) : null}
         </DropdownMenuLabel>

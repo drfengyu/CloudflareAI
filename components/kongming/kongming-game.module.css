@@ -2913,8 +2913,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at 50% 45%, rgba(33, 39, 28, .88), rgba(6, 8, 5, .96) 72%);
-  backdrop-filter: blur(2px);
+  /* 必须完全不透明：切场时旧场景还挂在遮罩下面，半透明会让进山洞/进店先闪一下大地图。 */
+  background: radial-gradient(circle at 50% 45%, #1d2318 0%, #0a0e08 68%, #040603 100%);
 }
 
 .sceneLoadingCard {
@@ -2941,6 +2941,11 @@
   color: rgba(234, 216, 174, .72);
 }
 
+.sceneLoadingPhase {
+  color: #f0d9a4 !important;
+  font-size: 12.5px !important;
+}
+
 .sceneLoadingStage {
   position: relative;
   width: 240px;
@@ -2965,13 +2970,16 @@
   bottom: 12px;
   width: 76px;
   height: 76px;
-  animation: sceneHeroAdvance 1.45s linear infinite;
-  will-change: transform;
+  /* 放慢到 2.4s 并带缓入缓出，起点渐显、终点渐隐；比原来的 1.45s 匀速更容易看清攻击帧。 */
+  animation: sceneHeroAdvance 2.4s cubic-bezier(.3, .55, .45, 1) infinite;
+  will-change: transform, opacity;
 }
 
 @keyframes sceneHeroAdvance {
-  0% { transform: translateX(8px); }
-  100% { transform: translateX(156px); }
+  0% { transform: translateX(8px); opacity: .55; }
+  12% { opacity: 1; }
+  86% { opacity: 1; }
+  100% { transform: translateX(154px); opacity: .45; }
 }
 
 .sceneLoadingHero {
@@ -4267,6 +4275,17 @@
 .fieldHudActivities button svg { width: 1.8em; height: 1.8em; flex: 0 0 auto; filter: drop-shadow(0 0.08em 0.16em rgba(0, 0, 0, 0.55)); }
 .fieldHudActivities button span { font-size: clamp(10px, 0.9cqw, 15px); line-height: 1.2; white-space: nowrap; letter-spacing: 0.04em; text-shadow: 0 1px 2px #000; }
 .fieldHudActivities button.fieldTowerBtn { border-color: rgba(232, 143, 74, 0.68); color: #ffc089; background: radial-gradient(circle at 50% 26%, rgba(148, 66, 24, 0.55), rgba(10, 8, 7, 0.96)); }
+.fieldHudActivities button.fieldYtBtn { border-color: rgba(236, 196, 66, 0.74); color: #ffe36e; background: radial-gradient(circle at 50% 26%, rgba(150, 111, 20, 0.62), rgba(14, 10, 4, 0.96)); }
+@media (max-width: 720px), (max-height: 600px) {
+  .fieldHudRight { flex-direction: column; align-items: flex-end; gap: 0.25em; }
+  .fieldHudRes { flex: 0 0 auto; }
+  .fieldHudActivities { padding: 0.2em 0.25em; }
+  .fieldHudActivities > small { display: none; }
+  .fieldHudActivities > div { gap: 0.22em; flex-wrap: nowrap; }
+  .fieldHudActivities button { width: clamp(40px, 10.5cqw, 54px); min-height: 44px; padding: 0.22em 0.08em; gap: 0.08em; }
+  .fieldHudActivities button svg { width: 1.3em; height: 1.3em; }
+  .fieldHudActivities button span { font-size: clamp(8px, 2.35cqw, 11px); letter-spacing: 0; }
+}
 .fieldHudActivities button i {
   position: absolute; top: 0.15em; right: 0.15em; width: 0.55em; height: 0.55em; border-radius: 50%;
   background: #ef5b45; box-shadow: 0 0 0 2px rgba(8, 12, 14, 0.95);
@@ -4380,3 +4399,57 @@
 .towerRewards { gap: 0.3em 0.45em; margin-bottom: 0.25em; }
 .towerRewards span { padding: 0.14em 0.5em; font-size: clamp(10px, 0.82vw, 13px); }
 .towerStartBtn { padding: 0.45em 1.2em; font-size: clamp(13px, 1.08vw, 17px); }
+
+/* 限时活动「黄巾起义」面板 */
+.ytBody { gap: 0.42em; }
+.ytBody .towerHero { padding: 0.48em 0.78em; border-color: rgba(238, 196, 68, 0.5); background: radial-gradient(70% 130% at 10% 45%, rgba(172, 132, 28, 0.3), transparent 62%), linear-gradient(145deg, rgba(35, 30, 18, 0.96), rgba(9, 10, 12, 0.98)); }
+.ytBody .towerHeroIcon { width: clamp(48px, 4.8cqw, 74px); border-color: rgba(242, 199, 72, 0.66); background: radial-gradient(circle, rgba(172, 128, 24, 0.54), rgba(12, 10, 6, 0.97)); color: #ffe070; box-shadow: 0 0 1.3em rgba(232, 184, 48, 0.25); }
+.ytBody .towerHero h3 { font-size: clamp(17px, 1.5vw, 24px); }
+.ytBody .towerHero h3 em { color: #ffd95e; }
+.ytBody .towerHero p { font-size: clamp(10px, 0.82vw, 13px); line-height: 1.38; }
+.ytBody .towerHero p b { color: #ffe070; }
+.ytBody .towerFloorMark { padding: 0.2em 0.5em; border-color: rgba(238, 196, 68, 0.42); }
+.ytBody .towerFloorMark strong { color: #ffe070; font-size: clamp(20px, 1.9vw, 32px); }
+.ytBody .towerSection { padding: 0.36em 0.62em; border-color: rgba(206, 174, 84, 0.3); }
+.ytBody .towerSection h4 { margin-bottom: 0.24em; font-size: clamp(11px, 0.92vw, 14px); }
+.ytStages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.35em; }
+.ytStage { display: flex; flex-direction: column; gap: 0.14em; padding: 0.32em 0.5em; border: 1px solid rgba(197, 165, 95, 0.24); border-radius: 0.34em; background: rgba(6, 9, 12, 0.62); min-width: 0; }
+.ytStageDone { border-color: rgba(116, 176, 104, 0.42); background: rgba(16, 28, 16, 0.56); }
+.ytStageCurrent { border-color: rgba(242, 199, 72, 0.66); box-shadow: inset 0 0 0 1px rgba(255, 224, 112, 0.12), 0 0 0.8em rgba(226, 176, 48, 0.12); }
+.ytStageHead { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5em; }
+.ytStageHead b { color: #f3dcab; font-size: clamp(11px, 0.9vw, 14px); letter-spacing: 0.04em; }
+.ytStageHead em { flex: 0 0 auto; color: #ffd95e; font-style: normal; font-size: clamp(9px, 0.76vw, 11px); }
+.ytStageDone .ytStageHead em { color: #9bd88e; }
+.ytStage p { margin: 0; color: #b9ad97; font-size: clamp(10px, 0.8vw, 12px); line-height: 1.28; }
+.ytStageFaces { display: flex; align-items: center; gap: 0.24em; flex-wrap: nowrap; min-height: 1.9em; overflow: hidden; }
+.ytStageFaces img, .ytStageFaces span { width: clamp(26px, 2.45cqw, 36px); aspect-ratio: 1; object-fit: cover; object-position: center 20%; border: 1px solid rgba(207, 172, 98, 0.35); border-radius: 0.22em; image-rendering: pixelated; display: grid; place-items: center; color: #e9c987; font-size: 0.85em; background: #0b0f12; flex: 0 0 auto; }
+.ytStage small { color: #9d927e; font-size: clamp(9px, 0.76vw, 11px); }
+.ytBody .summonFoot { position: sticky; bottom: -0.2em; z-index: 2; padding: 0.4em 0 0.25em; background: linear-gradient(180deg, rgba(7, 10, 12, 0) 0%, rgba(7, 10, 12, 0.94) 32%, rgba(7, 10, 12, 0.98) 100%); }
+.ytStartBtn { border-color: #f0c94a; background: linear-gradient(145deg, #8a6518, #2d2108); }
+.ytLeaveBtn { display: inline-flex; align-items: center; justify-content: center; padding: 0.5em 1.05em; border: 1px solid rgba(197, 165, 95, 0.45); border-radius: 0.35em; background: rgba(10, 13, 16, 0.82); color: #d9c398; font: inherit; font-size: clamp(12px, 0.96vw, 15px); letter-spacing: 0.06em; cursor: pointer; }
+.ytLeaveBtn:hover { border-color: #f0c94a; color: #fff0c2; }
+@media (max-width: 720px), (max-height: 600px) {
+  .ytStages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ytStage { padding: 0.26em 0.35em; }
+  .ytStageFaces img, .ytStageFaces span { width: 21px; }
+  .ytBody .towerHeroIcon { width: 42px; }
+  .ytBody .towerHero h3 { font-size: 15px; letter-spacing: 0.04em; white-space: nowrap; }
+  .ytBody .towerHero h3 em { font-size: 0.62em; letter-spacing: 0.02em; }
+  .ytBody .summonFoot { position: static; background: none; padding-top: 0.15em; }
+  .summonFoot .ytLeaveBtn { flex: 1 1 100%; }
+  /* 手机/矮屏打开黄巾面板时让面板占满可视区，避免 16:9 小画框里只剩不到百像素滚动区 */
+  .frameWrapYtModal {
+    position: fixed; inset: 0; z-index: 150; width: 100vw; height: 100dvh;
+    max-width: none; aspect-ratio: auto; border-radius: 0; background: #070a0c;
+    box-shadow: none;
+  }
+  .frameWrapYtModal .frame { width: 100%; height: 100%; }
+  .frameWrapYtModal .panel { width: min(96%, 920px); max-height: 94%; }
+  .frameWrapYtModal .panelHead { padding: 0.45em 0.85em; }
+  .ytBody .towerHero p { display: none; }
+}
+@media (min-width: 700px) and (max-height: 600px) {
+  .ytStages { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .ytBody .towerHeroIcon { display: none; }
+  .ytBody .towerSection h4 small { display: none; }
+}

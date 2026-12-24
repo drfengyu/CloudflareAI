@@ -366,6 +366,21 @@ export async function countUnread(userId: string): Promise<number> {
   return Number(rows[0]?.count ?? 0);
 }
 
+/** 顶栏一键领取按钮用：还有多少封带附件但未领取的信。 */
+export async function countClaimable(userId: string): Promise<number> {
+  const rows = await db
+    .select({ count: sql<number>`COUNT(*)` })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.userId, userId),
+        isNotNull(messages.attachmentKind),
+        isNull(messages.claimedAt),
+      ),
+    );
+  return Number(rows[0]?.count ?? 0);
+}
+
 /** 顶栏铃铛：最近几封，顺带把未读数的判断材料带出去。 */
 export async function listRecentMessages(userId: string, limit = 5): Promise<MessagePreview[]> {
   const rows = await db
@@ -631,6 +646,44 @@ export async function claimMessage(
     await d1Run(`UPDATE message SET claimedAt = NULL WHERE id = ?`, [id]);
     throw err;
   }
+}
+
+/**
+ * 一次领取全部待领附件（顶栏「一键领取」）。
+ *
+ * 逐封复用 `claimMessage` 的条件 UPDATE 抢占逻辑，某一封失败（例如转盘活动已关闭）
+ * 只回滚它自己并继续领其余，不因一封异常吞掉整批奖励。
+ */
+export async function claimAllMessages(userId: string): Promise<{
+  claimed: { id: string; attachment: Attachment; note: string }[];
+  failed: { id: string; title: string; error: string }[];
+}> {
+  const rows = await db
+    .select({ id: messages.id, title: messages.title })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.userId, userId),
+        isNotNull(messages.attachmentKind),
+        isNull(messages.claimedAt),
+      ),
+    )
+    .orderBy(desc(messages.createdAt));
+  const claimed: { id: string; attachment: Attachment; note: string }[] = [];
+  const failed: { id: string; title: string; error: string }[] = [];
+  for (const row of rows) {
+    try {
+      const { attachment, note } = await claimMessage(userId, row.id);
+      claimed.push({ id: row.id, attachment, note });
+    } catch (err) {
+      failed.push({
+        id: row.id,
+        title: row.title,
+        error: err instanceof Error ? err.message : "领取失败",
+      });
+    }
+  }
+  return { claimed, failed };
 }
 
 /** 用户主动删除（与 cron 清理同一张表，删除只按 id + userId 双条件，挡不住越权就白做）。 */

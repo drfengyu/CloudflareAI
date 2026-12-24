@@ -10,6 +10,7 @@ import { options } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
 import {
+  countClaimable,
   countUnread,
   listRecentMessages,
   type MessagePreview,
@@ -47,8 +48,9 @@ async function HeaderData({
   userId?: string;
   signOutAction: () => void;
 }) {
-  const [unreadCount, recentMessages, currency, siteName] = await Promise.all([
+  const [unreadCount, claimableCount, recentMessages, currency, siteName] = await Promise.all([
     userId ? countUnread(userId).catch(() => 0) : 0,
+    userId ? countClaimable(userId).catch(() => 0) : 0,
     userId ? listRecentMessages(userId, 5).catch(() => []) : ([] as MessagePreview[]),
     userId ? getCurrencySnapshot(userId).catch(() => null) : (null as CurrencySnapshot | null),
     // 站点名放在 Suspense 边界里取，首字节不再被这一次 D1 查询拖住。
@@ -61,6 +63,7 @@ async function HeaderData({
       signOutAction={signOutAction}
       siteName={siteName}
       unreadCount={unreadCount}
+      claimableCount={claimableCount}
       recentMessages={recentMessages}
       currency={currency}
     />
@@ -101,6 +104,7 @@ export default async function DashboardLayout({
             signOutAction={signOutAction}
             siteName="Cloudflare AI"
             unreadCount={0}
+            claimableCount={0}
             recentMessages={[]}
             currency={null}
           />

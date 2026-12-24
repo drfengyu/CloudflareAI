@@ -208,6 +208,7 @@ type PanelKind =
   | "checkin"
   | "summon"
   | "tower"
+  | "yellowturban"
   | "story";
 
 /** 军帐根菜单顺序；末尾“返回”不占 PanelKind。 */
@@ -290,6 +291,15 @@ function towerFloorInSeason(s: { towerSeason: string; towerFloor: number }, seas
 function towerBestInSeason(s: { towerSeason: string; towerBest: number }, seasonId: string) {
   return s.towerSeason === seasonId ? Math.min(TOWER_MAX_FLOOR, Math.max(0, Math.floor(s.towerBest || 0))) : 0;
 }
+/** 限时活动「黄巾起义」：独立活动地图（level 900）与 4 段战斗事件；与千层塔共用 14 天一期轮换。 */
+const YELLOW_TURBAN_LEVEL = 900;
+const YELLOW_TURBAN_FLAGS = ["90001", "90002", "90003", "90004", "90005"] as const;
+const YELLOW_TURBAN_STAGES = [
+  { id: "90001", title: "第一幕 · 颍川前哨", desc: "程远志、邓茂率黄巾前哨拦路", enemies: ["程远志", "邓茂", "黄巾贼", "黄巾贼", "黄巾贼"], reward: "金 400 · 经验 50" },
+  { id: "90002", title: "第二幕 · 波才营寨", desc: "波才、彭脱据营死守", enemies: ["波才", "彭脱", "黄巾贼", "黄巾贼", "黄巾贼"], reward: "金 650 · 经验 90" },
+  { id: "90003", title: "第三幕 · 人公将军", desc: "张梁、张宝以妖术列阵", enemies: ["张梁", "张宝", "黄巾贼", "黄巾贼", "黄巾贼"], reward: "金 900 · 经验 130" },
+  { id: "90004", title: "第四幕 · 天公将军", desc: "张角亲率黄巾主力决战", enemies: ["张角", "张宝", "张梁", "马元义", "黄巾贼"], reward: "金 1800 · 经验 240" },
+] as const;
 const TOWER_STORY_SOULS = ["刘备", "关羽", "张飞", "赵云", "诸葛亮", "庞统", "黄忠", "马超", "魏延", "姜维", "徐庶", "法正"];
 function towerStorySoulForFloor(d: GameData, floor: number): string | null {
   if (floor <= 0 || floor % 10 !== 0) return null;
@@ -1179,6 +1189,8 @@ interface SavePayload {
   towerSeason?: string;
   towerFloor?: number;
   towerBest?: number;
+  /** 限时活动「黄巾起义」本期期号；过期后本期事件旗标重置。 */
+  ytSeason?: string;
   /** 券房寄存处的物品。 */
   storage?: BagSlot[];
   money: number;
@@ -1221,6 +1233,7 @@ interface Snap {
   towerSeason: string;
   towerFloor: number;
   towerBest: number;
+  ytSeason: string;
   storage: BagSlot[];
   money: number;
   /** 本档通过活动券等站外货币换得的金，计入「游戏充值活动」。 */
@@ -1242,7 +1255,7 @@ interface Snap {
   boat: { x: number; y: number; active: boolean; visible: boolean; dirX?: number; dirY?: number } | null;
   eventPos: Record<string, [number, number]>;
   /** 多子 NPC 剧情演出：键为 `${事件id}#${子序号}`，保存脚本移动/转向/显隐后的状态。 */
-  eventActors: Record<string, { x?: number; y?: number; dir?: [number, number]; active?: boolean }>;
+  eventActors: Record<string, { x?: number; y?: number; dir?: [number, number]; active?: boolean; moving?: boolean }>;
   dialogue: DialogueState | null;
   panel: PanelState | null;
   shop: ShopState | null;
@@ -1394,6 +1407,7 @@ function makeSavePayload(
     towerSeason: s.towerSeason,
     towerFloor: s.towerFloor,
     towerBest: s.towerBest,
+    ytSeason: s.ytSeason,
     storage: s.storage,
     money: s.money,
     activityRechargeGold: s.activityRechargeGold ?? 0,
@@ -1531,10 +1545,28 @@ function frameForDir(dir: [number, number], phase = 0) {
   return base + (phase % 2);
 }
 
+/** 子 NPC 名称可能带 `NPC(1,-6)` 前缀或事件编号（`11005 张飞`），解析角色前先剥掉。 */
+function cleanEventChildName(name: string) {
+  return name.replace(/^NPC\([^)]*\)\s*/, "").replace(/^\d+\s+/, "").trim();
+}
+
+/** 两格之间的行进朝向，与 DIR_VECTORS 的「0 下 / 1 上 / 2 左 / 3 右」保持同序。 */
+function dirVectorBetween(dx: number, dy: number): [number, number] {
+  if (Math.abs(dx) >= Math.abs(dy)) return [dx < 0 ? -1 : 1, 0];
+  return [0, dy < 0 ? -1 : 1];
+}
+
 /** 原版 QuestEvent 子 NPC：把桌面版 Sprite 名（袁绍_0 / 兵士_0 / 书生_0…）映射回行走条带。 */
 function eventChildVisual(child: EventChild, data: GameData): { strip: string | null; sprite: string | null } | null {
   const base = (child.sprite || "").replace(/_\d+$/, "");
-  if (!base || base === "占位" || base === "船" || /^(大地图|吞2)/.test(base)) return null;
+  const clean = cleanEventChildName(child.name);
+  if (!base || base === "船" || /^(大地图|吞2)/.test(base)) return null;
+  // 桌面版给剧情子武将挂的是 `占位_N`，真实外观按子节点名字回角色表取（关羽 / 张飞 / 朱灵 / 路昭）。
+  if (base === "占位") {
+    const ch = data.characters.get(clean);
+    if (!ch) return null;
+    return { strip: walkStripForModel(ch.modelTexture), sprite: spriteForModel(ch.modelTexture) };
+  }
   if (/^(袁绍|书生|青年|女子|中年|小孩3)$/.test(base)) {
     return {
       strip: `/game-assets/kongming/units_field_walk/npc-${base}.png`,
@@ -1547,7 +1579,6 @@ function eventChildVisual(child: EventChild, data: GameData): { strip: string | 
   if (base === "兵士") {
     return { strip: walkStripForModel("52"), sprite: spriteForModel("52") };
   }
-  const clean = child.name.replace(/^NPC\([^)]*\)\s*/, "").trim();
   const ch = data.characters.get(clean);
   if (ch) return { strip: walkStripForModel(ch.modelTexture), sprite: spriteForModel(ch.modelTexture) };
   return null;
@@ -1793,6 +1824,7 @@ const EMPTY_SNAP: Snap = {  ready: false,
   towerSeason: "",
   towerFloor: 1,
   towerBest: 0,
+  ytSeason: "",
   storage: [],
   money: 0,
   activityRechargeGold: 0,
@@ -1909,10 +1941,19 @@ function resetSceneLoadPercent() {
 }
 
 /** 加载动画至少完整展示这么久，避免底图命中缓存时遮罩一闪而过、看不到武将跑动。 */
-const SCENE_LOADING_MIN_MS = 650;
+const SCENE_LOADING_MIN_MS = 1000;
 function waitSceneLoadingAtLeast(startedAt: number, minMs = SCENE_LOADING_MIN_MS) {
   const rest = Math.max(160, minMs - (Date.now() - startedAt));
   return new Promise<void>((resolve) => window.setTimeout(resolve, rest));
+}
+
+/** 给进度数字补一句人话，让玩家知道卡在哪一步，而不是只盯着百分比。 */
+function sceneLoadingPhaseLabel(percent: number) {
+  if (percent >= 100) return "场景资源已就绪，正在摆放人物与队伍";
+  if (percent >= 85) return "正在解码场景画面";
+  if (percent >= 45) return "正在下载场景地图资源";
+  if (percent >= 10) return "正在读取场景数据";
+  return "正在准备进入场景";
 }
 
 const sceneImagePromises = new Map<string, Promise<void>>();
@@ -2036,10 +2077,12 @@ function SceneLoadingOverlay({
     return () => { sceneLoadListeners.delete(listener); };
   }, []);
   useEffect(() => {
-    const timer = window.setInterval(() => setFrameIndex((value) => value + 1), 130);
+    // 170ms/帧让攻击动作看得清，和放慢后的前进速度更协调。
+    const timer = window.setInterval(() => setFrameIndex((value) => value + 1), 170);
     return () => window.clearInterval(timer);
   }, []);
   const activeFrame = frames.length > 0 ? frameIndex % frames.length : 0;
+  const phaseLabel = sceneLoadingPhaseLabel(percent);
   return (
     <div className={styles.sceneLoadingOverlay} role="status" aria-live="polite">
       <div className={styles.sceneLoadingCard}>
@@ -2061,13 +2104,39 @@ function SceneLoadingOverlay({
           )}
         </div>
         <strong>{heroName}正在加载中，已完成{percent}%…</strong>
+        <small className={styles.sceneLoadingPhase}>{phaseLabel}</small>
         <small>正在进入 {sceneName}</small>
-        <div className={styles.sceneLoadingBar}>
+        <div className={styles.sceneLoadingBar} aria-label={`加载进度 ${percent}%`}>
           <i style={{ width: `${percent}%` }} />
         </div>
       </div>
     </div>
   );
+}
+
+/**
+ * 旧版存档可能只记了后置事件完成旗标（例如 11008 袁胤战）而缺前置旗标（11007 纪灵战），
+ * `show` 链校验会把后续的袁术战 11009 一并隐藏。对单一 id 的 show 链做向后补齐：
+ * 已有后置完成旗标，就补上它依赖的前置完成旗标；不碰 `|` / `&` / `!` 复合条件，避免多放事件。
+ */
+function repairShowPrerequisiteFlags(flags: Record<string, true>): Record<string, true> {
+  const index = EVENT_INDEX;
+  if (!index) return flags;
+  const next = { ...flags };
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [id, ev] of index) {
+      if (!next[id] || !ev.show) continue;
+      const dep = ev.show.trim();
+      if (!/^[A-Za-z0-9_]+$/.test(dep)) continue;
+      if (index.has(dep) && !next[dep]) {
+        next[dep] = true;
+        changed = true;
+      }
+    }
+  }
+  return next;
 }
 
 export default function KongmingGame({
@@ -2200,6 +2269,8 @@ export default function KongmingGame({
   const snapRef = useRef<Snap>(EMPTY_SNAP);
   /** 进室内 / 洞窟前在场景中的落脚点；type 3 出口按原版回到这扇门口。 */
   const returnPosRef = useRef<{ level: number; x: number; y: number; dir: [number, number] } | null>(null);
+  /** 进入黄巾起义活动地图前的所在地，离开活动时原路送回。 */
+  const ytReturnRef = useRef<{ level: number; x: number; y: number; dir: [number, number] } | null>(null);
   /**
    * 原版 `SceneManager.PreviousSceneName / PreviousSceneTag`：每次转场前把
    * 「离开的场景名 + 本次用的入口门 tag」记下来，`transitionType=3`（原版
@@ -3048,7 +3119,7 @@ export default function KongmingGame({
   const spawnFor = useCallback((scene: Scene, tag?: string, destTag?: number | null) => {
     const fallbackDir: [number, number] = scene.level === 12 ? [0, 1] : [0, -1];
     const dest = destinationFor(scene, tag, destTag);
-    const raw = (() => {
+    let raw = (() => {
       if (dest) return { x: dest.pos[0], y: dest.pos[1] };
       if (scene.start) return { x: scene.start[0], y: scene.start[1] };
       const first = scene.destinations[0];
@@ -3058,6 +3129,25 @@ export default function KongmingGame({
       }
       return { x: 0, y: 0 };
     })();
+    // 店铺入口原先落在门格旁边（例如宿屋入口在 x=6、出口触发格在 x=7），
+    // 进店后要按左/右才能踩回出口。进入店铺时统一落在出口正内侧一格，
+    // 面对店内的同时只要向后/向下走一步即可出门。
+    if (dest && shopNpcFor(scene.level)) {
+      const exit = scene.transitions
+        .filter((t) => t.type === 3 && t.when === 1)
+        .map((t) => ({ t, d: Math.hypot(t.pos[0] - dest.pos[0], t.pos[1] - dest.pos[1]) }))
+        .filter((x) => x.d < 3.5)
+        .sort((a, b) => a.d - b.d)[0]?.t;
+      if (exit) {
+        const inwardY = Math.round(exit.pos[1]) + 1;
+        const xs = [Math.floor(exit.pos[0]), Math.ceil(exit.pos[0])]
+          .sort((a, b) => Math.abs(a - exit.pos[0]) - Math.abs(b - exit.pos[0]));
+        const inward = xs
+          .map((x) => ({ x, y: inwardY }))
+          .find((p) => !blockedAt(scene, p.x, p.y));
+        if (inward) raw = inward;
+      }
+    }
     const dir: [number, number] = (() => {
       const d = dest?.dir;
       if (d && (d[0] !== 0 || d[1] !== 0)) return [d[0], d[1]];
@@ -3932,6 +4022,14 @@ export default function KongmingGame({
     if (forced !== null) return await endForcedBattle(forced);
 
     while (!finished) {
+      // 兜底：任何回合开始前若已有一方全灭，立刻收场，绝不能带着全灭单位继续选择指令/空转。
+      if (
+        !units.some((u) => u.side === "player" && u.hp > 0)
+        || !units.some((u) => u.side === "enemy" && u.hp > 0)
+      ) {
+        finished = true;
+        break;
+      }
       round;
       allOut = false;
       // 原版 BattleSystem.Executing：Turn++ 后先跑 TurnStart 脚本。
@@ -4108,7 +4206,12 @@ export default function KongmingGame({
           updateUnits(units);
           await sleep(240 / Math.max(0.5, snapRef.current.speed));
           const alivePlayers = units.filter((u) => u.side === "player" && u.hp > 0);
-          if (alivePlayers.length === 0) break;
+          if (alivePlayers.length === 0) {
+            // 这里只是结束本回合的行动队列；必须同时标记 finished，否则会跳过战后死亡检查，
+            // 下一回合对着一队 0 血单位无限空转，表现为「战斗胜利 / 战斗触发后卡死」。
+            finished = true;
+            break;
+          }
           // 原版 `AttackAI.Select`：`Character.EnemyPriorityAttackTargets` 非空时，先在
           // `playerTeamData.Characters` 里找第一个「在列表内且没阵亡」的，改打他
           // （神秘将军的 attackTargets = 颜良 / 文丑，所以只会打颜良 / 文丑）；
@@ -4238,12 +4341,19 @@ export default function KongmingGame({
         await sleep(allOut ? 180 / Math.max(0.5, snapRef.current.speed) : 300 / Math.max(0.5, snapRef.current.speed));
         const alivePlayers = units.filter((u) => u.side === "player" && u.hp > 0).length;
         const aliveEnemies = units.filter((u) => u.side === "enemy" && u.hp > 0).length;
-        if (alivePlayers === 0 || aliveEnemies === 0) {
+                if (alivePlayers === 0 || aliveEnemies === 0) {
           finished = true;
           break;
         }
       }
-      // 原版 TurnEnd 在行动结算之后、下一回合之前执行；即使本回合已全灭也要跑
+      // 行动队列里若有 break / continue 跳过了逐次死亡检查，这里再统一确认一次胜负。
+      if (
+        !units.some((u) => u.side === "player" && u.hp > 0)
+        || !units.some((u) => u.side === "enemy" && u.hp > 0)
+      ) {
+        finished = true;
+      }
+            // 原版 TurnEnd 在行动结算之后、下一回合之前执行；即使本回合已全灭也要跑
       // （2-神秘将军 就是靠第 1 回合的 TurnEnd 让颜良战强制撤退）。
       await runConditionEvents("turnEnd", round);
       if (forced !== null) break;
@@ -4255,7 +4365,7 @@ export default function KongmingGame({
 
     if (forced !== null) return await endForcedBattle(forced);
 
-    const win = units.some((u) => u.side === "player" && u.hp > 0) && !units.some((u) => u.side === "enemy" && u.hp > 0);
+        const win = units.some((u) => u.side === "player" && u.hp > 0) && !units.some((u) => u.side === "enemy" && u.hp > 0);
     const won = !fled && win;
     const escaped = fled;
     // 原版 isFailedNotBackToTitle：剧情战战败不改标题，结果码给 100 并回原场景。
@@ -4328,7 +4438,7 @@ export default function KongmingGame({
       ? `千层塔 · 第 ${towerFloor} 层`
       : config?.name?.replace(/^\d+-/, "") || "遭遇战";
     const ended = new Promise<void>((resolve) => { battleEndResolve.current = resolve; });
-    mutate((prev) => ({
+        mutate((prev) => ({
       ...prev,
       party: partyFinal,
       level: leveled.level,
@@ -4366,7 +4476,7 @@ export default function KongmingGame({
       // 战败：回到当前区域皇宫休整。刘备等关键人物直接复活满血；
       // 其余阵亡武将保持阵亡状态，需在军帐中使用「招魂」类道具复活。
       const st = snapRef.current;
-      const palace = palaceForDefeat(dataRef.current, st.scene, st.chapter);
+      const inYellowTurban = st.scene?.level === YELLOW_TURBAN_LEVEL;
       mutate((prev) => ({
         ...prev,
         screen: "field",
@@ -4374,16 +4484,36 @@ export default function KongmingGame({
         gameoverReason: "",
         party: prev.party.map((m) => (m.dead ? (DEFEAT_REVIVE_NAMES.has(m.name) ? { ...m, hp: m.maxHp, dead: false } : m) : m)),
       }));
-      if (palace) {
-        // 必须等宫殿底图与加载动画走完再结束战斗：否则剧情战会带着旧场景继续执行后续脚本，
-        // 遮罩也会在切场中途被后续状态改动打断，表现为战败回宫加载异常。
-        await loadScene(palace.level, undefined, false);
+      if (inYellowTurban) {
+        // 活动战斗战败：退回进入活动前的场景休整（避免退回入口后开场自动事件立刻重复触发），
+        // 活动内已平定的幕次旗标保留，可从活动面板重新进入继续挑战。
+        const back = ytReturnRef.current;
+        const targetLevel = back && back.level !== YELLOW_TURBAN_LEVEL
+          ? back.level
+          : st.previousLevel && st.previousLevel !== YELLOW_TURBAN_LEVEL
+            ? st.previousLevel
+            : 11;
+        const targetScene = dataRef.current?.scenes.find((sc) => sc.level === targetLevel);
+        const at = back && back.level === targetLevel ? { x: back.x, y: back.y, dir: back.dir } : undefined;
+        ytReturnRef.current = null;
+        await loadScene(targetLevel, undefined, false, at);
         mutate((prev) => ({
           ...prev,
-          toast: `兵败！退回${palace.name}休整——刘备等关键武将已复位，其余阵亡武将需用「招魂」复活`,
+          toast: `兵败！退回${targetScene?.name ?? "原场景"}休整——当前活动进度保留`,
         }));
       } else {
-        mutate((prev) => ({ ...prev, toast: "兵败！" }));
+        const palace = palaceForDefeat(dataRef.current, st.scene, st.chapter);
+        if (palace) {
+          // 必须等宫殿底图与加载动画走完再结束战斗：否则剧情战会带着旧场景继续执行后续脚本，
+          // 遮罩也会在切场中途被后续状态改动打断，表现为战败回宫加载异常。
+          await loadScene(palace.level, undefined, false);
+          mutate((prev) => ({
+            ...prev,
+            toast: `兵败！退回${palace.name}休整——刘备等关键武将已复位，其余阵亡武将需用「招魂」复活`,
+          }));
+        } else {
+          mutate((prev) => ({ ...prev, toast: "兵败！" }));
+        }
       }
       await sleep(300);
       locked.current = false;
@@ -4590,6 +4720,7 @@ export default function KongmingGame({
         towerSeason: s.towerSeason,
         towerFloor: s.towerFloor,
         towerBest: s.towerBest,
+        ytSeason: s.ytSeason,
         defeatedEnemies: s.defeatedEnemies,
         battleOutcome: s.battle?.outcome ?? null,
         battleUnits: s.battle?.units.map((u) => ({
@@ -4689,6 +4820,30 @@ export default function KongmingGame({
         return { ...prev, eventPos: { ...prev.eventPos, [ev.id!]: [x, y] }, eventActors: actors };
       });
     };
+    const actorKey = (idx: number) => `${ev?.id ?? ""}#${idx}`;
+    const rootActorKey = () => `${ev?.id ?? ""}#__root`;
+    const setRootEventActor = (patch: { dir?: [number, number]; moving?: boolean }) => {
+      if (!ev?.id) return;
+      const key = rootActorKey();
+      mutate((prev) => ({
+        ...prev,
+        eventActors: {
+          ...(prev.eventActors ?? {}),
+          [key]: { ...((prev.eventActors ?? {})[key] ?? {}), ...patch },
+        },
+      }));
+    };
+    const setEventActor = (idx: number, patch: { x?: number; y?: number; dir?: [number, number]; active?: boolean; moving?: boolean }) => {
+      if (!ev?.id) return;
+      const key = actorKey(idx);
+      mutate((prev) => ({
+        ...prev,
+        eventActors: {
+          ...(prev.eventActors ?? {}),
+          [key]: { ...((prev.eventActors ?? {})[key] ?? {}), ...patch },
+        },
+      }));
+    };
     const moveCurrentEvent = async (positions: number[][]) => {
       if (!ev?.id) return;
       for (const target of positions) {
@@ -4701,7 +4856,9 @@ export default function KongmingGame({
         const tx = Number(target[0]);
         const ty = Number(target[1]);
         const span = Math.hypot(tx - start[0], ty - start[1]);
-        const duration = Math.min(900, Math.max(120, span * 65));
+        const duration = Math.max(280, Math.min(980, Math.max(120, span * 78)));
+        // 先转向行进方向并切走动帧；走到终点再停步，避免整段平移面朝固定方向。
+        setRootEventActor({ dir: dirVectorBetween(tx - start[0], ty - start[1]), moving: true });
         const began = performance.now();
         await new Promise<void>((resolve) => {
           const tick = (now: number) => {
@@ -4714,18 +4871,7 @@ export default function KongmingGame({
         });
         setEventPosition(tx, ty);
       }
-    };
-    const actorKey = (idx: number) => `${ev?.id ?? ""}#${idx}`;
-    const setEventActor = (idx: number, patch: { x?: number; y?: number; dir?: [number, number]; active?: boolean }) => {
-      if (!ev?.id) return;
-      const key = actorKey(idx);
-      mutate((prev) => ({
-        ...prev,
-        eventActors: {
-          ...(prev.eventActors ?? {}),
-          [key]: { ...((prev.eventActors ?? {})[key] ?? {}), ...patch },
-        },
-      }));
+      setRootEventActor({ moving: false });
     };
     const moveEventChild = async (idx: number, positions: number[][], lastHidden = false) => {
       if (!ev?.id) return;
@@ -4745,7 +4891,8 @@ export default function KongmingGame({
         const tx = Number(target[0]);
         const ty = Number(target[1]);
         const span = Math.hypot(tx - from[0], ty - from[1]);
-        const duration = Math.min(900, Math.max(120, span * 65));
+        const duration = Math.max(280, Math.min(980, Math.max(120, span * 78)));
+        setEventActor(idx, { dir: dirVectorBetween(tx - from[0], ty - from[1]), moving: true });
         const began = performance.now();
         await new Promise<void>((resolve) => {
           const tick = (now: number) => {
@@ -4759,7 +4906,8 @@ export default function KongmingGame({
         setEventActor(idx, { x: tx, y: ty });
         from = [tx, ty];
       }
-      if (lastHidden) setEventActor(idx, { active: false });
+      if (lastHidden) setEventActor(idx, { active: false, moving: false });
+      else setEventActor(idx, { moving: false });
     };
     /**
      * 原版 `LuaBridge.BoatMoveTo`：隐藏整支队伍，镜头改跟 CurrentNPC（渡口那条船），
@@ -4839,6 +4987,7 @@ export default function KongmingGame({
       await loadSceneByName(name, tag, type);
       await sleep(280);
     };
+    let lastBattleResult: number | null = null;
     const host = {
       env: new Map<string, unknown>(),
       call: async (name: string, args: unknown[]): Promise<unknown> => {
@@ -4875,11 +5024,42 @@ export default function KongmingGame({
             return talk(role.name, role.profile, content, true);
           }
           case "FinishCurrentEvent": {
+            // 脚本里 `if Battle() then FinishCurrentEvent()` 在标准 Lua 里对返回值 0 也是真，
+            // 战败回宫后若照常写完成旗标，袁术/纪灵/袁胤/车胄等剧情战会永久消失。战败不算完成。
+            if (lastBattleResult === 0) return undefined;
             if (ev?.id) addFlag(ev.id);
             return undefined;
           }
+          case "CompleteYellowTurban": {
+            // 黄巾起义全程奖励：本期首次通关发放一次；战败不触发。
+            if (lastBattleResult === 0) return false;
+            const cur = snapRef.current;
+            if (cur.flags["90005"]) return true;
+            let party = cur.party;
+            const gains: string[] = [];
+            let leftCount = 0;
+            for (const [itemName, count] of [["金仙丹", 2], ["招魂丹", 3], ["银仙丹", 2]] as const) {
+              const res = giveItemToParty(party, itemName, count);
+              party = res.party;
+              const got = count - res.left;
+              if (got > 0) gains.push(`${itemName}×${got}`);
+              leftCount += res.left;
+            }
+            mutate((prev) => {
+              if (prev.flags["90005"]) return prev;
+              return {
+                ...prev,
+                party,
+                money: prev.money + 700,
+                flags: { ...prev.flags, "90005": true },
+              };
+            });
+            toast(`黄巾起义通关奖励：金 700${gains.length > 0 ? ` · ${gains.join("、")}` : ""}${leftCount > 0 ? `（物品栏已满，${leftCount} 件未发放）` : ""}`);
+            return true;
+          }
           case "FinishEvents":
           case "FinishEventsAsync": {
+            if (lastBattleResult === 0) return undefined;
             for (const key of flattenArgs(args)) {
               if (!key) continue;
               // 12056 原脚本 FinishEvents("12056","12057") 用于放行荥阳小屋的后续事件，
@@ -4905,6 +5085,7 @@ export default function KongmingGame({
               exp: config?.exp,
               name: config?.name ?? battleName,
             });
+            lastBattleResult = result ?? null;
             return result;
           }
           case "BattleCount":
@@ -4984,12 +5165,18 @@ export default function KongmingGame({
             return undefined;
           }
           // 这几个是演出/音频指令，网页版没有对应表现，直接吞掉，绝不能落到泊船赋值上。
-          case "TeamChangeDirection":
           case "SetNPCModel":
           case "SwitchAudio":
           case "PlayAudio":
           case "SetCamera":
             return undefined;
+          case "TeamChangeDirection": {
+            // 剧情里队伍要转身面向说话人（如关羽赶来后 11004 的 TeamChangeDirection）。
+            const direction = Number(args[0]);
+            const vec = DIR_VECTORS[direction];
+            if (vec) mutate((prev) => ({ ...prev, dir: vec }));
+            return undefined;
+          }
           case "AddAlternateRole":
           case "AddNPCRole":
           case "ClearTempCharacters":
@@ -5258,13 +5445,17 @@ export default function KongmingGame({
             return undefined;
           }
           case "ChangeDirection": {
-            // 原版 ChangeDirection(Direction dir, int childIndex)：子 NPC 转身。
+            // 原版 ChangeDirection(Direction dir, int childIndex)：子 NPC 或事件根 NPC 转身。
             const direction = Number(args[0]);
             const idx = typeof args[1] === "number" ? args[1] : -1;
             const vec = DIR_VECTORS[direction];
-            if (vec && ev?.id && idx >= 0) {
-              const kids = eventChildrenFor(snapRef.current.scene?.level, ev.id)?.children;
-              if (kids && idx < kids.length) setEventActor(idx, { dir: vec });
+            if (vec && ev?.id) {
+              if (idx >= 0) {
+                const kids = eventChildrenFor(snapRef.current.scene?.level, ev.id)?.children;
+                if (kids && idx < kids.length) setEventActor(idx, { dir: vec });
+              } else {
+                setRootEventActor({ dir: vec });
+              }
             }
             return undefined;
           }
@@ -5725,7 +5916,10 @@ const openShop = useCallback(async () => {
       positionFixed = true;
     }
     const repairedFlags = repairStuckXingyangFlag(
-      pruneInvalidEventFlags(save.flags, d.scenes),
+      pruneInvalidEventFlags(
+        repairShowPrerequisiteFlags(save.flags),
+        d.scenes,
+      ),
       save.sceneLevel,
     );
     const zhoucangFix = repairStuckZhoucangSave({ ...save, flags: repairedFlags });
@@ -5851,6 +6045,7 @@ const openShop = useCallback(async () => {
       towerSeason: typeof save.towerSeason === "string" ? save.towerSeason : "",
       towerFloor: loadTowerFloor,
       towerBest: Math.min(TOWER_MAX_FLOOR, Math.max(loadTowerBest, loadTowerFloor - 1)),
+      ytSeason: typeof save.ytSeason === "string" ? save.ytSeason : "",
       storage: loadStorage,
       money: save.money,
       activityRechargeGold: save.activityRechargeGold ?? 0,
@@ -6394,6 +6589,42 @@ const buyMallOffer = useCallback(async (offerId: string) => {
     void runBattle(lineup, { towerFloor: floor });
   }, [currentData, mutate, runBattle, toast]);
 
+  /** 进入限时活动「黄巾起义」：新一期清空上期事件旗标，记录原场景供离开时返回。 */
+  const startYellowTurban = useCallback(async () => {
+    const s = snapRef.current;
+    if (s.scene?.level === YELLOW_TURBAN_LEVEL) {
+      mutate((prev) => ({ ...prev, panel: null }));
+      return;
+    }
+    if (!s.party.some((m) => !m.dead)) { toast("没有可出战的武将"); return; }
+    const season = towerSeasonNow();
+    ytReturnRef.current = s.scene ? { level: s.scene.level, x: s.x, y: s.y, dir: s.dir } : null;
+    mutate((prev) => {
+      let flags = prev.flags;
+      if (prev.ytSeason !== season.id) {
+        flags = { ...prev.flags };
+        for (const id of YELLOW_TURBAN_FLAGS) delete flags[id];
+      }
+      return { ...prev, flags, ytSeason: season.id, panel: null, toast: null };
+    });
+    await loadScene(YELLOW_TURBAN_LEVEL, "颍川黄巾寨", false, { x: -1, y: -13, dir: [0, 1] });
+  }, [loadScene, mutate, toast]);
+
+  /** 离开活动地图，回到进入前所在场景与坐标。 */
+  const exitYellowTurban = useCallback(async () => {
+    const back = ytReturnRef.current;
+    const cur = snapRef.current;
+    const targetLevel = back && back.level !== YELLOW_TURBAN_LEVEL
+      ? back.level
+      : cur.previousLevel && cur.previousLevel !== YELLOW_TURBAN_LEVEL
+        ? cur.previousLevel
+        : 11;
+    const at = back && back.level === targetLevel ? { x: back.x, y: back.y, dir: back.dir } : undefined;
+    ytReturnRef.current = null;
+    mutate((prev) => ({ ...prev, panel: null, toast: null }));
+    await loadScene(targetLevel, undefined, false, at);
+  }, [loadScene, mutate]);
+
   const depositToStorage = useCallback((memberIndex: number, slotIndex: number) => {
   mutate((prev) => {
     const m = prev.party[memberIndex];
@@ -6560,6 +6791,7 @@ const useSkillInfo = useCallback((name: string) => {
       towerSeason: "",
       towerFloor: 1,
       towerBest: 0,
+      ytSeason: "",
       storage: [],
       room: null,
       money: start.money,
@@ -7412,6 +7644,15 @@ const useSkillInfo = useCallback((name: string) => {
         if (key === "KeyJ") { startTowerFloor(); return; }
         return;
       }
+      if (p.kind === "yellowturban") {
+        if (key === "KeyK") { closePanel(); return; }
+        if (key === "KeyJ") {
+          if (snapRef.current.scene?.level === YELLOW_TURBAN_LEVEL) closePanel();
+          else void startYellowTurban();
+          return;
+        }
+        return;
+      }
       if (p.kind === "settings") {
         if (key === "KeyK") { closePanel(); return; }
         if (key === "KeyJ" || key === "KeyW" || key === "KeyS") mutate((prev) => ({ ...prev, speed: prev.speed >= 2 ? 0.75 : prev.speed + 0.25 }));
@@ -7711,7 +7952,7 @@ const useSkillInfo = useCallback((name: string) => {
       else if (key === "KeyJ") void interact();
       else if (key === "KeyK") closePanel();
     }
-  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, claimDailyCheckin, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, saveGame, sellShopItem, startNewGame, startTowerFloor, swapReserveWithParty, synthesizeMember, toast, transferItem, unequipItem, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
+  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, claimDailyCheckin, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, saveGame, sellShopItem, startNewGame, startTowerFloor, startYellowTurban, swapReserveWithParty, synthesizeMember, toast, transferItem, unequipItem, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
 
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
@@ -7983,7 +8224,8 @@ const useSkillInfo = useCallback((name: string) => {
     seenEvents.add(k);
     return true;
   });
-  const fieldChests = (scene?.chests ?? []).filter((c) => c.show && !s.openedChests[c.id]);
+  // 地图底图已烘焙原版关闭宝箱，不再叠自制宝箱；已开启的宝箱原位改画原版开启帧。
+  const openedFieldChests = (scene?.chests ?? []).filter((c) => c.show && s.openedChests[c.id]);
   const leader = s.party[0];
   const playerSprite = walkStripForModel(leader?.model);
   const playerPalette: ModelPalette | null =
@@ -8031,6 +8273,7 @@ const useSkillInfo = useCallback((name: string) => {
     checkin: "每日签到",
     summon: "常驻召唤",
     tower: "千层塔 · 限时试炼",
+    yellowturban: "黄巾起义 · 限时活动",
     story: "剧情",
     save: "保存进度",
     load: "读取进度",
@@ -8123,7 +8366,7 @@ const useSkillInfo = useCallback((name: string) => {
           大厅：初出茅庐 新游戏 · 匡扶汉室 读档 · 厉兵秣马 设置 · 解甲归田 退出；探索时使用底部功能栏与顶栏按钮
         </p>
       </div>
-      <div ref={frameWrapRef} className={`${styles.frameWrap} ${fullscreenView ? styles.frameWrapFull : ""}`}>
+      <div ref={frameWrapRef} className={`${styles.frameWrap} ${fullscreenView ? styles.frameWrapFull : ""} ${s.panel?.kind === "yellowturban" ? styles.frameWrapYtModal : ""}`}>
       <div className={`${styles.frame} ${s.shake ? styles.shake : ""}`}>
         {s.screen === "loading" && (
           <div className={styles.loading}>
@@ -8277,7 +8520,7 @@ const useSkillInfo = useCallback((name: string) => {
                         const cx = sx(px);
                         const cy = sy(py);
                         if (cx < -80 || cx > viewW + 80 || cy < -100 || cy > viewH + 80) return null;
-                        const cleanName = child.name.replace(/^NPC\([^)]*\)\s*/, "").trim();
+                        const cleanName = cleanEventChildName(child.name);
                         const role = e.names[Math.min(childIndex, Math.max(0, e.names.length - 1))];
                         const pal: ModelPalette | null =
                           data.palettes.get(cleanName)
@@ -8286,7 +8529,8 @@ const useSkillInfo = useCallback((name: string) => {
                           ?? data.palettes.get(eventName)
                           ?? null;
                         const dir = actor?.dir ?? ([0, -1] as [number, number]);
-                        const animFrame = frameForDir(dir, 0);
+                        // 子武将 MoveTo 时由 eventActors[].moving 驱动两帧行走，停下后回到站立帧。
+                        const animFrame = frameForDir(dir, actor?.moving ? npcClock % 2 : 0);
                         const strip = visual!.strip;
                         const sprite = visual!.sprite;
                         if (!strip && !sprite) return null;
@@ -8322,10 +8566,12 @@ const useSkillInfo = useCallback((name: string) => {
                 if (!strip && !sprite) return null;
                 // 坐船演出：正在航行的那条船换航向帧并持续划水（横向 4/5、6/7，纵向 0–3）。
                 const boating = Boolean(s.boat?.active && s.boat && Math.hypot(p[0] - s.boat.x, p[1] - s.boat.y) < 0.8);
+                // 根 NPC 剧情走位（如袁术、张飞）由 moveCurrentEvent 写入朝向与 moving 标记。
+                const rootActor = s.eventActors?.[`${e.id}#__root`];
                 const dir: [number, number] = boating && s.boat
                   ? (s.boat.dirX ? [Math.sign(s.boat.dirX), 0] : [0, Math.sign(s.boat.dirY ?? 0) || 1])
-                  : walk?.dir ?? (motion ? DIR_VECTORS[motion.face ?? motion.dirs[0]] ?? [0, -1] : [0, -1] as [number, number]);
-                const moving = Boolean(walk?.move) || boating;
+                  : rootActor?.dir ?? walk?.dir ?? (motion ? DIR_VECTORS[motion.face ?? motion.dirs[0]] ?? [0, -1] : [0, -1] as [number, number]);
+                const moving = Boolean(walk?.move) || boating || rootActor?.moving === true;
                 // 原版只有带 `MoveSprites` 且进了漫步循环的 NPC 才会 `RefreshAnim`
                 // 播两帧待机；纯静态摆设一直是 SpriteRenderer 上那一帧，不能让他们
                 // 原地踏步。
@@ -8354,16 +8600,18 @@ const useSkillInfo = useCallback((name: string) => {
                   </g>
                 );
               })}
-              {fieldChests.map((c) => {
-                const cx = sx(c.pos[0]);
-                const cy = sy(c.pos[1]);
-                return (
-                  <g key={c.id}>
-                    <rect x={cx - 11} y={cy - 18} width={22} height={18} rx={2} fill="#8a5b26" stroke="#e2b865" strokeWidth={1.5} />
-                    <rect x={cx - 2} y={cy - 18} width={4} height={18} fill="#e2b865" />
-                  </g>
-                );
-              })}
+              {openedFieldChests.map((c) => (
+                <image
+                  key={c.id}
+                  href="/game-assets/kongming/ui/chest-opened.png"
+                  x={sx(c.pos[0]) - 16}
+                  y={sy(c.pos[1]) - 16}
+                  width={32}
+                  height={32}
+                  className={styles.pixel}
+                  preserveAspectRatio="none"
+                />
+              ))}
               {followerEntries.map(({ member: m, pos, frame }, i) => {
                 if (s.boat?.active) return null;
                 if (m.dead) return null;
@@ -8519,6 +8767,9 @@ const useSkillInfo = useCallback((name: string) => {
                         </button>
                         <button type="button" className={styles.fieldTowerBtn} title={`千层塔限时试炼 · 第 ${towerFloor} 层`} onClick={() => openPanel("tower")}>
                           <Flame size="1.8em" /><span>千层塔 {towerFloor}</span>
+                        </button>
+                        <button type="button" className={styles.fieldYtBtn} title={`黄巾起义限时活动 · 已推进 ${s.ytSeason === towerSeason.id ? YELLOW_TURBAN_STAGES.filter((st) => s.flags[st.id]).length : 0}/4`} onClick={() => openPanel("yellowturban")}>
+                          <Swords size="1.8em" /><span>黄巾起义</span>
                         </button>
                       </div>
                     </div>
@@ -9230,6 +9481,89 @@ const useSkillInfo = useCallback((name: string) => {
                         <Swords size="1.05em" /> 挑战第 {floor} 层 <b>J</b>
                       </button>
                       <span className={styles.towerHint}>战斗失败将返回当前区域皇宫，层数不下降</span>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {panel.kind === "yellowturban" && (() => {
+                const season = towerSeasonNow();
+                const active = s.ytSeason === season.id;
+                const cleared = active && !!s.flags["90005"];
+                const doneCount = active ? YELLOW_TURBAN_STAGES.filter((st) => s.flags[st.id]).length : 0;
+                const inYt = s.scene?.level === YELLOW_TURBAN_LEVEL;
+                return (
+                  <div className={`${styles.panelBody} ${styles.towerBody} ${styles.ytBody}`} data-km-scroll="1">
+                    <div className={styles.towerHero}>
+                      <div className={styles.towerHeroIcon}><Swords size="1.9em" /></div>
+                      <div>
+                        <span className={styles.checkinKicker}>限时活动 · 第 {season.id.replace(/-/g, "")} 期 · {season.label}</span>
+                        <h3>黄巾起义 <em>{cleared ? "已通关" : `已破 ${doneCount}/4 幕`}</em></h3>
+                        <p>中平元年，张角号令黄巾三十六方起事，颍川黄巾寨聚集贼众。本期剩余 <b>{season.days} 天 {season.hours} 小时</b>，活动结束后进度与奖励自动重置。</p>
+                      </div>
+                      <div className={styles.towerFloorMark}>
+                        <small>活动进度</small>
+                        <strong>{doneCount}/4</strong>
+                        <span>{cleared ? "本期已通关" : "限时进行中"}</span>
+                      </div>
+                    </div>
+                    <div className={styles.towerSection}>
+                      <h4>活动剧情 <small>颍川黄巾寨 · 四段战斗推进 · 不限当前章节</small></h4>
+                      <div className={styles.ytStages}>
+                        {YELLOW_TURBAN_STAGES.map((st, idx) => {
+                          const done = active && !!s.flags[st.id];
+                          const isCurrent = active && !cleared && !done && idx === doneCount;
+                          const stateText = done ? "已平定" : isCurrent ? "当前目标" : active ? "未解锁" : "待开启";
+                          return (
+                            <div key={st.id} className={`${styles.ytStage} ${done ? styles.ytStageDone : ""} ${isCurrent ? styles.ytStageCurrent : ""}`}>
+                              <div className={styles.ytStageHead}>
+                                <b>{st.title}</b>
+                                <em>{stateText}</em>
+                              </div>
+                              <p>{st.desc}</p>
+                              <div className={styles.ytStageFaces}>
+                                {st.enemies.map((name, i) => {
+                                  const c = data.characters.get(name);
+                                  const face = faceForProfile(c?.profile || name);
+                                  return face
+                                    ? <img key={`${name}-${i}`} src={face} alt={name} title={name} />
+                                    : <span key={`${name}-${i}`} title={name}>{name[0]}</span>;
+                                })}
+                              </div>
+                              <small>首通奖励：{st.reward}</small>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div className={styles.towerSection}>
+                      <h4>全程通关奖励 <small>四幕全部平定后自动发放，本期仅一次</small></h4>
+                      <div className={styles.towerRewards}>
+                        <span><Coins size="1em" /> 金 <b>+700</b></span>
+                        <span><Shield size="1em" /> 金仙丹 <b>×2</b></span>
+                        <span><Sparkles size="1em" /> 招魂丹 <b>×3</b></span>
+                        <span><Gem size="1em" /> 银仙丹 <b>×2</b></span>
+                      </div>
+                      <p className={styles.checkinNote}>四幕战斗各自结算金与经验；战败会退回进入活动前的场景休整，已平定的幕次保留，可从活动面板重新进入继续挑战。活动地图内可随时从本面板离开并返回原入口。</p>
+                    </div>
+                    <div className={styles.summonFoot}>
+                      {inYt ? (
+                        <>
+                          <button type="button" className={`${styles.towerStartBtn} ${styles.ytStartBtn}`} onClick={() => closePanel()}>
+                            <Swords size="1.05em" /> 返回战场
+                          </button>
+                          <button type="button" className={styles.ytLeaveBtn} onClick={() => void exitYellowTurban()}>
+                            离开活动地图
+                          </button>
+                        </>
+                      ) : (
+                        <button type="button" className={`${styles.towerStartBtn} ${styles.ytStartBtn}`} onClick={() => void startYellowTurban()}>
+                          <Swords size="1.05em" /> {cleared ? "再次进入颍川黄巾寨" : doneCount > 0 ? "继续黄巾起义" : "进入黄巾起义"} <b>J</b>
+                        </button>
+                      )}
+                      <span className={styles.towerHint}>
+                        {inYt ? "靠近场景中的黄巾武将即可触发下一幕战斗" : cleared ? "本期已通关，可再次进入活动地图游览" : "进入后从第一幕开始推进，四幕全部平定即可领取通关奖励"}
+                      </span>
                     </div>
                   </div>
                 );
@@ -10276,7 +10610,7 @@ const useSkillInfo = useCallback((name: string) => {
           />
         )}
         <BattleStartWipe active={battleStartWipe} />
-        {(s.screen === "field" || s.screen === "battle" || s.screen === "title" || s.screen === "prologue") && s.panel?.kind !== "root" && (
+        {(s.screen === "field" || s.screen === "battle" || s.screen === "title" || s.screen === "prologue") && !s.panel && (
           <div className={styles.touchControls} data-touch={touchMode ? "1" : "0"}>
             {(s.screen === "field" || s.screen === "battle" || s.screen === "title") && (
               <div className={styles.touchDpad}>
