@@ -78,6 +78,7 @@ import {
   SHOP_SELL_RATIO,
   SOUL_SYNTH_COST,
   STAR_UP_COST,
+  TOWER_ENEMY_MAX_STAR,
   WILD_DROP_CHANCE,
   addToBag,
   bagHasRoom,
@@ -260,8 +261,8 @@ const TOWER_SEASON_ANCHOR = new Date(2026, 11, 1, 0, 0, 0, 0).getTime();
 const TOWER_DAY_MS = 24 * 60 * 60 * 1000;
 /** 千层塔最高层数：本期限定 100 层，敌将等级按层数从 1 级成长到 100 级。 */
 const TOWER_MAX_FLOOR = 100;
-/** 千层塔敌将起始星级：第 1 层起为 5★，随后随层数提升到 10★。 */
-const TOWER_MIN_STAR = 5;
+/** 千层塔敌将起始星级：第 1 层起为 1★，随后随层数提升到试炼上限 15★。 */
+const TOWER_MIN_STAR = 1;
 function clampTowerFloor(value: unknown) {
   const n = Math.floor(Number(value) || 1);
   return Math.min(TOWER_MAX_FLOOR, Math.max(1, n));
@@ -375,10 +376,10 @@ function towerBonusForFloor(floor: number) {
 function towerEnemyLevel(floor: number) {
   return clampTowerFloor(floor);
 }
-/** 千层塔敌方星级：第 1 层从 5★ 起步，每 16 层提升 1★，第 81 层起达到当前最高星级（10★）。 */
+/** 千层塔敌将星级：第 1 层从 1★ 起步，每 7 层提升 1★，第 99 层起达到试炼上限 15★。 */
 function towerEnemyStarForFloor(floor: number) {
   const f = clampTowerFloor(floor);
-  return Math.min(ENEMY_MAX_STAR, TOWER_MIN_STAR + Math.floor((f - 1) / 16));
+  return Math.min(TOWER_ENEMY_MAX_STAR, TOWER_MIN_STAR + Math.floor((f - 1) / 7));
 }
 /** 千层塔按等级取基准兵力：对原版全部 hpLevel 成长曲线取平均（未乘 HP_MULT 与星级）。 */
 function towerLevelHpBase(d: GameData, level: number) {
@@ -3117,7 +3118,7 @@ export default function KongmingGame({
         ? hpList[Math.floor(Math.random() * (hpList.length - 1))]
         : (hpList[0] ?? 180);
       // 敌方部将星级：野外遭遇随机 1–ENEMY_MAX_STAR；
-      // 非野外剧情战固定当前最高星级；千层塔从 5★ 起步，随层数提升至 10★。
+      // 非野外剧情战固定当前最高星级；千层塔从 1★ 起步，随层数提升至 15★。
       const star = towerFloor > 0
         ? towerEnemyStarForFloor(towerFloor)
         : !wild
@@ -8569,7 +8570,7 @@ const useSkillInfo = useCallback((name: string) => {
                       </div>
                     </div>
                     <div className={styles.towerSection}>
-                      <h4>本层敌方阵容 <small>敌将 {enemyStar}★（5★ 起步）· 当前 Lv.{enemyLevel} · 最高 {TOWER_MAX_FLOOR} 层 · 按层数适配等级与属性</small></h4>
+                      <h4>本层敌方阵容 <small>敌将 {enemyStar}★（1★ 起步 · 上限 {TOWER_ENEMY_MAX_STAR}★）· 当前 Lv.{enemyLevel} · 最高 {TOWER_MAX_FLOOR} 层 · 按层数适配等级与属性</small></h4>
                       <div className={styles.towerLineup}>
                         {lineup.map((name, i) => {
                           const c = data?.characters.get(name);
@@ -8603,7 +8604,7 @@ const useSkillInfo = useCallback((name: string) => {
                       <h4>敌方规则 <small>千层塔不搞特殊化</small></h4>
                       <div className={styles.towerBonusGrid}>
                         <span>基础属性 <b>等级成长 ×武将定位 ×星级 ×层数</b></span>
-                        <span>敌方等级 / 星级成长 <b>Lv.1 起 · 5★ 起，逐层提升</b></span>
+                        <span>敌方等级 / 星级成长 <b>Lv.1 起 · 1★ 起，上限 {TOWER_ENEMY_MAX_STAR}★</b></span>
                         <span>千层塔层数上限 <b>{TOWER_MAX_FLOOR} 层</b></span>
                         <span>可用计策 / 阵形 <b>我方等级 +5 以内</b></span>
                         <span>智力 100 以上敌将 <b>适配谋略与阵形</b></span>

@@ -14,6 +14,8 @@
 export const MAX_STAR = 5;
 /** 敌方部将星级上限（1–10★）：只用于敌方随机星级与属性折算，不截断到 5。 */
 export const ENEMY_MAX_STAR = 10;
+/** 千层塔敌方部将星级上限（1–15★）：试炼专属上限，不影响剧情战与野外遭遇。 */
+export const TOWER_ENEMY_MAX_STAR = 15;
 /** 1 星基础属性倍率：原版 × 50%。 */
 export const STAR_RATIO = 0.5;
 /** 每升 1 星，"当前基础属性"再乘的倍率（+10%）。 */
