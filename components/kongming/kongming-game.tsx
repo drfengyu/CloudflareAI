@@ -2653,6 +2653,50 @@ export default function KongmingGame({
     return !!(bytes[bit >> 3] & (1 << (bit & 7)));
   }, [decodeMask]);
 
+  /**
+   * 场景切换 / 读档后给队伍尾段排一条可见的跟随列：原版从门洞出来时
+   * `perm=false` 会把 4 名队员全叠在队长同一格，领队精灵又最后绘制，
+   * 画面上就只剩一个人（像队伍凭空消失）。这里优先沿朝向在身后排成一列，
+   * 只有身后格子不可通行时才退回叠放，避免把队员画进墙体或屋顶。
+   */
+  const seedVisiblePartyTrail = useCallback((scene: Scene, x: number, y: number, dir: [number, number], count: number) => {
+    if (count <= 0) return [];
+    const map = scene.map;
+    const inMap = (px: number, py: number) => !map
+      || (px >= map.x && px <= map.x + map.w - 1 && py >= map.y && py <= map.y + map.h - 1);
+    const dx = dir[0] || 0;
+    const dy = dir[1] || 0;
+    const ex = dx === 0 && dy === 0 ? 0 : dx;
+    const ey = dx === 0 && dy === 0 ? 1 : dy;
+    const line = Array.from({ length: count }, (_, i) => ({
+      x: x - ex * (i + 1),
+      y: y - ey * (i + 1),
+      dir,
+    }));
+    if (line.every((p) => inMap(p.x, p.y) && !blockedAt(scene, p.x, p.y))) return line;
+    // 门口正后方往往就是宫墙 / 屋檐（从宫殿出来时整列都不可通行），改从落点周围
+    // 一圈圈找空地排队员；实在找不到才把剩余队员叠在队长格（至少不会丢进墙里）。
+    const used = new Set<string>([`${x},${y}`]);
+    const picks: { x: number; y: number; dir: [number, number] }[] = [];
+    for (let r = 1; r <= 4 && picks.length < count; r += 1) {
+      for (let oy = -r; oy <= r; oy += 1) {
+        for (let ox = -r; ox <= r; ox += 1) {
+          if (Math.max(Math.abs(ox), Math.abs(oy)) !== r) continue;
+          const px = x + ox;
+          const py = y + oy;
+          const k = `${px},${py}`;
+          if (used.has(k)) continue;
+          if (!inMap(px, py) || blockedAt(scene, px, py)) continue;
+          used.add(k);
+          picks.push({ x: px, y: py, dir });
+          if (picks.length >= count) break;
+        }
+        if (picks.length >= count) break;
+      }
+    }
+    return Array.from({ length: count }, (_, i) => picks[i] ?? { x, y, dir });
+  }, [blockedAt]);
+
   /** NPC 待机帧计时：桌面版 characterAnimSpeed=0.6s 一帧。 */
   useEffect(() => {
     if (snap.screen !== "field") return;
@@ -2948,13 +2992,12 @@ export default function KongmingGame({
       : spawnFor(scene, tag, destTag);
     const spawn = { x: placed.x, y: placed.y };
     const faceDir: [number, number] = placed.dir;
-    const perm = placed.perm;
     const token = ++currentSceneToken.current;
     autoEventToken.current = token;
     // 原版进场景后 `IsCanTriggerDoor=false`，但第一次 Move 完成即恢复，所以这里不再用
     // 围绕入口的大范围静默区（它会把小房间的出口永远盖住）；传送点触发半径收窄到一格。
     arrivalGuardRef.current = null;
-    trailRef.current = seedTeamTrail(spawn.x, spawn.y, faceDir, Math.max(0, prev.party.length - 1), perm);
+    trailRef.current = seedVisiblePartyTrail(scene, spawn.x, spawn.y, faceDir, Math.max(0, prev.party.length - 1));
     followPosRef.current = trailRef.current.map((p) => ({ ...p }));
     // 换场景立即清掉旧场景的 NPC 漫步表，避免首帧按旧坐标画出“初始位置残留”。
     setNpcWalk({});
@@ -2992,7 +3035,7 @@ export default function KongmingGame({
     if (scene.events.some((e) => e.chapter === chapterName(prev.chapter))) {
       // chapter is already correct; no forced jump.
     }
-  }, [currentData, mutate, runAutoEvents, spawnFor]);
+  }, [blockedAt, currentData, mutate, runAutoEvents, seedVisiblePartyTrail, spawnFor]);
 
   const loadSceneByName = useCallback((name: string, tag: string | undefined, type: number, destTag?: number | null) => {
     const current = snapRef.current;
@@ -3006,8 +3049,7 @@ export default function KongmingGame({
         return;
       }
       const faceDir: [number, number] = dest.dir && (dest.dir[0] !== 0 || dest.dir[1] !== 0) ? dest.dir : [0, -1];
-      const perm = dest.perm ?? true;
-      trailRef.current = seedTeamTrail(dest.pos[0], dest.pos[1], faceDir, Math.max(0, current.party.length - 1), perm);
+      if (current.scene) trailRef.current = seedVisiblePartyTrail(current.scene, dest.pos[0], dest.pos[1], faceDir, Math.max(0, current.party.length - 1));
       followPosRef.current = trailRef.current.map((p) => ({ ...p }));
       mutate((s) => ({ ...s, x: dest.pos[0], y: dest.pos[1], dir: faceDir, meetStep: 0, boat: null, toast: null }));
       return;
@@ -3050,7 +3092,7 @@ export default function KongmingGame({
       return;
     }
     loadScene(target.level, tag, true, null, destTag);
-  }, [chooseScene, currentData, loadScene, toast]);
+  }, [chooseScene, currentData, loadScene, seedVisiblePartyTrail, toast]);
 
   /* ------------------------------------------------------------------ */
   /* Dialogue                                                            */
@@ -5381,14 +5423,25 @@ const openShop = useCallback(async () => {
       flags: save.flags && typeof save.flags === "object" ? save.flags : {},
       souls: save.souls && typeof save.souls === "object" ? save.souls : {},
       storage: Array.isArray(save.storage) ? save.storage : [],
-      x: Number.isFinite(Number(save.x)) ? Number(save.x) : 0,
-      y: Number.isFinite(Number(save.y)) ? Number(save.y) : 0,
-      dir: Array.isArray(save.dir) && save.dir.length >= 2 ? save.dir : [0, -1],
+      x: Number.isFinite(Number(save.x)) ? Math.round(Number(save.x)) : 0,
+      y: Number.isFinite(Number(save.y)) ? Math.round(Number(save.y)) : 0,
+      dir: Array.isArray(save.dir) && save.dir.length >= 2
+        && (Number(save.dir[0]) !== 0 || Number(save.dir[1]) !== 0)
+        ? [Number(save.dir[0]) || 0, Number(save.dir[1]) || 0] as [number, number]
+        : [0, -1] as [number, number],
       money: Math.max(0, Number(save.money) || 0),
-      level: Math.max(1, Math.floor(Number(save.level) || 1)),
+      level: Math.max(1, Math.min(999, Math.floor(Number(save.level) || 1))),
       exp: Math.max(0, Number(save.exp) || 0),
       chapter: Math.max(1, Math.floor(Number(save.chapter) || 1)),
       previousLevel: Number.isFinite(Number(save.previousLevel)) ? Number(save.previousLevel) : 0,
+      // 旧档 / 手改存档可能没有宝箱记录、阵形或 SP；缺字段时补齐，避免读档后首帧渲染取
+      // `s.openedChests[chest.id]` 等未定义字段直接崩掉整页（表现为读取存档卡死）。
+      openedChests: save.openedChests && typeof save.openedChests === "object" && !Array.isArray(save.openedChests)
+        ? save.openedChests
+        : {},
+      formation: typeof save.formation === "string" && save.formation
+        ? save.formation
+        : (d.content.start.defaultFormation ?? "散开阵"),
     };
     const repairedFlags = repairStuckXingyangFlag(
       pruneInvalidEventFlags(save.flags, d.scenes),
@@ -5405,23 +5458,33 @@ const openShop = useCallback(async () => {
       if (userId) void pushCloudSave(slot, repaired);
     }
     save = repaired;
-    trailRef.current = seedTeamTrail(save.x, save.y, save.dir, Math.max(0, save.party.length - 1));
+    trailRef.current = seedVisiblePartyTrail(scene, save.x, save.y, save.dir, Math.max(0, save.party.length - 1));
     followPosRef.current = trailRef.current.map((p) => ({ ...p }));
     prevSceneRef.current = save.previousScene ?? null;
     returnPosRef.current = null;
-    let party: Member[] = repairStoryParty(save.party, save.archived, repaired.flags, save.level, d).party.map((m) => {
-      // 旧档 / 手写存档可能没写 `model`，按原版 Character.modelTexture 补回，
-      // 否则场景里的队伍和战斗站位都会退化成头像占位。
+    // 旧档 / 手写存档可能缺 `model` / `equipment` / `skills` / `level`，统一补齐后再进入
+    // 场景与面板，避免后续 `Object.keys(m.equipment)` 等读取未定义字段直接崩页。
+    const sanitizeMember = (m: Member): Member => {
       const c = d.characters.get(m.name);
+      const level = Math.max(1, Math.min(999, Math.floor(Number(m.level) || save.level || 1)));
+      const id = Number.isFinite(Number(m.id)) ? Number(m.id) : (c?.id ?? 0);
       return {
         ...m,
+        key: m.key || `c${id}-${m.name}`,
+        id,
         profile: m.profile || c?.profile || m.name,
         model: m.model ?? c?.modelTexture ?? null,
+        level,
+        hp: Number.isFinite(Number(m.hp)) ? Math.max(0, Number(m.hp)) : 0,
+        maxHp: Number.isFinite(Number(m.maxHp)) ? Math.max(1, Number(m.maxHp)) : 1,
+        equipment: m.equipment && typeof m.equipment === "object" && !Array.isArray(m.equipment) ? m.equipment : {},
+        skills: Array.isArray(m.skills) ? m.skills : [],
         star: clampStar(m.star ?? 1),
         bag: normalizeBag(m.bag),
         dead: m.dead === true,
       };
-    });
+    };
+    let party: Member[] = repairStoryParty(save.party, save.archived, repaired.flags, save.level, d).party.map(sanitizeMember);
     // 旧档共享背包迁移到各武将随身物品栏（每将 8 格，同物品叠加）。
     for (const slot of Array.isArray(save.inventory) ? save.inventory : []) {
       if (!slot?.name || !(slot.count > 0)) continue;
@@ -5440,27 +5503,9 @@ const openShop = useCallback(async () => {
       return recalcHp(m);
     };
     party = party.map(rescaleLoadHp);
-    const loadReserve = (Array.isArray(save.reserve) ? save.reserve : []).map((m) => {
-      const c = d.characters.get(m.name);
-      return rescaleLoadHp({
-        ...m,
-        profile: m.profile || c?.profile || m.name,
-        model: m.model ?? c?.modelTexture ?? null,
-        star: clampStar(m.star ?? 1),
-        bag: normalizeBag(m.bag),
-      });
-    });
+    const loadReserve = (Array.isArray(save.reserve) ? save.reserve : []).map((m) => rescaleLoadHp(sanitizeMember(m)));
     const storyArchived = repairStoryParty(save.party, save.archived, repaired.flags, save.level, d).archived;
-    const loadArchived = storyArchived.map((m) => {
-      const c = d.characters.get(m.name);
-      return rescaleLoadHp({
-        ...m,
-        profile: m.profile || c?.profile || m.name,
-        model: m.model ?? c?.modelTexture ?? null,
-        star: clampStar(m.star ?? 1),
-        bag: normalizeBag(m.bag),
-      });
-    });
+    const loadArchived = storyArchived.map((m) => rescaleLoadHp(sanitizeMember(m)));
     const loadSouls: Record<string, number> = {};
     for (const [k, v] of Object.entries(save.souls ?? {})) {
       const n = Math.floor(Number(v));
@@ -5476,7 +5521,7 @@ const openShop = useCallback(async () => {
     const loadTowerFloor = clampTowerFloor(save.towerFloor);
     const loadTowerBest = Math.min(TOWER_MAX_FLOOR, Math.max(0, Math.floor(Number(save.towerBest) || 0)));
     const levelMaxMp = maxMpForLevel(save.level);
-    const loadAdviser = save.adviser ?? null;
+    const loadAdviser = Number.isFinite(Number(save.adviser)) ? Number(save.adviser) : null;
     const spMax = adviserMaxMpOf(party, loadAdviser, levelMaxMp);
     setNpcWalk({});
     npcWalkRef.current = {};
@@ -5504,7 +5549,7 @@ const openShop = useCallback(async () => {
       money: save.money,
       activityRechargeGold: save.activityRechargeGold ?? 0,
       activityConsumeGold: save.activityConsumeGold ?? 0,
-      mp: clamp(save.mp, 0, spMax),
+      mp: clamp(Number.isFinite(Number(save.mp)) ? Number(save.mp) : spMax, 0, spMax),
       maxMp: levelMaxMp,
       adviser: party.some((m) => m.id === loadAdviser) ? loadAdviser : null,
       level: save.level,
@@ -5528,7 +5573,7 @@ const openShop = useCallback(async () => {
     const spawn = { x: save.x, y: save.y };
     currentSceneToken.current++;
     setTimeout(() => runAutoEvents(scene, spawn, currentSceneToken.current), 520);
-  }, [adviserMaxMpOf, currentData, giveItemToParty, mutate, pushCloudSave, recalcHp, repairStoryParty, runAutoEvents, savePrefix, toast, userId]);
+  }, [adviserMaxMpOf, currentData, giveItemToParty, mutate, pushCloudSave, recalcHp, repairStoryParty, runAutoEvents, savePrefix, seedVisiblePartyTrail, toast, userId]);
 
   /**
    * 军帐 · 物品使用：单体道具（赤心丹 / 铜仙丹 / 银仙丹 / 金仙丹 / 招魂丹）需要先选目标，
@@ -6841,6 +6886,11 @@ const useSkillInfo = useCallback((name: string) => {
       else if (key === "KeyS") mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, cursor: (prev.battle.cursor + 1) % cursorMax() } } : prev);
       else if (key === "KeyK") {
         if (b.menu === "target" && b.item) mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, menu: "item", item: null, skill: null, cursor: 0 } } : prev);
+        else if (b.menu === "target" && b.skill) {
+          // 从计策目标选择退回计策列表，而不是直接甩回指令主菜单，避免反复重开谋略。
+          const backIndex = Math.max(0, skills.indexOf(b.skill));
+          mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, menu: "skill", skill: null, item: null, cursor: backIndex, allTargets: false } } : prev);
+        }
         else if (b.menu !== "command") mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, menu: "command", cursor: 0, skill: null, item: null } } : prev);
       } else if (key === "KeyJ") {
         const resolve = battleResolve.current;
@@ -6876,6 +6926,10 @@ const useSkillInfo = useCallback((name: string) => {
           const skillName = skills[b.cursor];
           const sk = skillName ? dataRef.current?.skills.get(skillName) : undefined;
           if (sk) {
+            if (sk.cost > s.mp) {
+              toast(`SP 不足：${sk.name} 需要 ${sk.cost} SP`);
+              return;
+            }
             if (sk.resurrect && !b.units.some((u) => u.side === "player" && u.hp <= 0)) {
               toast("没有可复归的武将");
               return;
@@ -7383,6 +7437,25 @@ const useSkillInfo = useCallback((name: string) => {
     window.dispatchEvent(new KeyboardEvent(type, { code, key, bubbles: true }));
   }, []);
   const fireKey = useCallback((code: string) => dispatchKey("keydown", code), [dispatchKey]);
+  /** 触屏直接点战场上的我方 / 敌方精灵：等同把光标移到该目标并按 J 确认。 */
+  const pickBattleUnit = (key: string) => {
+    const b = snapRef.current.battle;
+    if (!b || !b.pending || b.outcome || b.dialog) return;
+    if (b.menu !== "attack" && b.menu !== "target") return;
+    if (b.menu === "target" && b.allTargets) { fireKey("KeyJ"); return; }
+    const itemData = b.menu === "target" && b.item ? dataRef.current?.items.get(b.item) : undefined;
+    const sk = b.menu === "target" && !itemData && b.skill ? dataRef.current?.skills.get(b.skill) : undefined;
+    const itemKind = itemEffectKind(itemData);
+    const ourSide = !!itemData || !!(sk?.heal || sk?.resurrect);
+    const needDead = itemKind === "revive" || !!sk?.resurrect;
+    const list = b.menu === "attack"
+      ? b.units.filter((u) => u.side === "enemy" && u.hp > 0)
+      : b.units.filter((u) => u.side === (ourSide ? "player" : "enemy") && (needDead ? u.hp <= 0 : u.hp > 0));
+    const idx = list.findIndex((u) => u.key === key);
+    if (idx < 0) return;
+    mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, cursor: idx } } : prev);
+    fireKey("KeyJ");
+  };
   const stopVirtual = useCallback(() => {
     if (virtualHeld.current) {
       dispatchKey("keyup", virtualHeld.current);
@@ -8088,6 +8161,7 @@ const useSkillInfo = useCallback((name: string) => {
                 key={u.key}
                 className={`${styles.battleRow} ${styles.battleRowPlayer} ${u.hp <= 0 && !deadSprite ? styles.unitDown : ""} ${battle.pending === u.key ? styles.battleRowActive : ""} ${hurt ? styles.battleRowHurt : ""}`}
                 style={{ top: `${BATTLE_ROW_TOP[i]}%`, "--km-pos": `${posShift}%` } as CSSProperties}
+                onClick={() => pickBattleUnit(u.key)}
               >
                 <div className={styles.battleStats}>
                   <strong>{u.name}</strong>
@@ -8150,6 +8224,7 @@ const useSkillInfo = useCallback((name: string) => {
                   key={u.key}
                   className={`${styles.battleRow} ${styles.battleRowEnemy} ${u.hp <= 0 && !deadSprite ? styles.unitDown : ""} ${lit ? styles.battleRowActive : ""} ${hurt ? styles.battleRowHurt : ""}`}
                   style={{ top: `${BATTLE_ROW_TOP[i]}%`, "--km-pos": `${enemyShift}%` } as CSSProperties}
+                  onClick={() => pickBattleUnit(u.key)}
                 >
                   {lit && <span className={styles.battleTargetMark} aria-hidden />}
                   <div className={`${styles.battleSprite} ${!battle.outcome ? styles.battleFlip : ""}`}>
@@ -8338,7 +8413,7 @@ const useSkillInfo = useCallback((name: string) => {
                     {s.party.map((m, i) => {
                       const mu = battle.units.find((u) => u.side === "player" && u.name === m.name);
                       return (
-                        <div key={m.key} data-km-cursor={battle.cursor === i ? "1" : undefined} className={battle.cursor === i ? styles.commandOn : undefined}>
+                        <div key={m.key} data-km-cursor={battle.cursor === i ? "1" : undefined} className={battle.cursor === i ? styles.commandOn : undefined} onClick={() => { mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, cursor: i } } : prev); fireKey("KeyJ"); }}>
                           <span className={battle.cursor === i ? styles.commandCursor : undefined} />{m.name} {starText(m.star)}
                           <em>武 {mu?.str ?? "-"}　智 {mu?.ler ?? "-"}　兵 {mu?.hp ?? m.hp}　暴 {mu?.critRate ?? "-"}%　闪 {mu?.dodge ?? "-"}%</em>
                         </div>
@@ -8360,7 +8435,13 @@ const useSkillInfo = useCallback((name: string) => {
                   const all = canAll && !!battle.allTargets;
                   const now = list[battle.cursor];
                   return (
-                    <div className={styles.battleTargetPrompt}>
+                    <div
+                      className={styles.battleTargetPrompt}
+                      onClick={(e) => {
+                        if ((e.target as HTMLElement).closest("button")) return;
+                        fireKey("KeyJ");
+                      }}
+                    >
                       <p className={styles.battlePanelTitle}>
                         {itemData
                           ? `${battle.item} · ${itemKind === "revive" ? "选择阵亡武将" : "选择使用对象"}`
@@ -8379,7 +8460,7 @@ const useSkillInfo = useCallback((name: string) => {
                           右键 / A·D 切换：{all ? "全体" : "单体"}
                         </button>
                       ) : null}
-                      <small>{canAll ? "W/S 选目标　A/D 全体↔单体　J 确认　K 返回" : `W/S 选${itemData ? "使用对象" : "敌"}　J 确认　K 返回`}</small>
+                      <small>{canAll ? "W/S 选目标　A/D 全体↔单体　J 确认　K 返回" : `W/S 选${itemData ? "使用对象" : ourSide ? "我方武将" : "敌"}　J 确认　K 返回`}</small>
                     </div>
                   );
                 })() : battle.menu === "skill" ? (
@@ -8389,7 +8470,20 @@ const useSkillInfo = useCallback((name: string) => {
                       {battleSkills.map((name, i) => {
                         const sk = data.skills.get(name);
                         return (
-                          <div key={name} data-km-cursor={battle.cursor === i ? "1" : undefined} className={`${styles.battleSkillCell} ${battle.cursor === i ? styles.rowOn : ""}`}>
+                          <div
+                            key={name}
+                            data-km-cursor={battle.cursor === i ? "1" : undefined}
+                            className={`${styles.battleSkillCell} ${battle.cursor === i ? styles.rowOn : ""}`}
+                            onClick={() => {
+                              const cost = data.skills.get(name)?.cost ?? 0;
+                              if (cost > s.mp) {
+                                toast(`SP 不足：${name} 需要 ${cost} SP`);
+                                return;
+                              }
+                              mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, cursor: i } } : prev);
+                              fireKey("KeyJ");
+                            }}
+                          >
                             <span>{battle.cursor === i ? "◆ " : ""}{name}</span>
                             <em>{sk?.cost ?? 0}</em>
                           </div>
@@ -8405,7 +8499,7 @@ const useSkillInfo = useCallback((name: string) => {
                   <div className={styles.battleTargetList} data-km-scroll="1">
                     <p className={styles.battlePanelTitle}>宝物</p>
                     {battleItems.map((it, i) => (
-                      <div key={it.name} data-km-cursor={battle.cursor === i ? "1" : undefined} className={battle.cursor === i ? styles.commandOn : undefined}>
+                      <div key={it.name} data-km-cursor={battle.cursor === i ? "1" : undefined} className={battle.cursor === i ? styles.commandOn : undefined} onClick={() => { mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, cursor: i } } : prev); fireKey("KeyJ"); }}>
                         <span className={battle.cursor === i ? styles.commandCursor : undefined} />{it.name}<em>× {it.count}</em>
                       </div>
                     ))}
