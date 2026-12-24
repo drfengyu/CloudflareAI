@@ -1363,8 +1363,7 @@ function isSaveLike(value: unknown): value is SavePayload {
   return (
     Number.isFinite(Number(save.savedAt)) &&
     Array.isArray(save.party) &&
-    typeof save.sceneName === "string" &&
-    typeof save.sceneLevel === "number"
+    Number.isFinite(Number(save.sceneLevel))
   );
 }
 
@@ -1395,7 +1394,7 @@ function mergeCloudSaves(
 function saveLabel(save: SavePayload | null) {
   if (!save) return "存档为空";
   const d = new Date(save.savedAt);
-  return `${chapterName(save.chapter)} · Lv${save.level} · ${save.sceneName}`;
+  return `${chapterName(save.chapter)} · Lv${save.level} · ${save.sceneName || "未知场景"}`;
 }
 
 function baseName(name: string) {
@@ -1964,6 +1963,8 @@ export default function KongmingGame({
   const npcWalkKey = (e: { id: string; pos: number[] }) => `${e.id}@${e.pos[0]},${e.pos[1]}`;
   const [npcWalk, setNpcWalk] = useState<Record<string, NpcWalkState>>({});
   const npcWalkRef = useRef<Record<string, NpcWalkState>>({});
+  const npcWaitAccRef = useRef<Record<string, number>>({});
+  const npcTickRef = useRef(0);
   const [npcClock, setNpcClock] = useState(0);
   const [battleAnimFrame, setBattleAnimFrame] = useState(0);
   const [battleStartWipe, setBattleStartWipe] = useState(false);
@@ -2012,6 +2013,10 @@ export default function KongmingGame({
   const battleStarting = useRef(false);
   const activeEvent = useRef<SceneEvent | null>(null);
   const currentSceneToken = useRef(0);
+  const cloudSyncRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cloudSyncRetryCount = useRef(0);
+  const cloudSyncWarned = useRef(false);
+  const syncCloudSavesRef = useRef<(() => Promise<void>) | null>(null);
   const maskCache = useRef<Map<number, Uint8Array>>(new Map());
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bannerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2059,7 +2064,7 @@ export default function KongmingGame({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  });
+  }, [snap.screen]);
 
   const mutate = useCallback((fn: (prev: Snap) => Snap) => {
     const next = fn(snapRef.current);
@@ -2103,9 +2108,17 @@ export default function KongmingGame({
     if (!userId) return;
     try {
       const res = await fetch("/api/kongming/saves", { method: "GET", cache: "no-store" });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = (await res.json()) as { slots?: Record<string, unknown> };
       const local = readSaves(savePrefix);
+      // 登录前以游客身份玩过的存档存放在 guest 前缀；账号首次登录、本地和云端都还没有
+      // 任何槽位时，把 guest 存档接管上传，避免“大厅能看到旧档、登录后云存档却是空的”。
+      const accountEmpty = !local[0] && !local[1] && !local[2];
+      const cloudEmpty = !body?.slots || Object.keys(body.slots).length === 0;
+      if (accountEmpty && cloudEmpty) {
+        const guest = readSaves(`${LEGACY_SAVE_PREFIX}guest.`);
+        for (let i = 0; i < 3; i++) if (guest[i]) local[i] = guest[i];
+      }
       const { merged, uploadSlots } = mergeCloudSaves(local, body?.slots);
       for (let i = 0; i < 3; i++) {
         const entry = merged[i];
@@ -2114,14 +2127,29 @@ export default function KongmingGame({
       }
       savesRef.current = merged;
       setSavesRev((v) => v + 1);
+      cloudSyncRetryCount.current = 0;
+      cloudSyncWarned.current = false;
       for (const slot of uploadSlots) {
         const payload = merged[slot];
         if (payload) void pushCloudSave(slot, payload, true);
       }
     } catch (error) {
       console.warn("[kongming] cloud save pull failed", error);
+      if (!cloudSyncWarned.current) {
+        cloudSyncWarned.current = true;
+        toast("云存档同步失败，稍后会自动重试");
+      }
+      // 网络抖动 / 登录会话刚建立时接口可能暂时 401/5xx；最多自动退避重试 3 次。
+      if (cloudSyncRetryCount.current < 3 && !cloudSyncRetryRef.current) {
+        cloudSyncRetryCount.current += 1;
+        cloudSyncRetryRef.current = setTimeout(() => {
+          cloudSyncRetryRef.current = null;
+          void syncCloudSavesRef.current?.();
+        }, 4000 * cloudSyncRetryCount.current);
+      }
     }
-  }, [pushCloudSave, savePrefix, userId]);
+  }, [pushCloudSave, savePrefix, toast, userId]);
+  syncCloudSavesRef.current = syncCloudSaves;
 
   /**
    * 活动券兑来的金：已在游戏里就直接入账；还在封面 / 加载页就先落
@@ -2171,27 +2199,41 @@ export default function KongmingGame({
     if (!data || !sceneLevel || typeof window === "undefined") return;
     const scene = data.scenes.find((s) => s.level === sceneLevel);
     if (!scene) return;
-    const urls = new Set<string>();
+    // 大地图有 118 个出口，一次性预热所有城镇会瞬间发出上百张 PNG 请求，把首屏和切场
+    // 网络堵死；大地图不做相邻预载，只在进入具体场景后按需拉下一张图。
+    if (scene.isWorld) return;
+    const urls: string[] = [];
+    const push = (url: string | undefined | null) => {
+      if (url && !urls.includes(url)) urls.push(url);
+    };
     for (const t of scene.transitions) {
       const candidates = data.scenesByName.get(baseName(t.scene)) ?? [];
       for (const c of candidates) {
-        if (c.map?.src) {
-          urls.add(c.map.src);
-          if (c.map.fg) urls.add(c.map.fg);
-          if (c.map.src.endsWith("level3.png")) {
-            for (let i = 0; i < 4; i++) urls.add(`${c.map.src.slice(0, -4)}-water-${i}.png`);
-          }
+        if (c.map?.src) push(c.map.src);
+        if (c.map?.fg) push(c.map.fg);
+        if (c.map?.src?.endsWith("level3.png")) {
+          for (let i = 0; i < 4; i++) push(`${c.map.src.slice(0, -4)}-water-${i}.png`);
         }
       }
     }
+    // 最多预热 6 张（3 个相邻场景的地图 + 前景），隔 180ms 逐张解码，避免与当前场景渲染抢带宽 / 主线程。
+    const limited = urls.slice(0, 6);
     const imgs: HTMLImageElement[] = [];
-    for (const url of urls) {
+    let cancelled = false;
+    let index = 0;
+    let timer = 0;
+    const next = () => {
+      if (cancelled || index >= limited.length) return;
       const img = new Image();
       img.decoding = "async";
-      img.src = url;
+      img.src = limited[index++];
       imgs.push(img);
-    }
+      timer = window.setTimeout(next, 180);
+    };
+    timer = window.setTimeout(next, 220);
     return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
       for (const img of imgs) img.src = "";
     };
   }, [data, sceneLevel]);
@@ -2216,6 +2258,7 @@ export default function KongmingGame({
   useEffect(() => () => {
     gameAudio.setBgm(null);
     gameAudio.setTheme(null);
+    if (cloudSyncRetryRef.current) clearTimeout(cloudSyncRetryRef.current);
   }, []);
 
   useEffect(() => {
@@ -2241,9 +2284,11 @@ export default function KongmingGame({
       if (document.visibilityState === "visible") void syncCloudSaves();
     };
     window.addEventListener("focus", onFocus);
+    window.addEventListener("online", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("online", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [data, syncCloudSaves, userId]);
@@ -2697,19 +2742,13 @@ export default function KongmingGame({
     return Array.from({ length: count }, (_, i) => picks[i] ?? { x, y, dir });
   }, [blockedAt]);
 
-  /** NPC 待机帧计时：桌面版 characterAnimSpeed=0.6s 一帧。 */
-  useEffect(() => {
-    if (snap.screen !== "field") return;
-    const timer = window.setInterval(() => setNpcClock((value) => value + 1), 150);
-    return () => window.clearInterval(timer);
-  }, [snap.screen]);
-
   useEffect(() => {
     npcWalkRef.current = npcWalk;
   }, [npcWalk]);
 
   /** 进入新场景时，把 NPC 放回事件的落点，按桌面版 dirs 选初始朝向。 */
   useEffect(() => {
+    npcWaitAccRef.current = {};
     const scene = snapRef.current.scene;
     if (!scene || snap.screen !== "field") {
       setNpcWalk({});
@@ -2738,14 +2777,28 @@ export default function KongmingGame({
     setNpcWalk(initial);
   }, [snap.scene?.level, snap.screen, snap.sceneEpoch]);
 
-  /** 桌面版 NPC.Move：随机方向走一格，约 1±0.8 秒后再走；活动范围 5×3。 */
+  /**
+   * 桌面版 NPC.Move：随机方向走一格，约 1±0.8 秒后再走；活动范围 5×3。
+   * 原来 NPC 行走 100ms 与待机帧 150ms 两个定时器各自触发整页重绘（约 16 次/秒），
+   * 现合并到同一个 150ms tick，并用真实经过时间推进，React 18 自动合并为一次重绘。
+   */
   useEffect(() => {
     if (snap.screen !== "field") return;
     const scene = snapRef.current.scene;
     if (!scene) return;
+    if (!scene.events.some((e) => e.id && npcMotionFor(scene.level, e.id, e.pos))) return;
+    let last = performance.now();
     const timer = window.setInterval(() => {
+      const now = performance.now();
+      const dt = Math.min(300, Math.max(50, now - last));
+      last = now;
+      npcTickRef.current += 1;
       const current = snapRef.current;
       if (current.dialogue || current.panel || current.shop || current.battle) return;
+      const hasMovingNpc = Object.values(npcWalkRef.current).some((state) => Boolean(state.move));
+      if (hasMovingNpc || npcTickRef.current % 4 === 0) {
+        setNpcClock((value) => value + 1);
+      }
       setNpcWalk((prev) => {
         let changed = false;
         const next = { ...prev };
@@ -2760,7 +2813,7 @@ export default function KongmingGame({
 
           if (state.move) {
             const duration = Math.max(150, 1000 / motion.speed);
-            const progress = Math.min(1, state.move.progress + 100 / duration);
+            const progress = Math.min(1, state.move.progress + dt / duration);
             if (progress >= 1) {
               next[key] = {
                 ...state,
@@ -2782,8 +2835,14 @@ export default function KongmingGame({
           }
 
           if (state.wait > 0) {
-            next[key] = { ...state, wait: state.wait - 0.1 };
-            changed = true;
+            const acc = (npcWaitAccRef.current[key] ?? 0) + dt / 1000;
+            if (acc >= state.wait) {
+              npcWaitAccRef.current[key] = 0;
+              next[key] = { ...state, wait: 0 };
+              changed = true;
+            } else {
+              npcWaitAccRef.current[key] = acc;
+            }
             continue;
           }
 
@@ -2820,7 +2879,7 @@ export default function KongmingGame({
         }
         return changed ? next : prev;
       });
-    }, 100);
+    }, 150);
     return () => window.clearInterval(timer);
   }, [snap.screen, snap.scene?.level, blockedAt]);
 
@@ -5408,6 +5467,12 @@ const openShop = useCallback(async () => {
 
   const loadSave = useCallback((save: SavePayload, slot?: number) => {
     const d = currentData();
+    // 读档先解除上一局残留的输入锁 / 移动锁，避免返回标题前正处于事件或战斗过渡时读档后无法移动。
+    locked.current = false;
+    moving.current = false;
+    battleStarting.current = false;
+    heldKeys.current.clear();
+    setBattleStartWipe(false);
     // 旧档 / 云存档可能缺字段或记录了没有地图的场景；读档前先补齐可安全渲染的基础结构，避免整页黑屏或卡住。
     const scene = d.scenes.find((x) => x.level === save.sceneLevel && x.map)
       ?? d.scenes.find((x) => x.level === 11 && x.map)
@@ -5443,13 +5508,30 @@ const openShop = useCallback(async () => {
         ? save.formation
         : (d.content.start.defaultFormation ?? "散开阵"),
     };
+    // 云存档可能来自旧版地图或被写坏坐标：落点若在地图外或墙体里，角色会看不见也走不动。
+    // 这里先校验落点，非法时回到当前场景默认入口 / 最近可走格，并把修复后的坐标写回存档。
+    const sceneMap = scene.map;
+    const savedInMap = !sceneMap
+      || (save.x >= sceneMap.x && save.x <= sceneMap.x + sceneMap.w - 1
+        && save.y >= sceneMap.y && save.y <= sceneMap.y + sceneMap.h - 1);
+    let positionFixed = false;
+    if (!savedInMap || blockedAt(scene, save.x, save.y)) {
+      const placedSafe = spawnFor(scene);
+      save = {
+        ...save,
+        x: Math.round(placedSafe.x),
+        y: Math.round(placedSafe.y),
+        dir: placedSafe.dir,
+      };
+      positionFixed = true;
+    }
     const repairedFlags = repairStuckXingyangFlag(
       pruneInvalidEventFlags(save.flags, d.scenes),
       save.sceneLevel,
     );
     const zhoucangFix = repairStuckZhoucangSave({ ...save, flags: repairedFlags });
     const flagsChanged = Object.keys(zhoucangFix.save.flags).length !== Object.keys(save.flags).length;
-    const saveChanged = flagsChanged || zhoucangFix.repaired;
+    const saveChanged = flagsChanged || zhoucangFix.repaired || positionFixed;
     const repaired = saveChanged ? { ...zhoucangFix.save, savedAt: Date.now() } : zhoucangFix.save;
     if (slot !== undefined && saveChanged) {
       localStorage.setItem(savePrefix + slot, JSON.stringify(repaired));
@@ -5503,9 +5585,29 @@ const openShop = useCallback(async () => {
       return recalcHp(m);
     };
     party = party.map(rescaleLoadHp);
-    const loadReserve = (Array.isArray(save.reserve) ? save.reserve : []).map((m) => rescaleLoadHp(sanitizeMember(m)));
+    let loadReserve = (Array.isArray(save.reserve) ? save.reserve : []).map((m) => rescaleLoadHp(sanitizeMember(m)));
     const storyArchived = repairStoryParty(save.party, save.archived, repaired.flags, save.level, d).archived;
-    const loadArchived = storyArchived.map((m) => rescaleLoadHp(sanitizeMember(m)));
+    let loadArchived = storyArchived.map((m) => rescaleLoadHp(sanitizeMember(m)));
+    // 云存档若写成了空队伍（party: []），场景里既没有可操作武将也无法战斗；优先从待命 / 档案
+    // 补回一名存活武将，仍为空时按开局阵容重建，保证读档后队伍可见、可移动。
+    if (party.length === 0) {
+      const fromReserve = loadReserve.find((m) => !m.dead);
+      if (fromReserve) {
+        party = [fromReserve];
+        loadReserve = loadReserve.filter((m) => m.key !== fromReserve.key);
+      } else {
+        const fromArchived = loadArchived.find((m) => !m.dead);
+        if (fromArchived) {
+          party = [fromArchived];
+          loadArchived = loadArchived.filter((m) => m.key !== fromArchived.key);
+        } else {
+          const starter = (d.content.start.characters ?? [])
+            .map((name) => makeMember(name, save.level, d))
+            .filter((m): m is Member => !!m);
+          if (starter.length) party = autoEquip(starter, true).party;
+        }
+      }
+    }
     const loadSouls: Record<string, number> = {};
     for (const [k, v] of Object.entries(save.souls ?? {})) {
       const n = Math.floor(Number(v));
@@ -5573,7 +5675,7 @@ const openShop = useCallback(async () => {
     const spawn = { x: save.x, y: save.y };
     currentSceneToken.current++;
     setTimeout(() => runAutoEvents(scene, spawn, currentSceneToken.current), 520);
-  }, [adviserMaxMpOf, currentData, giveItemToParty, mutate, pushCloudSave, recalcHp, repairStoryParty, runAutoEvents, savePrefix, seedVisiblePartyTrail, toast, userId]);
+  }, [adviserMaxMpOf, autoEquip, blockedAt, currentData, giveItemToParty, makeMember, mutate, pushCloudSave, recalcHp, repairStoryParty, runAutoEvents, savePrefix, seedVisiblePartyTrail, spawnFor, toast, userId]);
 
   /**
    * 军帐 · 物品使用：单体道具（赤心丹 / 铜仙丹 / 银仙丹 / 金仙丹 / 招魂丹）需要先选目标，

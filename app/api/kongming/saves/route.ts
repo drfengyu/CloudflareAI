@@ -67,8 +67,11 @@ export async function GET() {
     const slots: Record<string, unknown> = {};
     for (const row of rows) {
       try {
-        const save = JSON.parse(row.payload);
-        if (validSavePayload(save)) {
+        const save = JSON.parse(row.payload) as Record<string, unknown>;
+        // 读取侧放宽旧版 / 手改云档：只要 savedAt 与场景等级可用就返回，缺字段由客户端
+        // loadSave 统一补齐；否则这些槽位会被静默丢弃，表现为“云存档没有同步过来”。
+        if (save && typeof save === "object" && !Array.isArray(save)
+          && Number.isFinite(Number(save.savedAt)) && Number.isFinite(Number(save.sceneLevel))) {
           slots[String(row.slot)] = save;
         }
       } catch {
@@ -122,16 +125,17 @@ export async function PUT(request: Request) {
     await ensureKongmingSavesTable();
     // 直接用原始写入拿 D1 meta.changes；drizzle sqlite-proxy 的 INSERT 会被
     // 包装成只读查询路径，且拿不到写入回执，容易在 5 秒读超时后误报同步失败。
-    await d1Run(
+    const write = await d1Run(
       `INSERT INTO kongming_save (userId, slot, payload, savedAt, updatedAt)
        VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(userId, slot) DO UPDATE SET
          payload = excluded.payload,
          savedAt = excluded.savedAt,
-         updatedAt = excluded.updatedAt`,
+         updatedAt = excluded.updatedAt
+       WHERE excluded.savedAt >= kongming_save.savedAt`,
       [userId, slot, payload, savedAt, now],
     );
-    return NextResponse.json({ ok: true, slot, savedAt });
+    return NextResponse.json({ ok: true, slot, savedAt, ignored: write.changes === 0 });
   } catch (error) {
     console.error("[kongming] save cloud save failed:", error);
     return NextResponse.json(
