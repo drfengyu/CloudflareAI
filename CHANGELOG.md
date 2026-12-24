@@ -1,3 +1,13 @@
+## [0.108.68] - 2026-12-25
+
+### 修复读档完成后界面场景卡住无法操作
+
+- **读档收尾清干净演出残留**：`loadSave` 收尾把上一局遗留的瞬态全部归零——`faded`（全屏黑幕层 z21，不随 `screen` 消失、不受场景限制，一旦残留会把整个场景盖住且吞掉场景点击）、`boat`、`banner`、`shake`、`gameoverReason`；`BackToTitle`（章节战败 `Battle()==100` 回标题）、全灭离开 `leaveGameOver` 与「初出茅庐」`startNewGame` 同样复位 `faded` 等字段并解除输入锁、battle 过渡遮罩与加载遮罩，上一局残留不会再被下一次读档或新开局继承。
+- **读档同时清理瞬态引用**：`loadSave` 开头一并清掉挂起的 `dialogResolve` / `shopResolve` 等待器、触屏寻路 `navToken`（旧寻路循环立即退出）、交互屏蔽窗口 `suppressInteractUntil`、黄巾活动返回点 `ytReturnRef` 与到点守卫 `arrivalGuardRef`；`leaveGameOver` 同步清锁并让旧寻路失效。
+- **自动剧情两条触发路径统一守卫**：`runAutoEvents` 不再无条件 `runEvent`，改为检查 `screen === "field"`、切场锁、对话 / 战斗 / 面板 / 输入锁，占用时每 300ms 重试（约 6 秒），并与 auto-event effect 共用 `autoEventRunning` / `autoEventDone`（执行成功才记完成）。读档后立刻打开面板或正处于对话 / 战斗时旧自动事件不会抢跑，也不会有两条路径同时触发或互相吞掉。
+- **遇敌过渡途中读档不再把画面顶回战斗**：`runBattle` 记录进场时的 `sceneEpoch`，1.5 秒遇敌动画结束后若 `sceneEpoch` 已变 / 开战锁已被解除 / 已不在 `field`，直接作废这次遭遇并收起过渡遮罩；`loadSave` 收尾再补一次 `setSceneLoading(null)` 与 `setBattleStartWipe(false)`。
+- **实测**：`npx tsc --noEmit`、`npm run build` 通过；本地 `localhost:3008` Playwright 回归：真实两份用户存档（徐州 slot0 / 宿 slot1）读档后可移动；黄巾起义 4 种进度档正常（开场对白→战斗 / 尾声自动发奖 / 可操作）；22 个候选自动事件存档（编号 0–21：大地图 21 郭图战、14104 / 14105 / 14107、11013 徐州城门、15001 江夏宫殿、12151 关平投书、11001 徐州宫殿等）逐一读档全部落到对话 / 战斗 / 可移动，无 SUSPECT 无报错；读档完成瞬间立刻打开存档面板时旧自动事件等待到面板关闭后才播放并正常推进到战斗；移动端 390×844 读档后虚拟方向键与点地寻路可用；切后台 live 快照恢复后可移动。
+
 ## [0.108.67] - 2026-12-25
 
 ### 修复移动端剧情/结算点击穿透、黄巾起义开场与场景卡死、加载舆图卡住

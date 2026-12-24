@@ -2369,6 +2369,11 @@ export default function KongmingGame({
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bannerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoEventToken = useRef(0);
+  /** 已成功播过的进场景自动事件（`${level}:${id}`）与正在播的自动事件，两条触发路径共用。 */
+  const autoEventDone = useRef<Set<string>>(new Set());
+  const autoEventRunning = useRef<Set<string>>(new Set());
+  /** 触屏自动寻路令牌：每次新目标 / 方向键 / 读档都会自增，让旧寻路循环立刻退出。 */
+  const navToken = useRef(0);
   const moving = useRef(false);
   const moveRef = useRef<((dx: number, dy: number) => void) | null>(null);
   /** Lua TeamMoveTo：整队（all=true）或只领队沿直线走到脚本指定格，走完才继续脚本。 */
@@ -3279,8 +3284,11 @@ export default function KongmingGame({
 
   const runAutoEvents = useCallback((scene: Scene, spawn: { x: number; y: number }, token: number) => {
     if (token !== currentSceneToken.current) return;
-    const chapter = chapterName(snapRef.current.chapter);
-    const flags = snapRef.current.flags;
+    const cur = snapRef.current;
+    // 只在探索画面调度；已回到标题 / 切场中 / 对话或面板打开时不能抢跑。
+    if (cur.screen !== "field" || sceneSwitchingRef.current) return;
+    const chapter = chapterName(cur.chapter);
+    const flags = cur.flags;
     const events = scene.events.filter((e) => {
       if (!e.id) return false;
       if (e.when !== 0 && e.when !== 5) return false;
@@ -3295,10 +3303,31 @@ export default function KongmingGame({
     });
     if (events.length > 0) {
       const ev = events[0];
-      setTimeout(() => {
+      const id = ev.id as string;
+      const key = `${scene.level}:${id}`;
+      const fire = (attempt: number) => {
         if (token !== currentSceneToken.current) return;
-        runEventRef.current?.(ev);
-      }, 420);
+        const now = snapRef.current;
+        // 延迟期间可能已经读档 / 切场 / 回到标题，或玩家正开着面板、正在对话/战斗：
+        // 此时不抢跑，稍后重试（最多约 6 秒），避免旧场景的自动事件盖掉刚读入的存档画面。
+        if (now.screen !== "field" || sceneSwitchingRef.current) return;
+        if (now.dialogue || now.battle || now.panel || locked.current) {
+          if (attempt < 20) setTimeout(() => fire(attempt + 1), 300);
+          return;
+        }
+        if (now.flags[id]) return;
+        if (autoEventRunning.current.has(key) || autoEventDone.current.has(key)) return;
+        autoEventRunning.current.add(key);
+        // 与下面 auto-event effect 共用完成/运行记录：成功才记 done，失败会重试。
+        void (runEventRef.current?.(ev) ?? Promise.resolve(false)).then(
+          (ok) => {
+            autoEventRunning.current.delete(key);
+            if (ok) autoEventDone.current.add(key);
+          },
+          () => { autoEventRunning.current.delete(key); },
+        );
+      };
+      setTimeout(() => fire(0), 420);
     }
   }, []);
 
@@ -3735,7 +3764,28 @@ export default function KongmingGame({
   /** 全军覆没卡：回到标题并清掉本场残留，键盘与点击都可离开。 */
   const leaveGameOver = useCallback(() => {
     try { sessionStorage.removeItem(`${savePrefix}live`); } catch { /* ignore */ }
-    mutate((prev) => ({ ...prev, screen: "title", scene: null, party: [], battle: null, gameoverReason: "" }));
+    locked.current = false;
+    moving.current = false;
+    luaBusy.current = false;
+    battleStarting.current = false;
+    sceneSwitchingRef.current = false;
+    navToken.current += 1;
+    setBattleStartWipe(false);
+    setSceneLoading(null);
+    mutate((prev) => ({
+      ...prev,
+      screen: "title",
+      scene: null,
+      party: [],
+      battle: null,
+      gameoverReason: "",
+      dialogue: null,
+      panel: null,
+      faded: false,
+      boat: null,
+      banner: null,
+      shake: false,
+    }));
   }, [mutate, savePrefix]);
 
   const consumeInventory = useCallback((name: string, count = 1) => {
@@ -3749,6 +3799,9 @@ export default function KongmingGame({
   const runBattle = useCallback(async (enemyNames: string[], config?: { money?: number; exp?: number; name?: string; wild?: boolean; towerFloor?: number }) => {
     const s = snapRef.current;
     if (battleStarting.current || s.battle) return;
+    // 记录进场时的场景纪元：遇敌过渡的 1.5s 里若已读档 / 切场（sceneEpoch 变化），
+    // 这次旧的遭遇战必须作废，绝不能醒来后把刚读入的存档画面顶回战斗场景。
+    const startEpoch = s.sceneEpoch;
     battleStarting.current = true;
     try {
     const battleNames = enemyNames.length ? enemyNames : ["兵士", "兵士"];
@@ -3766,6 +3819,11 @@ export default function KongmingGame({
     gameAudio.playSe("/game-assets/kongming/se/Battle_Start.wav");
     setBattleStartWipe(true);
     await sleep(1500);
+    // 开场过渡期间被读档 / 切场 / 回标题打断：直接放弃这次战斗，不再切换 screen。
+    if (!battleStarting.current || snapRef.current.sceneEpoch !== startEpoch || snapRef.current.screen !== "field") {
+      setBattleStartWipe(false);
+      return undefined;
+    }
     mutate((prev) => ({
       ...prev,
       screen: "battle",
@@ -5517,7 +5575,23 @@ export default function KongmingGame({
             return undefined;
           case "BackToTitle":
             try { sessionStorage.removeItem(`${savePrefix}live`); } catch { /* ignore */ }
-            mutate((prev) => ({ ...prev, screen: "title", scene: null, battle: null, dialogue: null }));
+            // 回标题同样把演出瞬态清干净：否则上一局残留在背板上的黑幕 faded / 震屏 /
+            // 渡船状态会被下一次「初出茅庐」或读档继承，表现为读档后画面全黑不能操作。
+            setBattleStartWipe(false);
+            setSceneLoading(null);
+            mutate((prev) => ({
+              ...prev,
+              screen: "title",
+              scene: null,
+              battle: null,
+              dialogue: null,
+              panel: null,
+              faded: false,
+              boat: null,
+              banner: null,
+              shake: false,
+              gameoverReason: "",
+            }));
             return undefined;
           case "TeamAddHp": {
             const value = Number(args[0] ?? 0);
@@ -5606,8 +5680,6 @@ export default function KongmingGame({
    * 是进场景自动播放的，不是站在场上等玩家按 J。网页以前没跑这条分支，
    * 结果这些 NPC 成了「不动、不能对话、能穿过去」的幽灵。
    */
-  const autoEventDone = useRef<Set<string>>(new Set());
-  const autoEventRunning = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (snap.screen !== "field") return;
     const level = snap.scene?.level;
@@ -5959,7 +6031,18 @@ const openShop = useCallback(async () => {
     battleLoopResolve.current = null;
     autoEventDone.current.clear();
     autoEventRunning.current.clear();
+    autoEventToken.current = 0;
+    // 读档还要清掉上一局遗留的瞬态引用：挂起的对话 / 商店等待器、触屏寻路令牌、
+    // 交互屏蔽窗口、黄巾活动返回点与到点守卫，避免它们在新场景里拦住输入。
+    dialogResolve.current = null;
+    shopResolve.current = null;
+    navToken.current += 1;
+    suppressInteractUntil.current = 0;
+    ytReturnRef.current = null;
+    arrivalGuardRef.current = null;
+    sceneSwitchingRef.current = false;
     setBattleStartWipe(false);
+    setSceneLoading(null);
     // 旧档 / 云存档可能缺字段或记录了没有地图的场景；读档前先补齐可安全渲染的基础结构，避免整页黑屏或卡住。
     const scene = d.scenes.find((x) => x.level === save.sceneLevel && x.map)
       ?? d.scenes.find((x) => x.level === 11 && x.map)
@@ -6204,9 +6287,18 @@ const openShop = useCallback(async () => {
       shop: null,
       coupon: null,
       room: null,
+      // 读档收尾把上一局遗留的演出瞬态全部归零：尤其是 faded（全屏黑幕层 z21，
+      // 不随 screen 消失，会把整个场景盖住让人以为“读档后卡住”）。
+      faded: false,
+      boat: null,
+      banner: null,
+      shake: false,
+      gameoverReason: "",
       toast: zhoucangFix.repaired ? "已重置周仓战，可回大地图重新触发" : "读档完成",
     }));
     toast(zhoucangFix.repaired ? "已重置周仓战，可回大地图重新触发" : "读档完成");
+    setSceneLoading(null);
+    setBattleStartWipe(false);
     const spawn = { x: save.x, y: save.y };
     currentSceneToken.current++;
     setTimeout(() => runAutoEvents(scene, spawn, currentSceneToken.current), 520);
@@ -6974,6 +7066,12 @@ const useSkillInfo = useCallback((name: string) => {
       shop: null,
       coupon: null,
       battle: null,
+      // 新开一局同样清掉演出残留（黑幕 faded 不随 screen 消失，会盖住序章与宫殿）。
+      faded: false,
+      boat: null,
+      banner: null,
+      shake: false,
+      gameoverReason: "",
       log: ["新游戏 · 序"],
     }));
     const startScene = d.scenes.find((s) => s.level === 12);
@@ -7247,8 +7345,6 @@ const useSkillInfo = useCallback((name: string) => {
   /* ------------------------------------------------------------------ */
   /* 触屏点选：点地面自动寻路，点 NPC / 店铺走过去后直接开口             */
   /* ------------------------------------------------------------------ */
-
-  const navToken = useRef(0);
 
   /** 当值 NPC 占住的格子，寻路时要绕开（否则会一直顶着人原地不动）。 */
   const npcAtCell = useCallback((st: Snap, scene: Scene, x: number, y: number) => {
