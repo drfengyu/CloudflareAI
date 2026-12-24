@@ -1862,6 +1862,59 @@
   letter-spacing: 0.12em;
 }
 
+.panelHeadActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.45em 0.7em;
+}
+.panelCloseBtn,
+.checkinBackBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.3em 0.85em;
+  border: 1px solid rgba(214, 184, 112, 0.55);
+  border-radius: 0.3em;
+  background: rgba(10, 16, 18, 0.78);
+  color: #ecd6a6;
+  font: inherit;
+  font-size: clamp(11px, 0.92vw, 15px);
+  letter-spacing: 0.08em;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s, transform 0.15s;
+}
+.panelCloseBtn b,
+.checkinBackBtn b {
+  padding: 0 0.35em;
+  border: 1px solid rgba(240, 210, 150, 0.45);
+  border-radius: 0.2em;
+  color: #f7d88e;
+  font-size: 0.78em;
+  font-weight: 600;
+}
+.panelCloseBtn:hover,
+.checkinBackBtn:hover {
+  border-color: #f5d27f;
+  background: rgba(70, 50, 22, 0.8);
+  color: #fff0c8;
+  transform: translateY(-1px);
+}
+.checkinActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5em 0.6em;
+}
+.checkinBackBtn {
+  align-self: flex-start;
+  padding: 0.45em 1.05em;
+  font-size: clamp(13px, 1.05vw, 17px);
+  letter-spacing: 0.1em;
+}
+
 .panelFoot {
   padding: 0.8em 1.6em;
   border-top: 1px solid rgba(194, 165, 103, 0.2);

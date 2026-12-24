@@ -9272,7 +9272,10 @@ const useSkillInfo = useCallback((name: string) => {
             <div className={styles.panel}>
               <div className={styles.panelHead}>
                 <h2>{GENERAL_MODULE_KINDS.includes(panel.kind) ? "部将" : panelTitle[panel.kind] ?? "菜单"}</h2>
-                <span>{GENERAL_MODULE_KINDS.includes(panel.kind) ? "Q/E 切换页签　K 返回" : "K 返回"}</span>
+                <div className={styles.panelHeadActions}>
+                  <span>{GENERAL_MODULE_KINDS.includes(panel.kind) ? "Q/E 切换页签　K 返回" : "K 返回"}</span>
+                  <button type="button" className={styles.panelCloseBtn} onClick={closePanel}>返回 <b>K</b></button>
+                </div>
               </div>
               {GENERAL_MODULE_KINDS.includes(panel.kind) && (
                 <nav className={styles.generalTabs} aria-label="部将功能页签">
@@ -9590,9 +9593,12 @@ const useSkillInfo = useCallback((name: string) => {
                         <span className={styles.checkinKicker}>今日签到 · {CHECKIN_WEEKDAYS[todayIdx]} · {now.getMonth() + 1}月{now.getDate()}日</span>
                         <h3>{reward.item} <em>× {reward.count}</em></h3>
                         <p>{reward.desc}</p>
-                        <button type="button" className={styles.checkinBtn} disabled={done} onClick={claimDailyCheckin}>
-                          {done ? "今日已签到" : "领取今日奖励"} <b>J</b>
-                        </button>
+                        <div className={styles.checkinActions}>
+                          <button type="button" className={styles.checkinBtn} disabled={done} onClick={claimDailyCheckin}>
+                            {done ? "今日已签到" : "领取今日奖励"} <b>J</b>
+                          </button>
+                          <button type="button" className={styles.checkinBackBtn} onClick={closePanel}>返回探索 <b>K</b></button>
+                        </div>
                         <small>{done ? "明日再来领取新的签到奖励" : "奖励将放入武将随身物品栏，可在「物品」页查看"}</small>
                       </div>
                     </div>
@@ -10610,8 +10616,8 @@ const useSkillInfo = useCallback((name: string) => {
           />
         )}
         <BattleStartWipe active={battleStartWipe} />
-        {(s.screen === "field" || s.screen === "battle" || s.screen === "title" || s.screen === "prologue") && !s.panel && (
-          <div className={styles.touchControls} data-touch={touchMode ? "1" : "0"}>
+        {(s.screen === "field" || s.screen === "battle" || s.screen === "title" || s.screen === "prologue") && (
+          <div className={styles.touchControls} data-touch={touchMode ? "1" : "0"} data-panel={s.panel ? "1" : "0"}>
             {(s.screen === "field" || s.screen === "battle" || s.screen === "title") && (
               <div className={styles.touchDpad}>
                 {(s.screen !== "title" || s.panel) && <button type="button" aria-label="向上" className={`${styles.touchKey} ${styles.touchUp}`} onPointerDown={(e) => virtualPress(e, "KeyW", true)} onPointerUp={stopVirtual} onPointerLeave={stopVirtual} onPointerCancel={stopVirtual}>W</button>}
