@@ -3787,6 +3787,8 @@
   min-height: 28%;
   max-height: 46%;
   filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.5));
+  cursor: pointer;
+  touch-action: manipulation;
 }
 
 .dialogueBox {

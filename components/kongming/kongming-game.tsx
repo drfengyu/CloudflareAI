@@ -1346,6 +1346,39 @@ function sleep(ms: number) {
   return new Promise<void>((r) => setTimeout(r, ms));
 }
 
+/**
+ * 基于 rAF 的补间动画，带定时器兜底：页面切后台、移动端 WebView 丢帧或 rAF 不恢复时，
+ * 计时器会把进度补到终点并结束 Promise，避免剧情移动 / 训练场走位永久挂住。
+ */
+function animateRaf(duration: number, onTick: (t: number) => void, fallbackPad = 400): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const began = performance.now();
+    let settled = false;
+    let raf = 0;
+    let timer = 0;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      window.cancelAnimationFrame(raf);
+      resolve();
+    };
+    timer = window.setTimeout(() => {
+      if (settled) return;
+      try { onTick(1); } catch { /* 兜底补帧失败也不阻塞流程 */ }
+      finish();
+    }, duration + fallbackPad);
+    const tick = (now: number) => {
+      if (settled) return;
+      const t = Math.min(1, Math.max(0, (now - began) / duration));
+      try { onTick(t); } catch { finish(); return; }
+      if (t < 1) raf = requestAnimationFrame(tick);
+      else finish();
+    };
+    raf = requestAnimationFrame(tick);
+  });
+}
+
 function readSaves(prefix: string): Saves {
   const out: Saves = { 0: null, 1: null, 2: null };
   if (typeof window === "undefined") return out;
@@ -1965,15 +1998,17 @@ function preloadSceneMapImage(src: string): Promise<void> {
     return cached;
   }
   const task = (async () => {
+    let simTimer = 0;
+    const stopSim = () => { if (simTimer) { window.clearInterval(simTimer); simTimer = 0; } };
+    try {
     if (typeof window === "undefined") { publishSceneLoadPercent(100); return; }
     publishSceneLoadPercent(4);
     // 没有 Content-Length 或等待响应头时按时间缓慢推进，保证百分比始终有反馈。
     let simulated = 4;
-    let simTimer = window.setInterval(() => {
+    simTimer = window.setInterval(() => {
       simulated = Math.min(90, simulated + 2.2);
       publishSceneLoadPercent(simulated);
     }, 180);
-    const stopSim = () => window.clearInterval(simTimer);
     let decoded = false;
     // 服务端/网络偶发挂起时 fetch 永远不返回；用 AbortController 给响应头和流式读取封顶，
     // 超时后退回普通 Image（同样 1.8s 上限），保证读档 / 切场景永远不会被底图卡死。
@@ -2003,8 +2038,16 @@ function preloadSceneMapImage(src: string): Promise<void> {
         const bitmap = new Image();
         bitmap.decoding = "async";
         await new Promise<void>((resolve) => {
-          bitmap.onload = () => resolve();
-          bitmap.onerror = () => resolve();
+          let settled = false;
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timer);
+            resolve();
+          };
+          const timer = window.setTimeout(done, 1800);
+          bitmap.onload = done;
+          bitmap.onerror = done;
           bitmap.src = objectUrl;
         });
         if (typeof bitmap.decode === "function") await bitmap.decode().catch(() => {});
@@ -2038,6 +2081,12 @@ function preloadSceneMapImage(src: string): Promise<void> {
     }
     stopSim();
     publishSceneLoadPercent(100);
+    } catch (error) {
+      // 任意意外（Blob/解码/浏览器限制）都不得让缓存 Promise 变成 rejected，否则之后该场景永远切不过去。
+      console.warn("底图预加载异常，使用兜底流程", src, error);
+      stopSim();
+      publishSceneLoadPercent(100);
+    }
   })();
   sceneImagePromises.set(src, task);
   return task;
@@ -2281,6 +2330,8 @@ export default function KongmingGame({
   /** 刚进入场景时落在门口，先压住这道门的回程触发，离开范围后再恢复。 */
   const arrivalGuardRef = useRef<{ level: number; x: number; y: number; radius: number } | null>(null);
   const [data, setData] = useState<GameData | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [touchMode, setTouchMode] = useState(false);
   useEffect(() => {
     const coarse = window.matchMedia("(pointer: coarse)").matches;
@@ -2305,10 +2356,11 @@ export default function KongmingGame({
   const battleLineResolve = useRef<(() => void) | null>(null);
   const shopResolve = useRef<(() => void) | null>(null);
   const battleLoopResolve = useRef<((result: number) => void) | null>(null);
-  const runEventRef = useRef<((ev: SceneEvent) => Promise<void>) | null>(null);
+  const runEventRef = useRef<((ev: SceneEvent) => Promise<boolean>) | null>(null);
   const openShopRef = useRef<(() => Promise<void>) | null>(null);
   const openCouponRef = useRef<(() => void) | null>(null);
   const locked = useRef(false);
+  const panelTransitionRef = useRef(false);
   /** 战斗入场过渡期间防止连点/键盘重复触发 runBattle，导致两套战斗循环同时挂起。 */
   const battleStarting = useRef(false);
   const activeEvent = useRef<SceneEvent | null>(null);
@@ -2512,8 +2564,11 @@ export default function KongmingGame({
   }, []);
 
   useEffect(() => {
+    let alive = true;
+    setLoadError(null);
     loadGameData()
       .then((d) => {
+        if (!alive) return;
         dataRef.current = d;
         setData(d);
         indexEventChain(d.scenes);
@@ -2521,10 +2576,13 @@ export default function KongmingGame({
         mutate((s) => ({ ...s, ready: true, screen: "title", titleCursor: 2 }));
       })
       .catch((e) => {
-        console.error(e);
-        toast("游戏数据加载失败，请刷新重试");
+        if (!alive) return;
+        console.error("孔明传数据加载失败", e);
+        setLoadError(e instanceof Error ? e.message : "网络异常或资源加载超时");
+        toast("游戏数据加载失败，请重试");
       });
-  }, [mutate, toast, savePrefix]);
+    return () => { alive = false; };
+  }, [mutate, toast, savePrefix, loadAttempt]);
 
   const currentData = useCallback(() => {
     const d = dataRef.current;
@@ -3277,10 +3335,20 @@ export default function KongmingGame({
 
   const loadScene = useCallback(async (level: number, tag?: string, keepPrevious = true, at?: { x: number; y: number; dir: [number, number] } | null, destTag?: number | null) => {
     arrivalGuardRef.current = null;
+    // 若上一次切场还在加载底图，不能静默 return：调用方（进活动/出门/传送/读档）已经关闭了面板或
+    // 锁住输入，静默放弃会把玩家留在旧场景（例如点开始黄巾起义却仍显示大地图）。
+    // 这里等待上一段切场收尾（最多 12s，超时强制收尾），再接着切到本次目标场景，后一次请求生效。
+    if (sceneSwitchingRef.current) {
+      const waitStart = Date.now();
+      while (sceneSwitchingRef.current && Date.now() - waitStart < 12000) await sleep(60);
+      if (sceneSwitchingRef.current) {
+        sceneSwitchingRef.current = false;
+        setSceneLoading(null);
+      }
+    }
     const d = currentData();
     const scene = d.scenes.find((s) => s.level === level) ?? d.scenes[0];
     if (!scene) return;
-    if (sceneSwitchingRef.current) return;
     const mapSrc = scene.map?.src;
     if (mapSrc && !sceneImagePromises.has(mapSrc)) {
       // 随机挑一名带攻击帧的武将做加载动画；队伍、待命都没有时从全部武将数据里抽。
@@ -3298,7 +3366,12 @@ export default function KongmingGame({
       setSceneLoading({ name: scene.name, heroName: picked.name, profile: picked.profile, model: picked.model });
       sceneSwitchingRef.current = true;
       try {
-        await preloadSceneMapImage(mapSrc);
+        try {
+          await preloadSceneMapImage(mapSrc);
+        } catch (error) {
+          // 底图加载失败也不能吞掉整个切场：仍进入目标场景，由 SVG 兜底底纹先撑住画面。
+          console.warn("场景底图加载失败，使用兜底画面继续切场", mapSrc, error);
+        }
         // 让武将在进度条上完整跑一段，同时把 100% 进度条至少停留一瞬，避免加载完成瞬间遮罩就消失。
         await waitSceneLoadingAtLeast(loadingStartedAt);
       } finally {
@@ -3306,7 +3379,11 @@ export default function KongmingGame({
         setSceneLoading(null);
       }
     } else if (mapSrc) {
-      await preloadSceneMapImage(mapSrc);
+      try {
+        await preloadSceneMapImage(mapSrc);
+      } catch (error) {
+        console.warn("场景底图预加载失败，继续切场", mapSrc, error);
+      }
     }
     const prev = snapRef.current;
     if (prev.scene && prev.scene.level !== level) {
@@ -3673,6 +3750,7 @@ export default function KongmingGame({
     const s = snapRef.current;
     if (battleStarting.current || s.battle) return;
     battleStarting.current = true;
+    try {
     const battleNames = enemyNames.length ? enemyNames : ["兵士", "兵士"];
     const towerFloor = config?.towerFloor ?? 0;
     const { players, enemies } = makeBattleUnits(battleNames, s.formation, config?.name, !!config?.wild, towerFloor);
@@ -4532,6 +4610,31 @@ export default function KongmingGame({
     locked.current = false;
     finishBattle(result);
     return result;
+    } catch (error) {
+      // 战斗流程中途任何异常都不能把输入锁 / 开战锁 / 等待中的结算 Promise 永久挂起，
+      // 否则后续移动、触发事件与新战斗会全部失灵，表现就是“触发战斗后卡死”。
+      console.error("战斗流程异常，已恢复行军画面", error);
+      battleStarting.current = false;
+      battleResolve.current = null;
+      battleEndResolve.current = null;
+      battleLineResolve.current = null;
+      battleLoopResolve.current = null;
+      heldKeys.current.clear();
+      setBattleStartWipe(false);
+      locked.current = false;
+      mutate((prev) => ({
+        ...prev,
+        screen: "field",
+        battle: null,
+        dialogue: null,
+        gameoverReason: "",
+        toast: "战斗流程异常，已返回行军画面",
+      }));
+      return undefined;
+    } finally {
+      battleStarting.current = false;
+      setBattleStartWipe(false);
+    }
   }, [addExp, adviserMaxMpOf, arrangeStoryParty, autoEquip, battlePrompt, consumeInventory, finishBattle, giveItemToParty, loadScene, makeBattleUnits, memberSkillsAtLevel, mutate, recalcHp, toast]);
 
   /**
@@ -4540,8 +4643,10 @@ export default function KongmingGame({
    * Special 格（事件/传送点）不计遇敌。仅野外与洞窟参与。
    */
   const tryEncounter = useCallback((scene: Scene, x: number, y: number) => {
-    if (!scene.isWorld && !scene.isCave) return false;
     const s = snapRef.current;
+    // 剧情 / 战斗 / 弹窗 / 切场期间绝不能插入野外遭遇，否则会把正在进行的流程顶掉。
+    if (s.screen !== "field" || s.dialogue || s.battle || s.panel || s.shop || s.coupon || s.room || locked.current || sceneSwitchingRef.current) return false;
+    if (!scene.isWorld && !scene.isCave) return false;
     const step = s.meetStep + 1;
     mutate((prev) => ({ ...prev, meetStep: step }));
     const special =
@@ -4734,6 +4839,9 @@ export default function KongmingGame({
         eventActors: s.eventActors ?? {},
         locked: locked.current,
         moving: moving.current,
+        sceneSwitching: sceneSwitchingRef.current,
+        battleStarting: battleStarting.current,
+        luaBusy: luaBusy.current,
         panel: s.panel,
         dialogue: s.dialogue,
         flags: Object.keys(s.flags).sort(),
@@ -4859,16 +4967,9 @@ export default function KongmingGame({
         const duration = Math.max(280, Math.min(980, Math.max(120, span * 78)));
         // 先转向行进方向并切走动帧；走到终点再停步，避免整段平移面朝固定方向。
         setRootEventActor({ dir: dirVectorBetween(tx - start[0], ty - start[1]), moving: true });
-        const began = performance.now();
-        await new Promise<void>((resolve) => {
-          const tick = (now: number) => {
-            const t = Math.min(1, (now - began) / duration);
-            setEventPosition(start[0] + (tx - start[0]) * t, start[1] + (ty - start[1]) * t);
-            if (t < 1) requestAnimationFrame(tick);
-            else resolve();
-          };
-          requestAnimationFrame(tick);
-        });
+        await animateRaf(duration, (t) => {
+          setEventPosition(start[0] + (tx - start[0]) * t, start[1] + (ty - start[1]) * t);
+        }, 350);
         setEventPosition(tx, ty);
       }
       setRootEventActor({ moving: false });
@@ -4893,16 +4994,9 @@ export default function KongmingGame({
         const span = Math.hypot(tx - from[0], ty - from[1]);
         const duration = Math.max(280, Math.min(980, Math.max(120, span * 78)));
         setEventActor(idx, { dir: dirVectorBetween(tx - from[0], ty - from[1]), moving: true });
-        const began = performance.now();
-        await new Promise<void>((resolve) => {
-          const tick = (now: number) => {
-            const t = Math.min(1, (now - began) / duration);
-            setEventActor(idx, { x: from[0] + (tx - from[0]) * t, y: from[1] + (ty - from[1]) * t });
-            if (t < 1) requestAnimationFrame(tick);
-            else resolve();
-          };
-          requestAnimationFrame(tick);
-        });
+        await animateRaf(duration, (t) => {
+          setEventActor(idx, { x: from[0] + (tx - from[0]) * t, y: from[1] + (ty - from[1]) * t });
+        }, 350);
         setEventActor(idx, { x: tx, y: ty });
         from = [tx, ty];
       }
@@ -4950,26 +5044,19 @@ export default function KongmingGame({
         const span = Math.hypot(tx - from[0], ty - from[1]);
         // 原版 SmoothMoveTo 是匀速飘过去的；按每格约 55ms 折算，跨海 70 多格要 4 秒左右。
         const duration = Math.min(12000, Math.max(260, span * 55));
-        const began = performance.now();
         const start = from;
         const segX = tx - start[0];
         const segY = ty - start[1];
         const sideways = Math.abs(segX) >= Math.abs(segY);
         const dirX = sideways ? (Math.sign(segX) || -1) : 0;
         const dirY = sideways ? 0 : (Math.sign(segY) || 1);
-        await new Promise<void>((resolve) => {
-          const tick = (now: number) => {
-            const t = Math.min(1, (now - began) / duration);
-            const bx = start[0] + segX * t;
-            const by = start[1] + segY * t;
-            // 原版 BoatMoveTo 期间镜头跟船，队伍坐标也同步到船上（队伍精灵已隐藏）。
-            setBoatPos(bx, by, [dirX, dirY]);
-            mutate((prev) => ({ ...prev, x: bx, y: by, boat: boatState(bx, by, dirX, dirY) }));
-            if (t < 1) requestAnimationFrame(tick);
-            else resolve();
-          };
-          requestAnimationFrame(tick);
-        });
+        await animateRaf(duration, (t) => {
+          const bx = start[0] + segX * t;
+          const by = start[1] + segY * t;
+          // 原版 BoatMoveTo 期间镜头跟船，队伍坐标也同步到船上（队伍精灵已隐藏）。
+          setBoatPos(bx, by, [dirX, dirY]);
+          mutate((prev) => ({ ...prev, x: bx, y: by, boat: boatState(bx, by, dirX, dirY) }));
+        }, 500);
         from = [tx, ty];
       }
       // 原版 `TeamMove.MoveTo(posList.Last())`：队伍落在最后一个航点，船停在同一格。
@@ -5492,20 +5579,25 @@ export default function KongmingGame({
   }, [adviserMaxMpOf, autoEquip, banner, currentData, dialogueRole, giveItemToParty, loadSceneByName, makeMember, memberSkillsAtLevel, mutate, partyItemCount, recalcHp, runBattle, takeItemFromParty, talk, toast]);
 
   const runEvent = useCallback(async (ev: SceneEvent) => {
-    if (!ev.id) return;
-    if (locked.current || luaBusy.current) return;
-    if (snapRef.current.flags[ev.id] && ev.hideAfter) return;
+    if (!ev.id) return false;
+    if (locked.current || luaBusy.current) return false;
+    if (snapRef.current.flags[ev.id] && ev.hideAfter) return false;
     locked.current = true;
     activeEvent.current = ev;
-    const s = snapRef.current;
-    if (s.dialogue) await talk("", null, "", false).catch(() => null);
     try {
+      const s = snapRef.current;
+      if (s.dialogue) await talk("", null, "", false).catch(() => null);
       await executeLua(ev);
+      return true;
+    } catch (error) {
+      console.error("剧情事件执行异常", ev.id, error);
+      toast(`剧情事件 ${ev.id} 异常，已恢复探索`);
+      return false;
     } finally {
       activeEvent.current = null;
       locked.current = false;
     }
-  }, [executeLua, talk]);
+  }, [executeLua, talk, toast]);
   runEventRef.current = runEvent;
 
   /**
@@ -5515,6 +5607,7 @@ export default function KongmingGame({
    * 结果这些 NPC 成了「不动、不能对话、能穿过去」的幽灵。
    */
   const autoEventDone = useRef<Set<string>>(new Set());
+  const autoEventRunning = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (snap.screen !== "field") return;
     const level = snap.scene?.level;
@@ -5535,8 +5628,20 @@ export default function KongmingGame({
         && !cur.flags[e.id]
         && eventVisible(e, cur.flags, chapter));
       if (!auto) return;
-      autoEventDone.current.add(`${level}:${auto.id}`);
-      void runEvent(auto).finally(() => window.setTimeout(runOne, 350));
+      const key = `${level}:${auto.id}`;
+      if (autoEventRunning.current.has(key)) return;
+      autoEventRunning.current.add(key);
+      // 只有事件真正执行成功才写入「已自动播放」：此前先写后跑，一旦被切场锁跳过或脚本异常，
+      // 开幕事件（如黄巾起义 90001 邓茂对白→进战斗）整局都不会再触发，画面停在场景里像卡死。
+      void runEvent(auto).then((ok) => {
+        autoEventRunning.current.delete(key);
+        if (ok) autoEventDone.current.add(key);
+        window.setTimeout(runOne, ok ? 350 : 900);
+      }, (error) => {
+        console.error("自动事件执行异常", auto.id, error);
+        autoEventRunning.current.delete(key);
+        window.setTimeout(runOne, 900);
+      });
     };
     const timer = window.setTimeout(runOne, 500);
     return () => {
@@ -5546,8 +5651,10 @@ export default function KongmingGame({
   }, [snap.screen, snap.scene?.level, snap.flags, runEvent]);
 
   const triggerOnEnter = useCallback(async (scene: Scene, x: number, y: number) => {
-    if (locked.current) return;
+    if (locked.current || sceneSwitchingRef.current) return;
     const s = snapRef.current;
+    // 移动动画途中弹出了对话 / 战斗 / 面板或已经切走场景时，不能再用旧坐标触发传送或事件。
+    if (!s.scene || s.scene.level !== scene.level || s.dialogue || s.battle || s.panel || s.shop || s.coupon || s.room) return;
     // 与到达保护同口径：不再按入口半径静默，传送点统一按一格判定。
     arrivalGuardRef.current = null;
     const chapter = chapterName(s.chapter);
@@ -5568,11 +5675,20 @@ export default function KongmingGame({
       })
       .sort((a, b) => dist(a.pos[0], a.pos[1], x, y) - dist(b.pos[0], b.pos[1], x, y))[0];
     if (trans) {
+      // 切场期间必须一直保持输入锁，并等待切场真正完成：此前同步把 locked 放回 false，
+      // 遇到已缓存底图（loadScene 的 await 还没执行）时 move() 会立刻用旧场景继续走，
+      // 连续触发传送 / 事件甚至互相覆盖加载状态，表现为切场或移动卡死。
       locked.current = true;
-      loadSceneByName(trans.scene, trans.tag || undefined, trans.type, trans.destTag);
-      locked.current = false;
+      try {
+        await loadSceneByName(trans.scene, trans.tag || undefined, trans.type, trans.destTag);
+      } catch (error) {
+        console.error("场景切换失败", error);
+        toast("进入场景失败，请重试");
+      } finally {
+        locked.current = false;
+      }
     }
-  }, [loadSceneByName, runEvent]);
+  }, [loadSceneByName, runEvent, toast]);
 
   /* ------------------------------------------------------------------ */
   /* Shop                                                                */
@@ -5800,6 +5916,11 @@ const openShop = useCallback(async () => {
   /* ------------------------------------------------------------------ */
 
   const openPanel = useCallback((kind: PanelKind = "root") => {
+    const cur = snapRef.current;
+    // 对话/战斗/切场/战斗入场过渡期间禁止从下层 HUD 误开面板（尤其是触屏点击穿透），
+    // 否则存档等面板会盖在战斗/剧情上，看起来像卡死。
+    if (cur.screen !== "field" && cur.screen !== "title" && cur.screen !== "prologue") return;
+    if (locked.current || sceneSwitchingRef.current || battleStarting.current || cur.dialogue || cur.battle) return;
     mutate((prev) => ({ ...prev, panel: { kind, cursor: 0 } }));
   }, [mutate]);
 
@@ -5817,11 +5938,27 @@ const openShop = useCallback(async () => {
 
   const loadSave = useCallback(async (save: SavePayload, slot?: number) => {
     const d = currentData();
-    // 读档先解除上一局残留的输入锁 / 移动锁，避免返回标题前正处于事件或战斗过渡时读档后无法移动。
+    // 若正好有切场在途，先等它收尾再读档，避免静默 return 后读档面板毫无反应；
+    // 超过 8 秒仍未结束则强制解除切场锁并清掉加载遮罩，保证读档入口永远可用。
+    for (let i = 0; i < 160 && sceneSwitchingRef.current; i++) await sleep(50);
+    if (sceneSwitchingRef.current) {
+      sceneSwitchingRef.current = false;
+      setSceneLoading(null);
+    }
+    // 读档先解除上一局残留的输入锁 / 移动锁 / 剧本锁，避免返回标题前正处于事件或战斗过渡时读档后无法移动。
     locked.current = false;
     moving.current = false;
+    luaBusy.current = false;
     battleStarting.current = false;
+    activeEvent.current = null;
+    panelTransitionRef.current = false;
     heldKeys.current.clear();
+    battleResolve.current = null;
+    battleEndResolve.current = null;
+    battleLineResolve.current = null;
+    battleLoopResolve.current = null;
+    autoEventDone.current.clear();
+    autoEventRunning.current.clear();
     setBattleStartWipe(false);
     // 旧档 / 云存档可能缺字段或记录了没有地图的场景；读档前先补齐可安全渲染的基础结构，避免整页黑屏或卡住。
     const scene = d.scenes.find((x) => x.level === save.sceneLevel && x.map)
@@ -5830,7 +5967,6 @@ const openShop = useCallback(async () => {
       ?? d.scenes.find((x) => x.level === save.sceneLevel)
       ?? d.scenes[0];
     if (!scene) return;
-    if (sceneSwitchingRef.current) return;
     // 读档同样先预载并解码目标底图：以前读档直接切场景，大图（如大地图 2MB）交给
     // <image> 异步加载，期间整页只有底色、输入无响应，看起来就是“读取存档空白卡死”。
     const loadMapSrc = scene.map?.src;
@@ -6596,24 +6732,39 @@ const buyMallOffer = useCallback(async (offerId: string) => {
       mutate((prev) => ({ ...prev, panel: null }));
       return;
     }
+    if (panelTransitionRef.current) return;
     if (!s.party.some((m) => !m.dead)) { toast("没有可出战的武将"); return; }
     const season = towerSeasonNow();
+    panelTransitionRef.current = true;
     ytReturnRef.current = s.scene ? { level: s.scene.level, x: s.x, y: s.y, dir: s.dir } : null;
-    mutate((prev) => {
-      let flags = prev.flags;
-      if (prev.ytSeason !== season.id) {
-        flags = { ...prev.flags };
-        for (const id of YELLOW_TURBAN_FLAGS) delete flags[id];
+    try {
+      // 面板先不关闭：等 loadScene 真正切到活动场景时再与地图、坐标一起原子关闭。
+      // 这样即使底图加载慢或排队等上一段切场收尾，也不会停留在「面板没了但仍是大地图」的状态。
+      mutate((prev) => {
+        let flags = prev.flags;
+        if (prev.ytSeason !== season.id) {
+          flags = { ...prev.flags };
+          for (const id of YELLOW_TURBAN_FLAGS) delete flags[id];
+        }
+        return { ...prev, flags, ytSeason: season.id, toast: null };
+      });
+      await loadScene(YELLOW_TURBAN_LEVEL, "颍川黄巾寨", false, { x: -1, y: -13, dir: [0, 1] });
+      if (snapRef.current.scene?.level !== YELLOW_TURBAN_LEVEL) {
+        toast("进入黄巾起义失败，请重试");
       }
-      return { ...prev, flags, ytSeason: season.id, panel: null, toast: null };
-    });
-    await loadScene(YELLOW_TURBAN_LEVEL, "颍川黄巾寨", false, { x: -1, y: -13, dir: [0, 1] });
+    } catch (error) {
+      console.error("进入黄巾起义失败", error);
+      toast("进入黄巾起义失败，请重试");
+    } finally {
+      panelTransitionRef.current = false;
+    }
   }, [loadScene, mutate, toast]);
 
   /** 离开活动地图，回到进入前所在场景与坐标。 */
   const exitYellowTurban = useCallback(async () => {
     const back = ytReturnRef.current;
     const cur = snapRef.current;
+    if (panelTransitionRef.current) return;
     const targetLevel = back && back.level !== YELLOW_TURBAN_LEVEL
       ? back.level
       : cur.previousLevel && cur.previousLevel !== YELLOW_TURBAN_LEVEL
@@ -6621,9 +6772,18 @@ const buyMallOffer = useCallback(async (offerId: string) => {
         : 11;
     const at = back && back.level === targetLevel ? { x: back.x, y: back.y, dir: back.dir } : undefined;
     ytReturnRef.current = null;
-    mutate((prev) => ({ ...prev, panel: null, toast: null }));
-    await loadScene(targetLevel, undefined, false, at);
-  }, [loadScene, mutate]);
+    panelTransitionRef.current = true;
+    try {
+      // 不先清面板：切场成功时 loadScene 会同时清掉 panel，避免加载期间露出旧场景像卡住。
+      await loadScene(targetLevel, undefined, false, at);
+      if (snapRef.current.scene?.level === YELLOW_TURBAN_LEVEL) toast("离开活动失败，请重试");
+    } catch (error) {
+      console.error("离开黄巾起义失败", error);
+      toast("离开活动失败，请重试");
+    } finally {
+      panelTransitionRef.current = false;
+    }
+  }, [loadScene, mutate, toast]);
 
   const depositToStorage = useCallback((memberIndex: number, slotIndex: number) => {
   mutate((prev) => {
@@ -6918,20 +7078,8 @@ const useSkillInfo = useCallback((name: string) => {
     const followTargets = trailRef.current.slice(0, followCount);
     moving.current = true;
     const duration = 180;
-    const started = performance.now();
-    await new Promise<void>((resolve) => {
-      let settled = false;
-      const done = () => {
-        if (settled) return;
-        settled = true;
-        resolve();
-      };
-      // 标签页被切到后台时 rAF 会暂停；加一个兜底计时器，避免 moving 永久为 true
-      // 导致角色再也走不动（表现就是走到某处后卡死）。
-      const fallback = window.setTimeout(done, duration + 350);
-      const step = (now: number) => {
-        if (settled) return;
-        const t = Math.min(1, (now - started) / duration);
+    try {
+      await animateRaf(duration, (t) => {
         followPosRef.current = followTargets.map((target, i) => {
           const start = followStart[i] ?? target;
           return {
@@ -6945,22 +7093,18 @@ const useSkillInfo = useCallback((name: string) => {
           x: fromX + (nx - fromX) * t,
           y: fromY + (ny - fromY) * t,
         }));
-        if (t < 1) requestAnimationFrame(step);
-        else {
-          window.clearTimeout(fallback);
-          done();
-        }
-      };
-      requestAnimationFrame(step);
-    });
+      }, 350);
+    } finally {
+      // 无论动画正常结束还是异常中断，都必须释放移动锁，不能把角色永久卡在原地。
+      moving.current = false;
+    }
     followPosRef.current = followTargets.map((p) => ({ ...p }));
     mutate((prev) => ({ ...prev, x: nx, y: ny }));
-    moving.current = false;
     if (tryEncounter(scene, nx, ny)) return;
     const beforeLevel = scene.level;
-    void triggerOnEnter(scene, nx, ny);
+    await triggerOnEnter(scene, nx, ny);
     const held = [...heldKeys.current].reverse().find((k) => DIR_KEYS[k]);
-    // 场景切换 / 剧情事件会同步锁住输入或换场景，不能拿旧场景的方向继续走。
+    // 场景切换 / 剧情事件会锁住输入或换场景，不能拿旧场景的方向继续走。
     if (held && snapRef.current.scene?.level === beforeLevel && !locked.current && boxed()) {
       const [ndx, ndy] = DIR_KEYS[held];
       void moveRef.current?.(ndx, ndy);
@@ -7005,20 +7149,13 @@ const useSkillInfo = useCallback((name: string) => {
           const followStart = followPosRef.current.map((p) => ({ ...p }));
           const followTargets = trailRef.current.slice(0, followCount);
           const duration = 80;
-          const started = performance.now();
-          await new Promise<void>((resolve) => {
-            const frame = (now: number) => {
-              const t = Math.min(1, (now - started) / duration);
-              followPosRef.current = followTargets.map((target, i) => {
-                const start = followStart[i] ?? target;
-                return { x: start.x + (target.x - start.x) * t, y: start.y + (target.y - start.y) * t, dir: target.dir };
-              });
-              mutate((prev) => ({ ...prev, x: fromX + (nx - fromX) * t, y: fromY + (ny - fromY) * t, dir }));
-              if (t < 1) requestAnimationFrame(frame);
-              else resolve();
-            };
-            requestAnimationFrame(frame);
-          });
+          await animateRaf(duration, (t) => {
+            followPosRef.current = followTargets.map((target, i) => {
+              const start = followStart[i] ?? target;
+              return { x: start.x + (target.x - start.x) * t, y: start.y + (target.y - start.y) * t, dir: target.dir };
+            });
+            mutate((prev) => ({ ...prev, x: fromX + (nx - fromX) * t, y: fromY + (ny - fromY) * t, dir }));
+          }, 350);
           followPosRef.current = followTargets.map((p) => ({ ...p }));
         } else {
           mutate((prev) => ({ ...prev, x: nx, y: ny, dir }));
@@ -7213,7 +7350,14 @@ const useSkillInfo = useCallback((name: string) => {
         .filter((t) => stageTransitionAllowed(scene, t.scene, last.chapter) && dist(t.pos[0], t.pos[1], last.x, last.y) < 1.4)
         .sort((a, b) => dist(a.pos[0], a.pos[1], last.x, last.y) - dist(b.pos[0], b.pos[1], last.x, last.y))[0];
       if (near) {
-        void loadSceneByName(near.scene, near.tag || undefined, near.type, near.destTag);
+        locked.current = true;
+        try {
+          await loadSceneByName(near.scene, near.tag || undefined, near.type, near.destTag);
+        } catch (error) {
+          console.error("进入商店/场景失败", error);
+        } finally {
+          locked.current = false;
+        }
         return;
       }
       return;
@@ -8076,7 +8220,8 @@ const useSkillInfo = useCallback((name: string) => {
       const now = Date.now();
       if (now - resumeAtRef.current < 300) return;
       resumeAtRef.current = now;
-      moving.current = false;
+      // 不在这里硬清 moving：移动动画自带 rAF + 超时兜底，硬清会让切回瞬间的新按键
+      // 与尚未结束的旧移动并发，出现坐标互相覆盖或卡在门口。只释放按键与虚拟键状态。
       heldKeys.current.clear();
       stopVirtual();
       setResumeEpoch((value) => value + 1);
@@ -8131,7 +8276,29 @@ const useSkillInfo = useCallback((name: string) => {
       <div className={styles.root}>
         <div className={styles.loading}>
           <div className={styles.loadingMark}>孔</div>
-          <p>正在展开舆图……</p>
+          {loadError ? (
+            <>
+              <p>舆图资源加载失败：{loadError}</p>
+              <button
+                type="button"
+                onClick={() => setLoadAttempt((v) => v + 1)}
+                style={{
+                  marginTop: 10,
+                  padding: "8px 18px",
+                  border: "1px solid rgba(214,176,104,.6)",
+                  borderRadius: 6,
+                  background: "linear-gradient(160deg,#2b2115,#120d09)",
+                  color: "#f5deb0",
+                  fontSize: 14,
+                  cursor: "pointer",
+                }}
+              >
+                重新加载舆图
+              </button>
+            </>
+          ) : (
+            <p>正在展开舆图……</p>
+          )}
         </div>
       </div>
     );
@@ -9013,7 +9180,7 @@ const useSkillInfo = useCallback((name: string) => {
             })()}
 
             {battle.outcome && (
-              <div className={styles.battleResult} onPointerDown={continueBattleOutcome}>
+              <div className={styles.battleResult} onClick={(e) => { e.stopPropagation(); continueBattleOutcome(); }}>
                 <div className={styles.battleOutcomePanel}>
                   <h2 className={
                     battle.outcome.kind === "win" ? styles.resultWin
@@ -9047,7 +9214,7 @@ const useSkillInfo = useCallback((name: string) => {
                 {battle.intro ? (
                   <p className={styles.battleIntroText}>{battle.log[0]}</p>
                 ) : battle.dialog ? (
-                  <div className={styles.battleStoryLine} onPointerDown={continueBattleDialog}>
+                  <div className={styles.battleStoryLine} onClick={(e) => { e.stopPropagation(); continueBattleDialog(); }}>
                     {battle.dialog.name !== "——" && <b>{battle.dialog.name}</b>}
                     <p>{battle.dialog.text}</p>
                     <small>J / 点击 继续</small>
@@ -9172,8 +9339,8 @@ const useSkillInfo = useCallback((name: string) => {
         )}
 
         {s.screen === "gameover" && (
-          <div className={styles.gameover} onPointerDown={leaveGameOver}>
-            <div className={styles.gameoverCard} role="button" tabIndex={0} onClick={leaveGameOver}>
+          <div className={styles.gameover} onClick={(e) => { e.stopPropagation(); leaveGameOver(); }}>
+            <div className={styles.gameoverCard} role="button" tabIndex={0}>
               <h2>全军覆没</h2>
               <p>{s.gameoverReason || "刘玄德兵败，只得暂避锋芒。"}</p>
               <span>J / 点击 返回标题</span>
@@ -10564,7 +10731,12 @@ const useSkillInfo = useCallback((name: string) => {
         {s.dialogue && (
           <div
             className={styles.dialogueLayer}
-            onPointerDown={() => { if (!s.dialogue?.ask) finishDialogue(true); }}
+            onClick={(e) => {
+              // 必须用 click（而不是 pointerdown）：pointerdown 会立刻卸载对话框，触屏随后合成的 click
+              // 会落到下层底部功能栏/按钮上，导致讲完台词时误开存档等面板、战斗开始后被盖住像卡死。
+              e.stopPropagation();
+              if (!s.dialogue?.ask) finishDialogue(true);
+            }}
           >
             <div className={styles.dialogueBox} />
             {showDialoguePortrait && (

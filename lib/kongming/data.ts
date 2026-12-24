@@ -305,17 +305,37 @@ export interface GameData {
 
 let cached: Promise<GameData> | null = null;
 
+const DATA_FETCH_TIMEOUT_MS = 8000;
+
+/** 单个数据文件带超时重试；此前任一 fetch 挂起会让「展开舆图」无限转圈，且失败后缓存的是 rejected Promise，刷新重试也无法恢复。 */
+async function fetchJsonAsset<T>(url: string, optional = false): Promise<T> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), DATA_FETCH_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return (await res.json()) as T;
+    } catch (error) {
+      lastError = error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  if (optional) return {} as T;
+  throw lastError instanceof Error ? lastError : new Error(`资源加载失败：${url}`);
+}
+
 export function loadGameData(): Promise<GameData> {
   if (cached) return cached;
   cached = (async () => {
     const [content, sceneList, lua, palettesRaw, battleEventsRaw] = await Promise.all([
-      fetch("/game-assets/kongming/content.json").then((r) => r.json() as Promise<Content>),
-      fetch("/game-assets/kongming/scenes.json").then((r) => r.json() as Promise<Scene[]>),
-      fetch("/game-assets/kongming/lua.json").then((r) => r.json() as Promise<Record<string, string>>),
-      fetch("/game-assets/kongming/palettes.json").then((r) => r.json() as Promise<Record<string, ModelPalette>>),
-      fetch("/game-assets/kongming/battle-events.json")
-        .then((r) => (r.ok ? r.json() as Promise<Record<string, BattleExtra>> : {}))
-        .catch(() => ({}) as Record<string, BattleExtra>),
+      fetchJsonAsset<Content>("/game-assets/kongming/content.json"),
+      fetchJsonAsset<Scene[]>("/game-assets/kongming/scenes.json"),
+      fetchJsonAsset<Record<string, string>>("/game-assets/kongming/lua.json"),
+      fetchJsonAsset<Record<string, ModelPalette>>("/game-assets/kongming/palettes.json"),
+      fetchJsonAsset<Record<string, BattleExtra>>("/game-assets/kongming/battle-events.json", true),
     ]);
     const scenes = patchSceneLinks(installCouponRoom(patchMissingStoryEvents(sceneList)));
     const palettes = new Map(Object.entries(palettesRaw));
@@ -368,7 +388,11 @@ export function loadGameData(): Promise<GameData> {
       }
     }
     return { content, scenes, lua, palettes, characters, equipment, items, skills, formations, battles, battleEvents, scenesByName, hpLevels, enemySkills };
-  })();
+  })().catch((error) => {
+    // 清掉失败缓存，页面点「重新加载」时才能真正重新请求。
+    cached = null;
+    throw error;
+  });
   return cached;
 }
 
