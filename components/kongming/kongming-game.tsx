@@ -61,6 +61,7 @@ import {
   Backpack, BookOpen, CalendarCheck, ChevronLeft, Coins, Compass, Crown, Flame, Gem, LogOut, Save, ScrollText, Settings, Shield, ShoppingBag, Sparkles, Swords, Tent, Ticket, Users, type LucideIcon,
 } from "lucide-react";
 import { TintedSprite, TintedSvgSprite } from "./tinted-sprite";
+import { tintSprite } from "@/lib/kongming/tint";
 import {
   BAG_SIZE,
   DUP_SOUL_GAIN,
@@ -2003,90 +2004,124 @@ function preloadSceneMapImage(src: string): Promise<void> {
   const task = (async () => {
     let simTimer = 0;
     const stopSim = () => { if (simTimer) { window.clearInterval(simTimer); simTimer = 0; } };
-    try {
-    if (typeof window === "undefined") { publishSceneLoadPercent(100); return; }
-    publishSceneLoadPercent(4);
-    // 没有 Content-Length 或等待响应头时按时间缓慢推进，保证百分比始终有反馈。
-    let simulated = 4;
-    simTimer = window.setInterval(() => {
-      simulated = Math.min(90, simulated + 2.2);
-      publishSceneLoadPercent(simulated);
-    }, 180);
-    let decoded = false;
-    // 服务端/网络偶发挂起时 fetch 永远不返回；用 AbortController 给响应头和流式读取封顶，
-    // 超时后退回普通 Image（同样 1.8s 上限），保证读档 / 切场景永远不会被底图卡死。
-    const controller = new AbortController();
-    const abortTimer = window.setTimeout(() => controller.abort(), 3200);
-    try {
-      const res = await fetch(src, { cache: "force-cache", signal: controller.signal });
-      if (res.ok && res.body) {
-        const total = Number(res.headers.get("content-length") || 0);
-        const reader = res.body.getReader();
-        const chunks: BlobPart[] = [];
-        let received = 0;
-        if (total > 0) stopSim();
-        while (!controller.signal.aborted) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value) {
-            chunks.push(value);
-            received += value.length;
-            if (total > 0) publishSceneLoadPercent(6 + (received / total) * 86);
-            else simulated = Math.min(90, Math.max(simulated, 6 + received / 4096));
-          }
-        }
-        if (controller.signal.aborted) throw new Error("preload aborted");
-        const blob = new Blob(chunks, { type: res.headers.get("content-type") || "image/png" });
-        const objectUrl = URL.createObjectURL(blob);
-        const bitmap = new Image();
-        bitmap.decoding = "async";
-        await new Promise<void>((resolve) => {
-          let settled = false;
-          const done = () => {
-            if (settled) return;
-            settled = true;
-            window.clearTimeout(timer);
-            resolve();
-          };
-          const timer = window.setTimeout(done, 1800);
-          bitmap.onload = done;
-          bitmap.onerror = done;
-          bitmap.src = objectUrl;
-        });
-        if (typeof bitmap.decode === "function") await bitmap.decode().catch(() => {});
-        URL.revokeObjectURL(objectUrl);
-        decoded = true;
-      }
-    } catch {
-      // 流式读取失败 / 超时中止时退回普通 Image 加载（仍走 HTTP 缓存）。
-    } finally {
-      window.clearTimeout(abortTimer);
-    }
-    if (!decoded) {
-      const img = new Image();
-      img.decoding = "async";
-      await new Promise<void>((resolve) => {
-        let settled = false;
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          window.clearTimeout(timer);
-          resolve();
-        };
-        const timer = window.setTimeout(finish, 1800);
-        img.onload = () => {
-          if (typeof img.decode === "function") img.decode().then(finish).catch(finish);
-          else finish();
-        };
-        img.onerror = finish;
-        img.src = src;
+    // 硬兜底：iOS Safari 里 img.decode()、流式 reader.read() 在个别情况下会一直 pending（不 resolve 也不 reject）。
+    // 以前只要其中一步挂住，“正在解码场景画面”的遮罩就永远不消失、sceneSwitching 锁也一直不放，
+    // 表现就是出宿屋 / 出店 / 读档切场卡死。整段预载封顶 4.2s：内部无论哪一步没回来都先放行切场，
+    // 底图继续在后台由浏览器加载（场景 <image href> 走同一份 HTTP 缓存）。
+    let watchdog = 0;
+    const work = (async () => {
+      if (typeof window === "undefined") return;
+      publishSceneLoadPercent(4);
+      // 没有 Content-Length 或等待响应头时按时间缓慢推进，保证百分比始终有反馈。
+      let simulated = 4;
+      simTimer = window.setInterval(() => {
+        simulated = Math.min(90, simulated + 2.2);
+        publishSceneLoadPercent(simulated);
+      }, 180);
+      let decoded = false;
+      // 服务端/网络偶发挂起时 fetch 永远不返回；用 AbortController 给响应头和流式读取封顶，
+      // 超时后退回普通 Image（同样 1.8s 上限），保证读档 / 切场景永远不会被底图卡死。
+      const controller = new AbortController();
+      const abortTimer = window.setTimeout(() => controller.abort(), 3200);
+      // abort 事件本身也参与竞速：个别 Safari 版本 abort 后，已挂起的 reader.read()/fetch 不会马上 reject。
+      const aborted = new Promise<never>((_, reject) => {
+        controller.signal.addEventListener("abort", () => reject(new Error("preload aborted")), { once: true });
       });
-    }
-    stopSim();
-    publishSceneLoadPercent(100);
+      aborted.catch(() => {});
+      try {
+        try {
+          const res = await Promise.race([fetch(src, { cache: "force-cache", signal: controller.signal }), aborted]);
+          if (res.ok && res.body) {
+            const total = Number(res.headers.get("content-length") || 0);
+            const reader = res.body.getReader();
+            const chunks: BlobPart[] = [];
+            let received = 0;
+            if (total > 0) stopSim();
+            while (!controller.signal.aborted) {
+              const { done, value } = await Promise.race([reader.read(), aborted]);
+              if (done) break;
+              if (value) {
+                chunks.push(value);
+                received += value.length;
+                if (total > 0) publishSceneLoadPercent(6 + (received / total) * 86);
+                else simulated = Math.min(90, Math.max(simulated, 6 + received / 4096));
+              }
+            }
+            if (controller.signal.aborted) throw new Error("preload aborted");
+            const blob = new Blob(chunks, { type: res.headers.get("content-type") || "image/png" });
+            const objectUrl = URL.createObjectURL(blob);
+            const bitmap = new Image();
+            bitmap.decoding = "async";
+            await new Promise<void>((resolve) => {
+              let settled = false;
+              const done = () => {
+                if (settled) return;
+                settled = true;
+                window.clearTimeout(timer);
+                resolve();
+              };
+              const timer = window.setTimeout(done, 1800);
+              bitmap.onload = done;
+              bitmap.onerror = done;
+              bitmap.src = objectUrl;
+            });
+            if (typeof bitmap.decode === "function") {
+              // Safari 对未插入文档的大图调用 decode() 可能永远不 settle：最多等 1.2s，超时直接继续。
+              await Promise.race([
+                bitmap.decode().catch(() => {}),
+                new Promise<void>((resolve) => window.setTimeout(resolve, 1200)),
+              ]);
+            }
+            URL.revokeObjectURL(objectUrl);
+            decoded = true;
+          }
+        } catch {
+          // 流式读取失败 / 超时中止时退回普通 Image 加载（仍走 HTTP 缓存）。
+        } finally {
+          window.clearTimeout(abortTimer);
+        }
+        if (!decoded) {
+          const img = new Image();
+          img.decoding = "async";
+          await new Promise<void>((resolve) => {
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              window.clearTimeout(timer);
+              resolve();
+            };
+            const timer = window.setTimeout(finish, 1800);
+            img.onload = () => {
+              if (typeof img.decode === "function") {
+                // decode() 同样限时 0.9s，超时不再等它。
+                img.decode().then(finish).catch(finish);
+                window.setTimeout(finish, 900);
+              } else finish();
+            };
+            img.onerror = finish;
+            img.src = src;
+          });
+        }
+      } catch (error) {
+        // 任意意外（Blob/解码/浏览器限制）都不得让缓存 Promise 变成 rejected，否则之后该场景永远切不过去。
+        console.warn("底图预加载异常，使用兜底流程", src, error);
+      }
+    })();
+    try {
+      await Promise.race([
+        work,
+        new Promise<void>((resolve) => {
+          watchdog = window.setTimeout(() => {
+            console.warn("底图预加载超时，先放行切场", src);
+            resolve();
+          }, 5500);
+        }),
+      ]);
     } catch (error) {
-      // 任意意外（Blob/解码/浏览器限制）都不得让缓存 Promise 变成 rejected，否则之后该场景永远切不过去。
       console.warn("底图预加载异常，使用兜底流程", src, error);
+    } finally {
+      window.clearTimeout(watchdog);
       stopSim();
       publishSceneLoadPercent(100);
     }
@@ -2208,7 +2243,12 @@ function spellEffectFrames(effect: string): string[] {
   return Array.from({ length: clip.frames }, (_, frame) => `/game-assets/kongming/effects/${effect}/${String(frame).padStart(2, "0")}.png`);
 }
 
-/** 一场战斗会用到的全部图片：战场地面 / 地形、遇敌动画帧、敌我立绘（待机·攻击·阵亡）、头像与计策特效帧。 */
+/**
+ * 一场战斗会用到的全部图片：战场地面 / 地形 / 血条 / 目标光标、遇敌动画帧、
+ * 敌我立绘（待机·阵亡·战场精灵 → 头像 → 攻击动作帧）、计策特效帧。
+ * 立绘按「双方先到齐待机 / 阵亡 / 战场精灵，再排攻击帧」的顺序预载：
+ * 慢网下预算耗尽时也不会出现「我方半套立绘、敌方一张都没有、血条背景还没开始下载」。
+ */
 function battleAssetPhases(args: {
   units: BattleUnit[];
   terrainSrc?: string | null;
@@ -2216,26 +2256,35 @@ function battleAssetPhases(args: {
   data: GameData | null;
 }): PreloadPhase[] {
   const { units, terrainSrc, skillNames, data } = args;
-  const stage: string[] = ["/game-assets/kongming/ui/battle_ground.png"];
+  const stage: string[] = [
+    "/game-assets/kongming/ui/battle_ground.png",
+    // 血条与目标光标是 CSS background，不进预载的话要等战斗屏挂载后才发请求。
+    "/game-assets/kongming/ui/hpbar-pink.png",
+    "/game-assets/kongming/ui/hpbar-blue.png",
+    "/game-assets/kongming/ui/Cursor.png",
+  ];
   if (terrainSrc) stage.push(terrainSrc);
   for (let f = 0; f <= 6; f++) stage.push(`/game-assets/kongming/effects/BattleStart/${String(f).padStart(2, "0")}.png`);
-  const sprites: string[] = [];
+  const baseSprites: string[] = [];
+  const attackSprites: string[] = [];
   const faces: string[] = [];
   for (const u of units) {
     const sprite = spriteForModel(u.model);
-    if (sprite) sprites.push(sprite);
+    if (sprite) baseSprites.push(sprite);
     const dead = deathSpriteForModel(u.model);
-    if (dead) sprites.push(dead);
+    if (dead) baseSprites.push(dead);
     for (const f of [0, 1]) {
       const ready = battleReadyFrameForModel(u.model, f);
-      if (ready) sprites.push(ready);
+      if (ready) baseSprites.push(ready);
     }
-    for (const f of attackSequenceForModel(u.model)) {
-      const frame = attackFrameForModel(u.model, f);
-      if (frame) sprites.push(frame);
-    }
+  }
+  for (const u of units) {
     const face = faceForProfile(u.profile);
     if (face) faces.push(face);
+    for (const f of attackSequenceForModel(u.model)) {
+      const frame = attackFrameForModel(u.model, f);
+      if (frame) attackSprites.push(frame);
+    }
   }
   const effects = new Set<string>();
   for (const name of skillNames) {
@@ -2248,8 +2297,9 @@ function battleAssetPhases(args: {
   for (const effect of [...effects].slice(0, 4)) spellFrames.push(...spellEffectFrames(effect));
   return [
     { label: "正在加载战场画面", urls: stage, weight: 3 },
-    { label: "正在加载武将战斗立绘", urls: sprites },
+    { label: "正在加载武将战斗立绘", urls: baseSprites },
     { label: "正在加载武将头像", urls: faces },
+    { label: "正在加载战斗动作帧", urls: attackSprites },
     { label: "正在加载计策特效", urls: spellFrames },
   ];
 }
@@ -2447,6 +2497,36 @@ function FaceImage({ src, name }: { src: string | null; name?: string | null }) 
 }
 
 /**
+ * 战斗待机两帧（朝右行进 0/1 帧）：两帧常驻叠在同一格，按 `frame` 只切显隐。
+ * 以前每 0.5s 改一次 `<img src>`：React 换 src 会让浏览器重新请求并重新着色，
+ * 慢网 / iOS 上两帧互相顶掉请求，立绘迟迟不显示且不停闪回未着色状态。
+ */
+function BattleReadyPair({
+  frames,
+  palette,
+  frame,
+}: {
+  frames: string[];
+  palette: ModelPalette | null;
+  frame: number;
+}) {
+  const active = frames.length > 0 ? ((frame % frames.length) + frames.length) % frames.length : 0;
+  return (
+    <div className={styles.battleReadyPair}>
+      {frames.map((src, i) => (
+        <TintedSprite
+          key={src}
+          className={i === active ? undefined : styles.battleReadyHidden}
+          src={src}
+          palette={palette}
+          alt=""
+        />
+      ))}
+    </div>
+  );
+}
+
+/**
  * 旧版存档可能只记了后置事件完成旗标（例如 11008 袁胤战）而缺前置旗标（11007 纪灵战），
  * `show` 链校验会把后续的袁术战 11009 一并隐藏。对单一 id 的 show 链做向后补齐：
  * 已有后置完成旗标，就补上它依赖的前置完成旗标；不碰 `|` / `&` / `!` 复合条件，避免多放事件。
@@ -2632,6 +2712,18 @@ export default function KongmingGame({
       window.removeEventListener("pointerdown", enable);
     };
   }, []);
+  // 切场安全阀：任何原因（底图/场景资源预载的 Promise 异常挂起等）让「正在加载中」遮罩
+  // 连续 12s 没撤，就强制释放切场锁与输入锁、收起遮罩，绝不允许永久卡在加载画面。
+  useEffect(() => {
+    if (!sceneLoading) return;
+    const timer = window.setTimeout(() => {
+      console.warn("切场超时，强制解除加载遮罩", sceneLoading.name);
+      sceneSwitchingRef.current = false;
+      locked.current = false;
+      setSceneLoading(null);
+    }, 12000);
+    return () => window.clearTimeout(timer);
+  }, [sceneLoading]);
   const dataRef = useRef<GameData | null>(null);
   const savesRef = useRef<Saves>({ 0: null, 1: null, 2: null });
   const [, setSavesRev] = useState(0);
@@ -3688,12 +3780,19 @@ export default function KongmingGame({
       sceneSwitchingRef.current = true;
       try {
         try {
-          await Promise.all([
-            // 底图加载失败也不能吞掉整个切场：仍进入目标场景，由 SVG 兜底底纹先撑住画面。
-            preloadSceneMapImage(mapSrc).catch((error) => {
-              console.warn("场景底图加载失败，使用兜底画面继续切场", mapSrc, error);
+          // 再套一层总超时：底图/场景资源预载内部的任意 Promise 意外挂起（iOS Safari 的
+          // decode()、流式读取等），也不能把 sceneSwitching 锁和加载遮罩永远留在屏幕上。
+          await Promise.race([
+            Promise.all([
+              // 底图加载失败也不能吞掉整个切场：仍进入目标场景，由 SVG 兜底底纹先撑住画面。
+              preloadSceneMapImage(mapSrc).catch((error) => {
+                console.warn("场景底图加载失败，使用兜底画面继续切场", mapSrc, error);
+              }),
+              extraTask.catch(() => {}),
+            ]).catch((error) => {
+              console.warn("场景相关资源预加载失败，继续切场", error);
             }),
-            extraTask,
+            sleep(7500),
           ]);
         } catch (error) {
           console.warn("场景相关资源预加载失败，继续切场", error);
@@ -3707,7 +3806,12 @@ export default function KongmingGame({
     } else if (mapSrc) {
       void extraTask;
       try {
-        await preloadSceneMapImage(mapSrc);
+        await Promise.race([
+          preloadSceneMapImage(mapSrc).catch((error) => {
+            console.warn("场景底图预加载失败，继续切场", mapSrc, error);
+          }),
+          sleep(2500),
+        ]);
       } catch (error) {
         console.warn("场景底图预加载失败，继续切场", mapSrc, error);
       }
@@ -4039,6 +4143,11 @@ export default function KongmingGame({
   }, [mutate]);
 
   const aliveCountsRef = useRef({ players: 0, enemies: 0 });
+  /** 调试：记录战斗循环当前停在哪个阶段，供 `__kmState().battleStage` 排查「回合中途卡死」。 */
+  const battleStageRef = useRef({ stage: "idle", detail: "", since: 0 });
+  const setBattleStage = useCallback((stage: string, detail = "") => {
+    battleStageRef.current = { stage, detail, since: Date.now() };
+  }, []);
 
   const finishBattle = useCallback((result: number) => {
     battleLoopResolve.current?.(result);
@@ -4104,6 +4213,7 @@ export default function KongmingGame({
     battleStarting.current = true;
     try {
     const battleNames = enemyNames.length ? enemyNames : ["兵士", "兵士"];
+    setBattleStage("preload", battleNames.join(","));
     const towerFloor = config?.towerFloor ?? 0;
     const { players, enemies } = makeBattleUnits(battleNames, s.formation, config?.name, !!config?.wild, towerFloor);
     const units = [...players, ...enemies];
@@ -4127,16 +4237,35 @@ export default function KongmingGame({
     ];
     resetBattleLoad();
     let preloadDone = false;
-    const preloadTask = preloadAssetPhases(
-      battleAssetPhases({
-        units,
-        terrainSrc: battleTerrainAsset(battleDef?.terrain),
-        skillNames: battleSkillNames,
-        data: dataRef.current,
-      }),
-      (percent, label) => publishBattleLoad(percent, label),
-      { budgetMs: 5200, perImageMs: 3200, concurrency: 6 },
-    ).then(() => { preloadDone = true; });
+    // 立绘调色板染色也放进预载：进战斗屏前先把敌我待机两帧与战场精灵染好色（写入 tint 缓存），
+    // 这样加载卡收掉后武将直接是着色状态，不会出现「加载动画结束了武将还是黑白未着色」。
+    // 着色失败 / 超时都只是退回原图，不影响进战斗。
+    const tintTask = (async () => {
+      const palettes = dataRef.current?.palettes;
+      if (!palettes) return;
+      const jobs: Promise<unknown>[] = [];
+      for (const u of units) {
+        const palette = palettes.get(u.name) ?? palettes.get(u.profile ?? "") ?? null;
+        if (!palette) continue;
+        for (const src of [battleReadyFrameForModel(u.model, 0), battleReadyFrameForModel(u.model, 1), spriteForModel(u.model)]) {
+          if (src) jobs.push(tintSprite(src, palette));
+        }
+      }
+      await Promise.all(jobs);
+    })().catch(() => undefined);
+    const preloadTask = Promise.all([
+      preloadAssetPhases(
+        battleAssetPhases({
+          units,
+          terrainSrc: battleTerrainAsset(battleDef?.terrain),
+          skillNames: battleSkillNames,
+          data: dataRef.current,
+        }),
+        (percent, label) => publishBattleLoad(percent, label),
+        { budgetMs: 5200, perImageMs: 3200, concurrency: 6 },
+      ),
+      Promise.race([tintTask, sleep(3200)]),
+    ]).then(() => { preloadDone = true; });
     await sleep(1500);
     // 开场过渡期间被读档 / 切场 / 回标题打断：直接放弃这次战斗，不再切换 screen。
     if (!battleStarting.current || snapRef.current.sceneEpoch !== startEpoch || snapRef.current.screen !== "field") {
@@ -4152,7 +4281,8 @@ export default function KongmingGame({
         enemyName: battleNames[0] ?? "敌将",
         enemyCount: battleNames.length,
       });
-      await preloadTask;
+      // 预载总超时兜底：预载流程异常 / 意外挂起时也照常进入战斗，不把玩家留在战斗加载卡上。
+      await Promise.race([preloadTask.catch(() => {}), sleep(9000)]);
       // 预载期间同样可能被读档 / 切场 / 回标题打断。
       if (!battleStarting.current || snapRef.current.sceneEpoch !== startEpoch || snapRef.current.screen !== "field") {
         setBattleLoading(null);
@@ -4182,6 +4312,7 @@ export default function KongmingGame({
     await sleep(500);
     setBattleStartWipe(false);
     battleStarting.current = false;
+    setBattleStage("intro", battleNames[0] ?? "");
 
     for (const name of [...new Set(battleNames)]) {
       mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, log: [`${name} 出现了`] } } : prev);
@@ -4317,6 +4448,7 @@ export default function KongmingGame({
      * 不播胜败结算卡。`failedKeepScene` 的战败还要把阵亡者 HP 置 1（原版 DeadCharacters.Hp = 1）。
      */
     const endForcedBattle = async (result: number) => {
+      setBattleStage("forced", String(result));
       const keepHp = result === 100 && !!extra?.failedKeepScene;
       const partyAfter = snapRef.current.party
         .map((m) => {
@@ -4489,6 +4621,7 @@ export default function KongmingGame({
 
 
     // 原版 BattleStart：打完「××出现了」后跑 Start 脚本；脚本给了 BattleEnd 就直接收场。
+    setBattleStage("startEvent");
     await runConditionEvents("start", -1);
     if (forced !== null) return await endForcedBattle(forced);
 
@@ -4504,6 +4637,7 @@ export default function KongmingGame({
       round;
       allOut = false;
       // 原版 BattleSystem.Executing：Turn++ 后先跑 TurnStart 脚本。
+      setBattleStage("turnStart", `R${round}`);
       await runConditionEvents("turnStart", round);
       if (forced !== null) break;
       const commands = new Map<string, BattleAction>();
@@ -4516,6 +4650,7 @@ export default function KongmingGame({
         for (const current of selectable) {
           if (finished) break;
           updateUnits(units);
+          setBattleStage("select", `${current.name} R${round}`);
           const action = await battlePrompt(current, "command");
           if (action.type === "offensive") {
             // 原版 IsOffensive 为真时 MoveTo 不生效：总攻前后全队都不前移。
@@ -4543,6 +4678,7 @@ export default function KongmingGame({
 
       if (finished) break;
 
+      setBattleStage("execute", `R${round}`);
       // 原版 ExecuteCommands：TurnSpd = 速度 + [-15,16]，统一降序执行。
       const order = units
         .filter((u) => u.hp > 0)
@@ -4553,6 +4689,7 @@ export default function KongmingGame({
         if (finished) break;
         const current = units.find((u) => u.key === acting.key);
         if (!current || current.hp <= 0) continue;
+        setBattleStage(current.side === "player" ? "playerAction" : "enemyAction", `${current.name} R${round}`);
         if (current.side === "player") {
           if (retreatAttempted) continue;
           const action: BattleAction | undefined = allOut ? { type: "attack" } : commands.get(current.key);
@@ -4826,6 +4963,7 @@ export default function KongmingGame({
       }
             // 原版 TurnEnd 在行动结算之后、下一回合之前执行；即使本回合已全灭也要跑
       // （2-神秘将军 就是靠第 1 回合的 TurnEnd 让颜良战强制撤退）。
+      setBattleStage("turnEnd", `R${round}`);
       await runConditionEvents("turnEnd", round);
       if (forced !== null) break;
       if (finished) break;
@@ -4834,6 +4972,7 @@ export default function KongmingGame({
       updateUnits(units);
     }
 
+    setBattleStage("outcome");
     if (forced !== null) return await endForcedBattle(forced);
 
         const win = units.some((u) => u.side === "player" && u.hp > 0) && !units.some((u) => u.side === "enemy" && u.hp > 0);
@@ -5007,6 +5146,7 @@ export default function KongmingGame({
       // 战斗流程中途任何异常都不能把输入锁 / 开战锁 / 等待中的结算 Promise 永久挂起，
       // 否则后续移动、触发事件与新战斗会全部失灵，表现就是“触发战斗后卡死”。
       console.error("战斗流程异常，已恢复行军画面", error);
+      setBattleStage("error", String(error).slice(0, 160));
       battleStarting.current = false;
       battleResolve.current = null;
       battleEndResolve.current = null;
@@ -5030,7 +5170,7 @@ export default function KongmingGame({
       setBattleStartWipe(false);
       setBattleLoading(null);
     }
-  }, [addExp, adviserMaxMpOf, arrangeStoryParty, autoEquip, battlePrompt, consumeInventory, finishBattle, giveItemToParty, loadScene, makeBattleUnits, memberSkillsAtLevel, mutate, recalcHp, toast]);
+  }, [addExp, adviserMaxMpOf, arrangeStoryParty, autoEquip, battlePrompt, consumeInventory, finishBattle, giveItemToParty, loadScene, makeBattleUnits, memberSkillsAtLevel, mutate, recalcHp, setBattleStage, toast]);
 
   /**
    * 原版 TeamMove.CheckMeetEnemy：每走一格 MeetStep++；超过 30 格后按
@@ -5248,12 +5388,23 @@ export default function KongmingGame({
             }))
           : [],
         boat: (s as { boat?: unknown }).boat ?? null,
+        battleStage: { ...battleStageRef.current, ageMs: battleStageRef.current.since ? Date.now() - battleStageRef.current.since : 0 },
         battle: s.battle ? {
           round: s.battle.round,
           dialog: s.battle.dialog ?? null,
           outcome: s.battle.outcome?.kind ?? null,
           drops: s.battle.outcome?.drops ?? [],
-          units: s.battle.units.map((u) => ({ side: u.side, name: u.name, star: u.star, hp: u.hp, maxHp: u.maxHp, str: u.str, atk: u.atk, def: u.def })),
+          // 排查「回合中途卡死」用：把等待输入 / 菜单 / 演出状态一起导出。
+          pending: s.battle.pending ?? null,
+          menu: s.battle.menu,
+          cursor: s.battle.cursor,
+          skill: s.battle.skill ?? null,
+          item: s.battle.item ?? null,
+          allTargets: !!s.battle.allTargets,
+          intro: !!s.battle.intro,
+          fx: s.battle.fx ? { actor: s.battle.fx.actor ?? null, target: s.battle.fx.target ?? null, hurt: !!s.battle.fx.hurt, frame: s.battle.fx.frame ?? null, spell: s.battle.fx.spell ? `${s.battle.fx.spell.effect}#${s.battle.fx.spell.frame}` : null } : null,
+          enemyFormation: s.battle.enemyFormation ?? null,
+          units: s.battle.units.map((u) => ({ key: u.key, side: u.side, name: u.name, star: u.star, hp: u.hp, maxHp: u.maxHp, str: u.str, atk: u.atk, def: u.def, step: !!u.step })),
           log: s.battle.log.slice(0, 8),
         } : null,
         events: (scene?.events ?? [])
@@ -6420,7 +6571,11 @@ const openShop = useCallback(async () => {
       setSceneLoading({ name: scene.name, heroName: picked.name, profile: picked.profile, model: picked.model });
       sceneSwitchingRef.current = true;
       try {
-        await Promise.all([preloadSceneMapImage(loadMapSrc), loadExtraTask]);
+        // 总超时兜底：底图预载里任意 Promise 意外挂起也不能让读档卡在加载遮罩上。
+        await Promise.race([
+          Promise.all([preloadSceneMapImage(loadMapSrc), loadExtraTask]).catch(() => {}),
+          sleep(7500),
+        ]);
         await waitSceneLoadingAtLeast(loadingStartedAt);
       } finally {
         sceneSwitchingRef.current = false;
@@ -6428,7 +6583,7 @@ const openShop = useCallback(async () => {
       }
     } else if (loadMapSrc) {
       void loadExtraTask;
-      await preloadSceneMapImage(loadMapSrc);
+      await Promise.race([preloadSceneMapImage(loadMapSrc).catch(() => {}), sleep(2500)]);
     }
     try {
     save = {
@@ -8584,6 +8739,30 @@ const useSkillInfo = useCallback((name: string) => {
     return () => window.clearInterval(timer);
   }, [snap.screen, snap.battle?.outcome]);
 
+  // 战斗开场安全阀：正常情况下「××出现了」逐条播完 ≤ 3 秒就进入指令选择。
+  // 若进入战斗屏后开场文字停在第一条超过 8 秒（流程异常 / 定时器被挂起等），强制收掉开场文字；
+  // 此时若没有任何待选指令 / 剧情对白，补发一次我方首位存活武将的指令提示，保证战斗一定可继续操作。
+  useEffect(() => {
+    if (snap.screen !== "battle" || !snap.battle?.intro || snap.battle.outcome) return;
+    const timer = window.setTimeout(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const cur = snapRef.current;
+      if (cur.screen !== "battle" || !cur.battle || !cur.battle.intro || cur.battle.outcome) return;
+      console.warn("战斗开场超时，强制收掉开场文字");
+      mutate((prev) => (prev.battle ? { ...prev, battle: { ...prev.battle, intro: false } } : prev));
+      setBattleStage("introTimeout", "");
+      const waiting = cur.battle.pending || cur.battle.dialog || battleResolve.current || battleLineResolve.current;
+      if (!waiting) {
+        const first = cur.battle.units.find((u) => u.side === "player" && u.hp > 0);
+        if (first) {
+          locked.current = true;
+          void battlePrompt(first, "command");
+        }
+      }
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [snap.screen, snap.battle?.intro, snap.battle?.outcome, battlePrompt, mutate, setBattleStage]);
+
   // 弹窗 / 商店 / 战斗列表的光标移动后，把当前项滚进最近的可滚动容器。
   const cursorSignature = [
     snap.panel?.kind,
@@ -9418,10 +9597,10 @@ const useSkillInfo = useCallback((name: string) => {
             {battle.units.filter((u) => u.side === "player").slice(0, 5).map((u, i) => {
               const sprite = spriteForModel(u.model);
               const deadSprite = u.hp <= 0 ? deathSpriteForModel(u.model) : null;
-              const readyFrame =
+              const readyFrames =
                 !battle.outcome && u.hp > 0
-                  ? battleReadyFrameForModel(u.model, battleAnimFrame)
-                  : null;
+                  ? [0, 1].map((f) => battleReadyFrameForModel(u.model, f)).filter((src): src is string => Boolean(src))
+                  : [];
               const attackFrame =
                 battle.fx?.actor === u.key && battle.fx.frame !== null
                   ? attackFrameForModel(u.model, battle.fx.frame)
@@ -9460,8 +9639,8 @@ const useSkillInfo = useCallback((name: string) => {
                     <TintedSprite className={styles.battleFrameTall} src={deadSprite} palette={palette} alt="" />
                   ) : attackFrame ? (
                     <TintedSprite className={styles.battleFrameTall} src={attackFrame} palette={palette} alt="" />
-                  ) : readyFrame ? (
-                    <TintedSprite className={styles.battleReadySprite} src={readyFrame} palette={palette} alt="" />
+                  ) : readyFrames.length > 0 ? (
+                    <BattleReadyPair frames={readyFrames} palette={palette} frame={battleAnimFrame} />
                   ) : sprite ? (
                     <TintedSprite src={sprite} palette={palette} />
                   ) : (
@@ -9477,10 +9656,10 @@ const useSkillInfo = useCallback((name: string) => {
               const lit = (battle.menu === "attack" || battle.menu === "target") && idx === battle.cursor;
               const sprite = spriteForModel(u.model);
               const deadSprite = u.hp <= 0 ? deathSpriteForModel(u.model) : null;
-              const readyFrame =
+              const readyFrames =
                 !battle.outcome && u.hp > 0
-                  ? battleReadyFrameForModel(u.model, battleAnimFrame)
-                  : null;
+                  ? [0, 1].map((f) => battleReadyFrameForModel(u.model, f)).filter((src): src is string => Boolean(src))
+                  : [];
               const attackFrame =
                 battle.fx?.actor === u.key && battle.fx.frame !== null
                   ? attackFrameForModel(u.model, battle.fx.frame)
@@ -9507,8 +9686,8 @@ const useSkillInfo = useCallback((name: string) => {
                       <TintedSprite className={styles.battleFrameTall} src={deadSprite} palette={palette} alt="" />
                     ) : attackFrame ? (
                       <TintedSprite className={styles.battleFrameTall} src={attackFrame} palette={palette} alt="" />
-                    ) : readyFrame ? (
-                      <TintedSprite className={styles.battleReadySprite} src={readyFrame} palette={palette} alt="" />
+                    ) : readyFrames.length > 0 ? (
+                      <BattleReadyPair frames={readyFrames} palette={palette} frame={battleAnimFrame} />
                     ) : sprite ? (
                       <TintedSprite src={sprite} palette={palette} />
                     ) : (

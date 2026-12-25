@@ -1383,6 +1383,28 @@
   max-height: none !important;
 }
 
+/* 待机两帧常驻叠放、只切显隐：以前每 0.5s 直接换 <img src>，会重新请求 + 重新着色，
+   慢网下两帧互相顶掉请求，立绘一直出不来、还不停闪回未着色。 */
+.battleReadyPair {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 38%;
+  aspect-ratio: 1 / 1;
+}
+.battleReadyPair > * {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  object-fit: contain;
+}
+.battleReadyHidden {
+  visibility: hidden;
+}
+
 /* 攻击帧 / DeadSprite 为 64×64，原版 PPU=32，按两倍宽度并底对齐。 */
 .battleFrameTall {
   width: 76% !important;
