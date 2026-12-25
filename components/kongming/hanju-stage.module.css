@@ -73,29 +73,27 @@
   overflow: hidden;
   cursor: grab;
   background:
-    radial-gradient(90% 70% at 36% 28%, rgba(44, 92, 76, 0.45), transparent 62%),
-    radial-gradient(80% 70% at 70% 74%, rgba(32, 68, 86, 0.42), transparent 60%),
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.018) 0 1px, transparent 1px 46px),
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.018) 0 1px, transparent 1px 46px),
-    linear-gradient(160deg, #17251f 0%, #121c19 46%, #0d1516 100%);
+    radial-gradient(90% 70% at 36% 28%, rgba(74, 120, 78, 0.4), transparent 62%),
+    linear-gradient(160deg, #1a2a21 0%, #14201b 46%, #0f1816 100%);
 }
 .viewport.dragging { cursor: grabbing; }
+/* 派遣选目标期间锁定舆图平移：不显示抓手，城池仍可点 */
+.viewport.locked { cursor: default; }
+.viewport.locked.dragging { cursor: default; }
+.viewport.locked .city { cursor: pointer; }
 .world {
   position: absolute;
   left: 0; top: 0;
   transform-origin: 0 0;
   will-change: transform;
 }
-.roads { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
-.road { fill: none; stroke: rgba(214, 190, 136, 0.42); stroke-width: 7; stroke-linecap: round; stroke-dasharray: 2 16; }
-.roadBase { fill: none; stroke: rgba(20, 16, 10, 0.55); stroke-width: 12; stroke-linecap: round; }
-.routePreview { fill: none; stroke: #8eead6; stroke-width: 8; stroke-linecap: round; stroke-dasharray: 20 14; opacity: 0.9; animation: routeDash 0.9s linear infinite; }
-@keyframes routeDash { to { stroke-dashoffset: -34; } }
-.river { fill: none; stroke: rgba(84, 168, 196, 0.32); stroke-width: 26; stroke-linecap: round; }
-.riverThin { fill: none; stroke: rgba(124, 200, 222, 0.2); stroke-width: 8; stroke-linecap: round; }
-.hill { fill: rgba(20, 44, 36, 0.7); stroke: rgba(140, 190, 150, 0.18); stroke-width: 3; }
-.tree { fill: rgba(24, 62, 44, 0.75); }
-.worldLabel { fill: rgba(214, 196, 150, 0.3); font-size: 46px; letter-spacing: 0.3em; font-weight: 600; }
+/* 原版野外图块拼成的底图（草地/河流/森林/山岩/沙路/木桥） */
+.worldBg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; z-index: 0; pointer-events: none; user-select: none; -webkit-user-drag: none; }
+.roads { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; overflow: visible; }
+.routePreviewBase { fill: none; stroke: rgba(18, 30, 22, 0.85); stroke-width: 16; stroke-linecap: round; stroke-linejoin: round; }
+.routePreview { fill: none; stroke: #ffe58a; stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 22 16; opacity: 1; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65)); animation: routeDash 0.9s linear infinite; }
+@keyframes routeDash { to { stroke-dashoffset: -38; } }
+.worldLabel { fill: rgba(255, 247, 214, 0.62); paint-order: stroke; stroke: rgba(42, 56, 30, 0.6); stroke-width: 7; font-size: 46px; letter-spacing: 0.3em; font-weight: 700; }
 
 /* ---------- 城池节点 ---------- */
 .city {
@@ -164,6 +162,9 @@
 .marchBody { position: relative; display: flex; align-items: flex-end; gap: 1px; }
 .marchSprite { width: 34px; height: 34px; image-rendering: pixelated; display: block; }
 .marchFlip .marchSprite { transform: scaleX(-1); }
+/* 常规剧情行走条带：8 帧 × 64px 横排（50px 一格），按行进方向切帧 */
+.marchWalk { position: relative; display: block; width: 50px; height: 50px; overflow: hidden; flex: 0 0 auto; }
+.marchWalkImg { display: block; width: 400px; height: 50px; max-width: none; image-rendering: pixelated; transform: translateX(calc(var(--f, 0) * -50px)); pointer-events: none; }
 .marchFace { width: 30px; height: 30px; border-radius: 5px; border: 2px solid var(--fc, #888); overflow: hidden; background: #0e1514; display: block; }
 .marchFace img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .marchFlag { position: absolute; top: -12px; left: 50%; transform: translateX(-50%); width: 0; height: 0; border-left: 7px solid transparent; border-right: 7px solid transparent; border-top: 11px solid var(--fc, #888); filter: drop-shadow(0 1px 1px #000); }
@@ -183,19 +184,19 @@
   width: clamp(128px, 15.5cqw, 210px);
   aspect-ratio: 2000 / 1660;
   border-radius: 6px;
-  border: 1px solid rgba(190, 161, 101, 0.6);
-  background: linear-gradient(160deg, rgba(16, 32, 28, 0.9), rgba(6, 10, 12, 0.94));
+  border: 1px solid rgba(190, 161, 101, 0.66);
+  background: #1c2a20 url("/game-assets/kongming/hanju/hanju-world.png") center / cover no-repeat;
   box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.6);
   overflow: hidden;
   cursor: pointer;
   touch-action: none;
 }
 .minimap svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.miniRoad { stroke: rgba(214, 190, 136, 0.35); stroke-width: 3; fill: none; }
-.miniDot { stroke: rgba(0, 0, 0, 0.75); stroke-width: 1.5; }
-.miniDotFocus { stroke: #ffe08a; stroke-width: 3; }
-.miniView { fill: rgba(142, 234, 214, 0.1); stroke: #9ff3df; stroke-width: 3; }
-.miniCap { position: absolute; top: 2px; left: 4px; font-size: 9.5px; color: rgba(255, 230, 173, 0.75); letter-spacing: 0.06em; pointer-events: none; }
+.miniRoad { stroke: rgba(255, 242, 196, 0.78); stroke-width: 24; fill: none; }
+.miniDot { stroke: rgba(8, 12, 8, 0.92); stroke-width: 10; }
+.miniDotFocus { stroke: #fff8d6; stroke-width: 12; }
+.miniView { fill: rgba(255, 255, 255, 0.14); stroke: rgba(255, 248, 214, 0.95); stroke-width: 20; }
+.miniCap { position: absolute; top: 2px; left: 4px; font-size: 9.5px; color: #fff4d0; letter-spacing: 0.06em; pointer-events: none; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85); }
 .miniInfo {
   width: clamp(120px, 12.5cqw, 178px);
   padding: 0.32em 0.5em 0.36em;
@@ -392,14 +393,17 @@
 .sideFoe .battleUnit { flex-direction: row-reverse; }
 .battleUnit.unitGeneral { border-color: rgba(255, 214, 130, 0.62); background: linear-gradient(180deg, rgba(34, 40, 28, 0.9), rgba(10, 16, 14, 0.88)); }
 .battleUnit.unitSoldier { max-width: 240px; opacity: 0.94; }
-.battleUnit.unitDead { opacity: 0.32; filter: grayscale(1); }
+.battleUnit.unitDead { opacity: 0.55; }
 .battleUnit.unitActor { transform: translateX(14px); border-color: #ffe08a; box-shadow: 0 0 0.9em rgba(255, 214, 120, 0.45); }
 .sideFoe .battleUnit.unitActor { transform: translateX(-14px); }
 .battleUnit.unitHit { animation: unitHit 0.34s ease-out; border-color: #ff8e70; }
 @keyframes unitHit { 0% { transform: translateX(0); background: rgba(140, 40, 30, 0.85); } 30% { transform: translateX(-7px); } 60% { transform: translateX(6px); } 100% { transform: translateX(0); } }
-.unitFace { width: clamp(30px, 3.2cqw, 44px); height: clamp(30px, 3.2cqw, 44px); border-radius: 5px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.24); flex: 0 0 auto; background: #101817; display: grid; place-items: center; }
+.unitFace { width: clamp(30px, 3.2cqw, 44px); height: clamp(30px, 3.2cqw, 44px); border-radius: 5px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.24); flex: 0 0 auto; background: radial-gradient(circle at 50% 62%, #2b3933 0%, #101817 80%); display: grid; place-items: center; }
 .unitFace img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.unitFace.unitFaceSoldier { background: radial-gradient(circle at 50% 35%, #4b5c58, #1a2422); color: #ffe9b4; font-size: clamp(12px, 1.2cqw, 16px); }
+/* 原版战斗 Sprite（32×32 战斗帧 / 64×64 阵亡帧），着色后像素放大，敌侧镜像 */
+.unitFace .unitSpriteImg { width: 100%; height: 100%; object-fit: contain; display: block; image-rendering: pixelated; pointer-events: none; transform-origin: center; }
+.unitFace .unitSpriteFlip { transform: scaleX(-1); }
+.unitFace.unitFaceSoldier { background: radial-gradient(circle at 50% 62%, #33413c 0%, #16201d 82%); color: #ffe9b4; font-size: clamp(12px, 1.2cqw, 16px); }
 .unitInfo { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.1em; }
 .sideFoe .unitInfo { align-items: flex-end; }
 .unitName { display: flex; align-items: baseline; gap: 0.35em; font-size: clamp(11px, 1.02cqw, 13.5px); color: #fff2d2; white-space: nowrap; }
@@ -623,6 +627,8 @@
   .cityHere { font-size: 9px; bottom: -1em; }
 
   .marchSprite { width: 30px; height: 30px; }
+  .marchWalk { width: 40px; height: 40px; }
+  .marchWalkImg { width: 320px; height: 40px; transform: translateX(calc(var(--f, 0) * -40px)); }
   .marchName { font-size: 10px; }
 
   .miniWrap { left: 0.4em; bottom: 0.45em; gap: 0.3em; }

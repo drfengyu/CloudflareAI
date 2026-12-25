@@ -9,7 +9,15 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { faceForProfile, spriteForModel, type GameData, type ModelPalette } from "@/lib/kongming/data";
+import {
+  battleReadyFrameForModel,
+  deathSpriteForModel,
+  faceForProfile,
+  spriteForModel,
+  walkStripForModel,
+  type GameData,
+  type ModelPalette,
+} from "@/lib/kongming/data";
 import { TintedSprite } from "./tinted-sprite";
 import * as HJ from "@/lib/kongming/hanju";
 import s from "./hanju-stage.module.css";
@@ -53,15 +61,64 @@ function factionColor(faction: string | null | undefined): string {
 interface Look {
   face: string | null;
   sprite: string | null;
+  /** 原版角色模型号（行走条带 / 战斗帧 / 死亡帧都按它取）。 */
+  model: string | null;
+  /** 原版行走条带：8 帧 × 64px（下/上/左/右 各两帧，方向顺序与常规剧情行走一致）。 */
+  walkStrip: string | null;
+  /** 原版战斗待机两帧（朝右，敌方镜像）。 */
+  battleReady: string[];
+  deadSprite: string | null;
   palette: ModelPalette | null;
 }
 
+/** 模型 07（夫人/马云鹭）原版没有导出任何单位贴图，回退到头像。 */
+const MODELS_WITHOUT_UNIT_ART = new Set(["07"]);
+
 function buildLook(data: GameData, name: string): Look {
   const ch = data.characters.get(name);
+  const rawModel = ch?.modelTexture ?? null;
+  const model = rawModel && !MODELS_WITHOUT_UNIT_ART.has(rawModel) ? rawModel : null;
   const face = ch?.profile ? faceForProfile(ch.profile) : null;
-  const sprite = spriteForModel(ch?.modelTexture);
+  const sprite = spriteForModel(model);
   const palette = data.palettes.get(name) ?? data.palettes.get(ch?.profile ?? "") ?? null;
-  return { face, sprite, palette };
+  const walkStrip = model ? walkStripForModel(model) : null;
+  const battleReady = model ? [0, 1].map((f) => battleReadyFrameForModel(model, f)).filter((src): src is string => Boolean(src)) : [];
+  const deadSprite = model ? deathSpriteForModel(model) : null;
+  return { face, sprite, model, walkStrip, battleReady, deadSprite, palette };
+}
+
+/** 与常规剧情行走 `dirVectorBetween` + `frameForDir` 完全一致：横向优先，帧序 2/3 下、0/1 上、4/5 左、6/7 右。 */
+function walkFrameForAngle(angle: number, phase: number): number {
+  const dx = Math.cos(angle);
+  const dy = Math.sin(angle);
+  let base = 0;
+  if (Math.abs(dx) >= Math.abs(dy)) base = dx < 0 ? 4 : 6;
+  else base = dy > 0 ? 2 : 0;
+  return base + (((phase % 2) + 2) % 2);
+}
+
+/** 战斗杂兵沿用原版「兵士」模型（52）：两帧待机 + 死亡帧。 */
+const SOLDIER_MODEL = "52";
+const SOLDIER_READY = [0, 1].map((f) => battleReadyFrameForModel(SOLDIER_MODEL, f)).filter((src): src is string => Boolean(src));
+const SOLDIER_DEAD = deathSpriteForModel(SOLDIER_MODEL);
+
+function hexToRgb01(hex: string): [number, number, number] {
+  const h = hex.replace("#", "");
+  const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
+  const n = parseInt(full, 16);
+  if (Number.isNaN(n)) return [1, 1, 1];
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+/** 用势力色替换原版调色板的黑色通道（白→first、黑→second），给杂兵/无专属调色板的武将着色。 */
+function paletteWithSecond(base: ModelPalette | null | undefined, secondHex: string): ModelPalette {
+  const [r, g, b] = hexToRgb01(secondHex);
+  return {
+    first: base?.first?.length ? [...base.first] : [1, 1, 1, 1],
+    second: [r, g, b, 1],
+    use3: false,
+    three: [0, 0, 0, 0],
+  };
 }
 
 function fmtClock(ms: number): string {
@@ -71,27 +128,7 @@ function fmtClock(ms: number): string {
   return `${m}:${String(sec).padStart(2, "0")}`;
 }
 
-/** 舆图装饰（固定伪随机，保证每次渲染一致）。 */
-const HILLS: { x: number; y: number; w: number; h: number }[] = (() => {
-  const out: { x: number; y: number; w: number; h: number }[] = [];
-  let seed = 20261225;
-  const rnd = () => {
-    seed = (seed * 1664525 + 1013904223) % 4294967296;
-    return seed / 4294967296;
-  };
-  const avoid = HJ.HANJU_CITIES.map((c) => ({ x: c.x, y: c.y }));
-  let guard = 0;
-  while (out.length < 22 && guard++ < 400) {
-    const x = 140 + rnd() * (WORLD_W - 280);
-    const y = 120 + rnd() * (WORLD_H - 240);
-    if (avoid.some((c) => Math.hypot(c.x - x, c.y - y) < 250)) continue;
-    out.push({ x, y, w: 90 + rnd() * 90, h: 46 + rnd() * 40 });
-  }
-  return out;
-})();
-
-const RIVER_PATH = `M -40 380 C 300 480 520 470 700 620 C 880 770 1120 760 1320 860 C 1520 960 1760 980 2060 1120`;
-const RIVER2 = `M 980 -40 C 1060 300 960 520 1140 760 C 1260 920 1300 1200 1420 1700`;
+/* 舆图底图：`public/game-assets/kongming/hanju/hanju-world.png`（原版野外草地/水/森林/沙路图块拼成）。 */
 
 /* -------------------------------------------------------------------------- */
 
@@ -313,6 +350,8 @@ export function HanjuStage(props: HanjuStageProps) {
   }, []);
   const onViewPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    // 派遣选目标期间锁定舆图：不能拖动平移（避免误拖导致点不到目标城）；小地图仍可定位
+    if (dispatchGenRef.current) return;
     dragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, cx: camRef.current.x, cy: camRef.current.y, moved: false };
   };
 
@@ -471,6 +510,8 @@ export function HanjuStage(props: HanjuStageProps) {
         return;
       }
       if (cur.status !== "playing") return;
+      // 派遣选目标时同样禁用键盘平移（WASD/方向键），防止选城时视野滑动
+      if (dispatchGenRef.current) return;
       const step = 130 / scaleRef.current;
       let dx = 0;
       let dy = 0;
@@ -548,38 +589,26 @@ export function HanjuStage(props: HanjuStageProps) {
       {/* ================= 舆图视口 ================= */}
       <div
         ref={viewRef}
-        className={`${s.viewport}${dragging ? ` ${s.dragging}` : ""}`}
+        className={`${s.viewport}${dragging ? ` ${s.dragging}` : ""}${dispatchGen && !overlayActive ? ` ${s.locked}` : ""}`}
         onPointerDown={onViewPointerDown}
       >
         <div className={s.world} style={worldStyle}>
+          <img className={s.worldBg} src="/game-assets/kongming/hanju/hanju-world.png" alt="" draggable={false} />
           <svg className={s.roads} width={WORLD_W} height={WORLD_H} viewBox={`0 0 ${WORLD_W} ${WORLD_H}`}>
-            <path className={s.river} d={RIVER_PATH} />
-            <path className={s.riverThin} d={RIVER2} />
-            {HILLS.map((h, i) => (
-              <g key={i}>
-                <path className={s.hill} d={`M ${h.x - h.w / 2} ${h.y} L ${h.x} ${h.y - h.h} L ${h.x + h.w / 2} ${h.y} Z`} />
-                <path className={s.hill} d={`M ${h.x - h.w * 0.1} ${h.y} L ${h.x + h.w * 0.32} ${h.y - h.h * 0.72} L ${h.x + h.w * 0.76} ${h.y} Z`} />
-              </g>
-            ))}
             <text className={s.worldLabel} x={WORLD_W / 2 - 210} y={WORLD_H - 150}>
               荆 襄 九 城
             </text>
-            {HJ.HANJU_ROADS.map(([a, b]) => {
-              const ca = HJ.HANJU_CITY_BY_ID[a];
-              const cb = HJ.HANJU_CITY_BY_ID[b];
-              if (!ca || !cb) return null;
-              return (
-                <g key={`${a}-${b}`}>
-                  <line className={s.roadBase} x1={ca.x} y1={ca.y} x2={cb.x} y2={cb.y} />
-                  <line className={s.road} x1={ca.x} y1={ca.y} x2={cb.x} y2={cb.y} />
-                </g>
-              );
-            })}
             {previewPath && previewPath.length > 1 && (
-              <polyline
-                className={s.routePreview}
-                points={previewPath.map((id) => `${HJ.HANJU_CITY_BY_ID[id].x},${HJ.HANJU_CITY_BY_ID[id].y}`).join(" ")}
-              />
+              <>
+                <polyline
+                  className={s.routePreviewBase}
+                  points={previewPath.map((id) => `${HJ.HANJU_CITY_BY_ID[id].x},${HJ.HANJU_CITY_BY_ID[id].y}`).join(" ")}
+                />
+                <polyline
+                  className={s.routePreview}
+                  points={previewPath.map((id) => `${HJ.HANJU_CITY_BY_ID[id].x},${HJ.HANJU_CITY_BY_ID[id].y}`).join(" ")}
+                />
+              </>
             )}
           </svg>
 
@@ -655,14 +684,29 @@ export function HanjuStage(props: HanjuStageProps) {
             const look = buildLook(data, g.name);
             const color = factionColor(m.faction);
             const pct = Math.max(0, Math.min(100, (g.hp / Math.max(1, g.maxHp)) * 100));
-            const flip = Math.cos(pos.angle) < 0;
+            // 常规剧情行走条带：按行进方向选帧（横向优先，与 dirVectorBetween/frameForDir 同序），两帧交替
+            const walkFrame = look.walkStrip ? walkFrameForAngle(pos.angle, Math.floor(performance.now() / 120)) : 0;
+            const flip = !look.walkStrip && Math.cos(pos.angle) < 0;
+            const walkStyle = { ["--f" as string]: walkFrame } as CSSProperties;
             const style: CSSProperties = { left: pos.x, top: pos.y, ["--fc" as string]: color } as CSSProperties;
             const mine = m.faction === HJ.HANJU_PLAYER;
             return (
-              <div key={m.id} className={`${s.march}${mine ? ` ${s.marchMine}` : ""}${flip ? ` ${s.marchFlip}` : ""}`} style={style} data-march={m.id} data-mine={mine ? "1" : "0"} title={`${g.name} → ${def?.name ?? ""}`}>
+              <div
+                key={m.id}
+                className={`${s.march}${mine ? ` ${s.marchMine}` : ""}${flip ? ` ${s.marchFlip}` : ""}`}
+                style={style}
+                data-march={m.id}
+                data-mine={mine ? "1" : "0"}
+                data-frame={look.walkStrip ? walkFrame : undefined}
+                title={`${g.name} → ${def?.name ?? ""}`}
+              >
                 <span className={s.marchFlag} />
                 <div className={s.marchBody}>
-                  {look.sprite ? (
+                  {look.walkStrip ? (
+                    <span className={s.marchWalk} style={walkStyle}>
+                      <TintedSprite src={look.walkStrip} palette={look.palette} className={s.marchWalkImg} alt="" />
+                    </span>
+                  ) : look.sprite ? (
                     <TintedSprite src={look.sprite} palette={look.palette} className={s.marchSprite} alt="" />
                   ) : look.face ? (
                     <span className={s.marchFace}>
@@ -1216,6 +1260,8 @@ function BattleOverlay({
   onFinish: () => void;
 }) {
   const [anim, setAnim] = useState<{ events: HJ.HanjuBattleEvent[]; idx: number; base: Record<string, number> } | null>(null);
+  /** 原版战斗待机两帧：每 500ms 切一次（阵亡后停用）。 */
+  const [animFrame, setAnimFrame] = useState(0);
   const battleRef = useRef(battle);
   battleRef.current = battle;
   const animRef = useRef(anim);
@@ -1224,6 +1270,12 @@ function BattleOverlay({
   onUpdateRef.current = onUpdate;
   const onFinishRef = useRef(onFinish);
   onFinishRef.current = onFinish;
+
+  useEffect(() => {
+    if (battle.result) return;
+    const t = window.setInterval(() => setAnimFrame((f) => (f + 1) % 2), 500);
+    return () => window.clearInterval(t);
+  }, [battle.result]);
 
   // 逐条演出 lastEvents
   useEffect(() => {
@@ -1313,14 +1365,42 @@ function BattleOverlay({
     const isTarget = !!curEv && curEv.target === u.key;
     const showNum = isTarget && curEv;
     const look = u.kind === "general" ? buildLook(data, u.name) : null;
+    // 战斗 Sprite + 着色：主将用角色模型战斗帧（朝右，敌侧镜像）+ 角色调色板；杂兵用兵士模型 + 兵士调色板，黑色通道换成本方势力色
+    const sideFlag = u.side === "att" ? battle.attackerFaction : battle.defenderFaction;
+    const factionHex = factionColor(sideFlag);
+    const palette: ModelPalette =
+      u.kind === "general" && look?.palette
+        ? look.palette
+        : u.kind === "soldier"
+          ? paletteWithSecond(data.palettes.get("兵士") ?? null, factionHex)
+          : paletteWithSecond(null, factionHex);
+    const readyFrames = u.kind === "general" ? look?.battleReady ?? [] : SOLDIER_READY;
+    const deadArt = u.kind === "general" ? look?.deadSprite ?? null : SOLDIER_DEAD;
+    const fieldArt = u.kind === "general" ? look?.sprite ?? null : spriteForModel(SOLDIER_MODEL);
+    const readySrc = readyFrames.length ? readyFrames[animFrame % readyFrames.length] : null;
+    const spriteSrc = (dead ? deadArt : null) ?? readySrc ?? fieldArt;
+    const spriteKind = dead && deadArt ? "dead" : readySrc ? "ready" : fieldArt ? "field" : "face";
     return (
       <div
         key={`${u.key}-${isTarget && curEv ? anim?.idx ?? 0 : "s"}`}
         className={`${s.battleUnit}${u.kind === "general" ? ` ${s.unitGeneral}` : ` ${s.unitSoldier}`}${dead ? ` ${s.unitDead}` : ""}${isActor ? ` ${s.unitActor}` : ""}${isTarget ? ` ${s.unitHit}` : ""}`}
         data-unit={u.key}
       >
-        <span className={`${s.unitFace}${u.kind === "soldier" ? ` ${s.unitFaceSoldier}` : ""}`}>
-          {u.kind === "general" && look?.face ? <img src={look.face} alt={u.name} draggable={false} /> : u.kind === "general" ? u.name.slice(0, 1) : "兵"}
+        <span className={`${s.unitFace}${u.kind === "soldier" ? ` ${s.unitFaceSoldier}` : ""}`} data-sprite={spriteKind} data-side={side} data-frame={animFrame}>
+          {spriteSrc ? (
+            <TintedSprite
+              src={spriteSrc}
+              palette={palette}
+              className={`${s.unitSpriteImg}${side === "foe" && !dead ? ` ${s.unitSpriteFlip}` : ""}`}
+              alt={u.kind === "general" ? u.name : "杂兵"}
+            />
+          ) : u.kind === "general" && look?.face ? (
+            <img src={look.face} alt={u.name} draggable={false} />
+          ) : u.kind === "general" ? (
+            u.name.slice(0, 1)
+          ) : (
+            "兵"
+          )}
         </span>
         <div className={s.unitInfo}>
           <div className={s.unitName}>

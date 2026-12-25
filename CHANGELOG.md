@@ -1,3 +1,15 @@
+## [0.108.74] - 2026-12-25
+
+### 打磨「半熟英雄」舆图场景版：AI 更积极与空城刷将、跨城路线直达；原版野外舆图、派遣锁平移、行走朝向与战斗 Sprite 着色
+
+- **敌方 AI 不再保守**：`HANJU_AI_COOLDOWN` 8000 → 11000（每轮思考在冷却基础上再随机 0–6 秒，即约 11–17 秒），开局各城 AI 首次出兵错开到 9–21.6 秒；出兵率按城中待命武将数取 28% / 52% / 78%，并随已占城数递减（每多占一城 ×约 0.68、冷却再 +2.2 秒），避免一家在两个月内滚雪球统一；资源不足（杂兵打光且残兵）时不出战，单独守将 40% 留守，有副将的城才会出兵；目标评分按「守军越少 / 城防越低 / 路程越近」择优，对玩家城 +60 权重——玩家城留守 2–3 将时 AI 先去互攻其他势力，玩家抽空守将或城防空虚时才会被盯上。180 秒模拟（种子 555）出兵 10 次、易主 6 次、应召刷将 9 次、`status = "playing"`，多种子 120 秒合计出兵 21 次、刷将 10 次。
+- **敌方空城刷新守将**：`hanju.ts` 新增 `refillEmptyEnemyCity`：AI 派兵离开后若该敌城已无待命武将（`owner.startsWith("c:")` 且无 idle 守将），立即从武将池排除全部已出场武将后随机抽 1 名满编（4 杂兵）武将入城驻守，并写军情「××守将尽出、城防空虚，××应召入城驻守」；敌方城池不再出现无将空城。
+- **多城路线直达**：`resolveArrivals` 中非目标城分支改为 `march.leg += 1; continue;`——行军途经任何城池（无论归属）只借道通过，不结算入城 / 攻城，只有 `cityId === march.targetCityId` 才结算；实测新野→长沙穿过襄阳、江陵一路直达长沙城下才触发攻城，九城两两可达。
+- **派遣选目标时禁止平移舆图**：`onViewPointerDown` 与键盘 WASD / 方向键在 `dispatchGenRef.current` 生效时直接 return，viewport 追加 `.locked`（光标默认箭头、城池保持可点）；Esc 取消派遣后恢复拖动 / 方向键，小地图仍可点按定位。
+- **舆图改为原版野外场景风格**：新增 `public/game-assets/kongming/hanju/hanju-world.png`（2000×1660），用原版 `level89` 的草地 / 森林 / 水面图块、`level3` 的沙路 / 木桥栏杆图块与山岩图块拼出荆州九城舆图：两条 Catmull-Rom 河流汇流、12 条贝塞尔官道、河道交点自动布 7 座木桥、九城中心铺沙地广场；`hanju-stage.tsx` 删除旧 `HILLS / RIVER_PATH / RIVER2` 常量与 SVG 河流 / 山形 / 官道线，改渲染 `img.worldBg` + 仅保留城名与路线预览（深色 16px 底描边 + 亮黄 `#ffe58a` 9px 虚线）；小地图同步换用该底图并重排道路（浅米色宽描边）、城池点、当前城高亮与视野框配色。
+- **行军按常规剧情行走朝向**：`Walk` 条带改用 `walkStripForModel(model)`（512×64，8 帧），新增 `walkFrameForAngle` 与常规 `dirVectorBetween + frameForDir` 完全一致（横向优先：下 2/3、上 0/1、左 4/5、右 6/7）；march 节点渲染 `.marchWalk` 裁切窗（桌面 50×50 / 条带 400×50，移动端 40×40 / 320px）每 120ms 交替两帧，并走 `TintedSprite` 角色调色板着色，march 节点带 `data-frame`；`MODELS_WITHOUT_UNIT_ART`（模型 07 夫人 / 马云鹭无单位贴图）回退头像。
+- **战斗双方显示 Sprite 并着色**：`BattleOverlay` 新增 500ms `animFrame` 节拍（结算后停）；主将用 `buildLook` 的 `units_battle` 待机两帧（阵亡切 `units_dead` 阵亡帧）与角色调色板，杂兵统一用原版「兵士」模型 52 的待机两帧 / 阵亡帧，并用 `paletteWithSecond` 把「兵士」调色板第二色替换成本方势力色（白→主色、黑→势力色）；存活敌侧镜像 `scaleX(-1)`，阵亡单位去灰阶改为 `opacity: .55`；`span.unitFace` 加 `data-sprite`（ready / dead / field / face）、`data-side`、`data-frame`，`.unitFace` 背景改径向暗底以衬托像素立绘。
+- **实测**：`npx tsx km_v10874_hanjuunit.ts` 17 项检查全过（九城两两可达、新野→长沙跨襄阳 / 江陵直达、180 秒 AI 出兵 ≥8 / 易主 ≥3 / 空城刷将 ≥3 且全程无敌方空城），旧 `km_v10873_hanjuunit.ts` 回归全过；`npx tsc --noEmit`、`npm run build` 通过；本地 3008 生产预览 Playwright 桌面 1366×800 + iPhone 13：底图 2000×1660 加载成功且旧 SVG 河 / 路 0 个、小地图底图命中；派遣模式 `viewport.locked` 拖动后相机不变、Esc 解除可拖；行军条带 512×64、桌面 50px 格 / 移动端 40px 格、`data-frame` 在 2/3 间交替且 `translateX(-100px / -150px)`、着色 dataURL 生效；进军襄阳触发攻城战 10 个单位全部 `data-sprite="ready"` 且 32×32 已着色图加载成功、敌侧 5 个镜像 / 我方 0 个、敌我杂兵贴图不同、待机帧 0/1 每 500ms 切换、攻击后敌杂兵切阵亡帧；移动端触屏派遣锁定、40px 行走条带、朝向帧与无溢出均通过；全程无 pageerror / console.error。
 ## [0.108.73] - 2026-12-25
 
 ### 重做限时活动「半熟英雄」为舆图场景版：实时行军、常规战斗页、独立敌城势力与月末庆典 / 内政

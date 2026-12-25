@@ -28,8 +28,8 @@ export const HANJU_MONTH_MS = 10 * 60 * 1000;
 export const HANJU_STEP_MS = 50;
 /** 敌方 AI 思考间隔（游戏内毫秒）。 */
 export const HANJU_AI_INTERVAL = 1200;
-/** 同一敌城两次出兵之间的冷却（游戏内毫秒）。 */
-export const HANJU_AI_COOLDOWN = 9000;
+/** 同一敌方势力两次出兵之间的冷却（游戏内毫秒）；旧版 9–15 秒且出兵率很低，新版更积极但保留领地节奏。 */
+export const HANJU_AI_COOLDOWN = 11000;
 /** 行军速度：所有单位同一速度匀速移动（舆图世界像素 / 秒）。 */
 export const HANJU_SPEED = 85;
 /** 野外遭遇距离（世界像素）。 */
@@ -650,7 +650,7 @@ export function createHanjuGame(seed: number, pool: HanjuChar[], season: string)
     month: 1,
     clock: 0,
     nextAiAt: 1800,
-    aiNext: Object.fromEntries(HANJU_CITIES.filter((c) => c.id !== HANJU_START_CITY).map((c, i) => [hanjuCityFaction(c.id), 2600 + i * 700])),
+    aiNext: Object.fromEntries(HANJU_CITIES.filter((c) => c.id !== HANJU_START_CITY).map((c, i) => [hanjuCityFaction(c.id), 9000 + i * 1800])),
     coins: HANJU_START_COINS,
     status: "playing",
     cities,
@@ -1072,35 +1072,83 @@ export function hanjuDispatch(state: HanjuState, generalId: string, targetCityId
 
 /* ------------------------------ AI 行动 ------------------------------ */
 
+/** 敌方因派遣导致城中无将（空城）时：城防随机刷新一名武将入城驻守。 */
+function refillEmptyEnemyCity(s: HanjuState, cityId: string): HanjuGeneral | null {
+  const city = hanjuCity(s, cityId);
+  if (!city || !city.owner.startsWith("c:")) return null;
+  const remaining = s.generals.filter((g) => g.faction === city.owner && g.status === "idle" && g.cityId === cityId);
+  if (remaining.length > 0) return null;
+  const used = new Set(s.generals.map((g) => g.name));
+  const fresh = (s.pool ?? []).filter((c) => c && c.name && !used.has(c.name));
+  if (fresh.length === 0) return null;
+  const ng = makeGeneral(s, fresh[randInt(s, fresh.length)], city.owner, cityId, HANJU_SQUAD_MAX);
+  s.generals.push(ng);
+  pushLog(s, `${hanjuCityName(cityId)} 守将尽出、城防空虚，${ng.name} 应召入城驻守`, "info");
+  return ng;
+}
+
+/**
+ * 敌方 AI：各势力按冷却主动出兵。
+ * 旧版只在 2 将以上时以 60% 出兵、1 将时约 12%，且偏爱空城/弱城，显得保守；
+ * 新版缩短冷却、提高出兵率，允许 1 将守城也出征（由空城刷将兜底），并更愿意远征与进攻玩家城池。
+ */
 function runAi(s: HanjuState) {
   if (!s.aiNext || typeof s.aiNext !== "object") s.aiNext = {};
-  for (const city of s.cities) {
-    if (!city.owner.startsWith("c:")) continue;
-    const readyAt = Number(s.aiNext[city.owner] ?? 0);
+  const factions = new Set<string>();
+  for (const c of s.cities) if (c.owner.startsWith("c:")) factions.add(c.owner);
+  for (const faction of factions) {
+    const readyAt = Number(s.aiNext[faction] ?? 0);
     if (s.clock < readyAt) continue;
-    const gens = s.generals.filter((g) => g.faction === city.owner && g.status === "idle" && g.cityId === city.id);
-    if (!gens.length) { s.aiNext[city.owner] = s.clock + HANJU_AI_COOLDOWN; continue; }
-    // 每城每次思考后进入冷却（9–15 秒），避免开局瞬间八城齐发
-    s.aiNext[city.owner] = s.clock + HANJU_AI_COOLDOWN + randInt(s, 6000);
-    const chance = gens.length >= 2 ? 0.6 : 0.24;
+    const myCityIds = new Set(s.cities.filter((c) => c.owner === faction).map((c) => c.id));
+    const idle = s.generals.filter((g) => g.faction === faction && g.status === "idle" && myCityIds.has(g.cityId));
+    if (!idle.length) {
+      s.aiNext[faction] = s.clock + HANJU_AI_COOLDOWN;
+      continue;
+    }
+    // 每次思考后进入冷却（约 11–17 秒，城池越多摊子越大、冷却略增，避免一家独大后无限爆兵）
+    const cityCount = myCityIds.size;
+    s.aiNext[faction] = s.clock + HANJU_AI_COOLDOWN + randInt(s, 6000) + Math.max(0, cityCount - 1) * 2200;
+    // 出兵率：1 将 28% / 2 将 52% / 3 将以上 78%（旧版 1 将约 12%、2 将 48% 且冷却更长）
+    // 占城越多越保守（每多 1 城出兵率 ×约 0.68），让敌方多势力长期割据、不至於两个月内统一
+    const baseChance = idle.length >= 3 ? 0.78 : idle.length >= 2 ? 0.52 : 0.28;
+    const chance = baseChance / (1 + 0.45 * Math.max(0, cityCount - 1));
     if (nextRand(s) > chance) continue;
-    // 只剩 1 将守城时，若城里没有别的将，不去攻打「多将 / 高城防」的目标
-    const siegeHeavy = gens.length >= 2 ? 0 : 1;
-    if (siegeHeavy > 0 && nextRand(s) < 0.35) continue;
-    const gen = gens[randInt(s, gens.length)];
-    if (gen.soldiers <= 0 && gen.hp < gen.maxHp * 0.35) continue;
-    if (nextRand(s) < 0.2) continue; // 偶尔按兵不动
+
+    // 优先从「城中还有别的待命守将」的城池抽将（留守仍有将、不空城）；
+    // 没有余将时才让独守将出征（其中约四成选择按兵不动），独守将出征导致空城会触发城防刷将。
+    const byCity = new Map<string, HanjuGeneral[]>();
+    for (const g of idle) {
+      const list = byCity.get(g.cityId) ?? [];
+      list.push(g);
+      byCity.set(g.cityId, list);
+    }
+    const spare: HanjuGeneral[] = [];
+    const loners: HanjuGeneral[] = [];
+    for (const list of byCity.values()) {
+      const usable = list.filter((g) => !(g.soldiers <= 0 && g.hp < g.maxHp * 0.3));
+      if (usable.length === 0) continue;
+      if (usable.length >= 2) spare.push(...usable);
+      else loners.push(usable[0]);
+    }
+    if (spare.length === 0 && loners.length > 0 && nextRand(s) < 0.4) continue;
+    const poolGens = spare.length > 0 ? spare : loners;
+    if (poolGens.length === 0) continue;
+    const gen = poolGens[randInt(s, poolGens.length)];
+    const fromCityId = gen.cityId;
+
     let best: { id: string; score: number } | null = null;
     for (const t of s.cities) {
       if (t.owner === gen.faction) continue;
-      const path = hanjuPath(city.id, t.id);
+      const path = hanjuPath(fromCityId, t.id);
       if (!path || path.length < 2) continue;
       const defenders = s.generals.filter((g) => g.faction === t.owner && g.status === "idle" && g.cityId === t.id).length;
-      const score = defenders * 240 + t.defense * 95 + hanjuPathLength(path) * 0.32 + nextRand(s) * 160;
+      let score = defenders * 230 + t.defense * 85 + hanjuPathLength(path) * 0.22 + nextRand(s) * 160;
+      // 优先啃弱城/空城、邻近城；对玩家城池略加权（+60）：玩家有 2–3 将驻守时先扩张互攻，玩家调走守将或城防空虚时才会被盯上
+      if (t.owner === HANJU_PLAYER) score += 60;
       if (!best || score < best.score) best = { id: t.id, score };
     }
     if (!best) continue;
-    const path = hanjuPath(city.id, best.id);
+    const path = hanjuPath(fromCityId, best.id);
     if (!path) continue;
     s.marches.push({
       id: `m${s.nextId++}`,
@@ -1112,7 +1160,9 @@ function runAi(s: HanjuState) {
       targetCityId: best.id,
     });
     gen.status = "march";
-    pushLog(s, `${hanjuFactionName(gen.faction)} ${gen.name} 自 ${hanjuCityName(city.id)} 出兵 ${hanjuCityName(best.id)}`, "bad");
+    pushLog(s, `${hanjuFactionName(gen.faction)} ${gen.name} 自 ${hanjuCityName(fromCityId)} 出兵 ${hanjuCityName(best.id)}`, "bad");
+    // 该城因这次派遣而空城 → 城防随机刷新一名武将
+    refillEmptyEnemyCity(s, fromCityId);
   }
 }
 
@@ -1132,20 +1182,20 @@ function resolveArrivals(s: HanjuState): boolean {
       const gen = hanjuGeneral(s, march.generalId);
       if (!city || !gen) { removeMarch(s, march.id); break; }
       const isDest = cityId === march.targetCityId;
-      if (city.owner === march.faction) {
-        if (isDest) {
-          // 抵达己方城池：入城驻守
-          gen.status = "idle";
-          gen.cityId = cityId;
-          removeMarch(s, march.id);
-          if (gen.faction === "player") pushLog(s, `${gen.name} 抵达 ${hanjuCityName(cityId)}，入城驻守`, "good");
-          break;
-        }
+      if (!isDest) {
+        // 途经城池（无论归属）：只借道通行、不截断路线，因此跨越多城的官道都能一路抵达目标城
         march.leg += 1;
         continue;
       }
-      // 抵达非己方城池 → 截断路线，在该城攻城
-      march.targetCityId = cityId;
+      if (city.owner === march.faction) {
+        // 抵达己方城池：入城驻守
+        gen.status = "idle";
+        gen.cityId = cityId;
+        removeMarch(s, march.id);
+        if (gen.faction === "player") pushLog(s, `${gen.name} 抵达 ${hanjuCityName(cityId)}，入城驻守`, "good");
+        break;
+      }
+      // 抵达目标敌城 → 在该城攻城
       march.path = march.path.slice(0, march.leg);
       march.leg = march.leg; // path.length === leg
       if (march.faction === "player") {
