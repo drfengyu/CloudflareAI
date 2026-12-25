@@ -1,3 +1,11 @@
+## [0.108.69] - 2026-12-25
+
+### 修复进入战斗偶发黑屏，补全场景地图、人物与头像、战斗资源加载
+
+- **战斗资源预载 + 战斗加载进度卡**：新增 `preloadAssetImage`（`Image` + 超时，同一 URL 只载一次，失败/超时移除缓存以便重试）与 `preloadAssetPhases`（分阶段串行、批内 6 路并发、按完成权重回报百分比与阶段文案，总预算 6s / 单图 3.5s 封顶，超时自动放行不阻塞）。`runBattle` 在遇敌动画 1.5s 期间并行预载本场 `battleAssetPhases`：战场地面 `ui/battle_ground.png` 与地形条 `trial/tstd2/terrain/*.png`、遇敌帧 `effects/BattleStart/00..06.png`（正在加载战场画面）、敌我单位 `units_field` / `units_battle` 两帧 / `units_attack` 全序列 / `units_dead`（正在加载武将战斗立绘）、`faceForProfile` 头像（正在加载武将头像）、军师可用计策与敌方谋略对应 `SPELL_EFFECT_CLIP` 帧（正在加载计策特效）。1.5s 内到齐走原版节奏直接进战斗；未到齐则先收掉黑幕，显示 `BattleLoadingOverlay`（复用切场遮罩样式，独立 `battleLoadPercent/battleLoadPhase` 订阅，逐字显示 `XX正在备战，已完成 N%…`、当前阶段与「即将迎战 XX 等 N 名敌将」），预载结束或超时才 `mutate screen: "battle"`；预载期间被读档 / 切场 / 回标题打断同样作废并清理遮罩（`loadSave` / `leaveGameOver` / `BackToTitle` / `startNewGame` / `runBattle` catch & finally 全部补 `setBattleLoading(null)`）。`playSpellFx` 与预载共用新抽出的 `spellEffectOfSkill`。`runAutoEvents` 等待重试上限由 20 次提到 40 次（约 12s），覆盖预载可能多等的几秒。
+- **黑屏兜底（偶发黑屏无法继续）**：`BattleStartWipe` 播完 1.45s 起渐隐、1.85s 完全透明（此前 1333ms 帧播完后会一直保持不透明纯黑直到 2s 收幕，慢机 / 定时器被拖延时整屏黑且 `!b.pending` 令按键全部失效）；`.fade` 黑幕层在 `screen === "battle"` 时不再渲染（此前 z21 的黑幕会盖住 z5 的战斗屏，被 `Fade(true)` 盖住时触发的战斗整屏黑且触屏点不到指令）；战斗头像 / 敌方头像 / 敌将情报页头像改用 `FaceImage`（缺图 404 回退姓氏首字，实测 `高顺` / `无名氏甲` 不再破图），对话头像 `onError` 回退 `DialogueDefault.png`。
+- **场景 / 读档加载补全场景相关资源**：新增 `sceneExtraAssetPhases`，切场 `loadScene` 与读档 `loadSave` 在底图之外并行预载：队伍成员的 `units_field_walk` 行走图与 `units_field` 精灵、场景内可见事件（`eventVisible`）的 NPC / 剧情武将 / 子武将行走图与精灵（`npcWalkStripFor` / `walkStripForModel` / `eventChildVisual`）、人物头像与店主头像（`shopFaceForProfile`，总预算 2.6s 封顶，底图缓存命中时后台静默补齐）。
+- **实测**：`npx tsc --noEmit`、`npm run build` 通过；本地 `localhost:3008` + Playwright：正常网络下 5 组敌人（兵士×2 / 吕布张辽高顺 / 程远志等黄巾 / 无名氏甲兵士 / 五虎将）进战节奏与原版一致（t≈1500ms 切到战斗屏、wipe 透明度 0.07→0，t≈3100ms 出「刘备 待命」），`imgsBad` 全为空；限速 0.9–1.1s 慢网络下 1.5s 后出现战斗加载卡（实测 6%→30%→53% 阶段文案「正在加载战场画面 → 正在加载武将战斗立绘」，`即将迎战 高顺 等 2 名敌将`），预载完成或预算超时后照常进入战斗并出指令；读档后场景额外请求 14 个行走图 / 头像资源；真实两份存档读档可移动、黄巾 4 状态档、14104 战后自动推进到第五章、读档面板竞争 / baseline 自动事件到战斗、移动端 390×844 虚拟键与点地寻路、切后台 live 恢复均回归通过，无 pageerror。
 ## [0.108.68] - 2026-12-25
 
 ### 修复读档完成后界面场景卡住无法操作

@@ -1914,6 +1914,9 @@ function BattleStartWipe({ active }: { active: boolean }) {
       if (t >= 750 && t < 4000 / 3) {
         frame = Math.min(6, Math.floor((t - 750) / (1000 / 12)));
       }
+      // 遇敌帧播完后不再让纯黑幕一直盖着：1.45s 起渐隐、1.85s 完全透明。
+      // 这样即便 active 因慢机/异常没被及时收掉，留下的也只是透明层，不会变成整屏黑屏挡住战斗画面。
+      if (t >= 1450) opacity = Math.max(0, 1 - (t - 1450) / 400);
       setVisual((prev) => (prev.opacity === opacity && prev.frame === frame ? prev : { opacity, frame }));
       if (t < 2050) raf = requestAnimationFrame(tick);
     };
@@ -2092,6 +2095,209 @@ function preloadSceneMapImage(src: string): Promise<void> {
   return task;
 }
 
+/** 通用图片预载缓存：同 URL 只加载一次；失败或超时后移除，让下次进场景 / 战斗还有重试机会。 */
+const assetPreloadCache = new Map<string, Promise<boolean>>();
+function preloadAssetImage(src: string, timeoutMs = 4000): Promise<boolean> {
+  const cached = assetPreloadCache.get(src);
+  if (cached) return cached;
+  const task = new Promise<boolean>((resolve) => {
+    if (typeof window === "undefined" || typeof Image === "undefined") { resolve(true); return; }
+    let settled = false;
+    let timer = 0;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      if (!ok) assetPreloadCache.delete(src);
+      resolve(ok);
+    };
+    timer = window.setTimeout(() => finish(false), timeoutMs);
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => finish(true);
+    img.onerror = () => finish(false);
+    img.src = src;
+  });
+  assetPreloadCache.set(src, task);
+  return task;
+}
+
+type PreloadPhase = { label: string; urls: string[]; weight?: number };
+
+/**
+ * 分批预载图片，按完成数量回报百分比与阶段文案（「正在加载武将头像」等）。
+ * 批内 6 路并发；到总预算立即停止等待（剩余图片由浏览器后台继续下载），绝不阻塞主流程。
+ */
+async function preloadAssetPhases(
+  phases: PreloadPhase[],
+  onProgress: (percent: number, label: string) => void,
+  opts?: { budgetMs?: number; perImageMs?: number; concurrency?: number },
+): Promise<boolean> {
+  const budgetMs = opts?.budgetMs ?? 6000;
+  const perImageMs = opts?.perImageMs ?? 3500;
+  const concurrency = Math.max(1, opts?.concurrency ?? 6);
+  const seen = new Set<string>();
+  const plan: { label: string; urls: string[]; weight: number }[] = [];
+  let totalWeight = 0;
+  for (const phase of phases) {
+    const urls: string[] = [];
+    for (const url of phase.urls) {
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      urls.push(url);
+    }
+    if (urls.length === 0) continue;
+    const weight = phase.weight ?? urls.length;
+    plan.push({ label: phase.label, urls, weight });
+    totalWeight += weight;
+  }
+  if (totalWeight <= 0) { onProgress(100, ""); return true; }
+  const startedAt = Date.now();
+  let doneWeight = 0;
+  let timedOut = false;
+  for (const phase of plan) {
+    if (timedOut) break;
+    let index = 0;
+    const step = phase.weight / phase.urls.length;
+    const worker = async () => {
+      for (;;) {
+        if (timedOut) return;
+        const i = index++;
+        if (i >= phase.urls.length) return;
+        const elapsed = Date.now() - startedAt;
+        if (elapsed >= budgetMs) { timedOut = true; return; }
+        await preloadAssetImage(phase.urls[i], Math.min(perImageMs, Math.max(200, budgetMs - elapsed)));
+        doneWeight = Math.min(totalWeight, doneWeight + step);
+        onProgress(Math.min(99, Math.round((doneWeight / totalWeight) * 100)), phase.label);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, phase.urls.length) }, () => worker()));
+  }
+  if (timedOut) return false;
+  onProgress(100, "");
+  return true;
+}
+
+/** 战斗加载进度：与切场进度相同的独立订阅，百分比每跳一次不会重绘整个游戏组件。 */
+let battleLoadPercent = 0;
+let battleLoadPhase = "";
+const battleLoadListeners = new Set<(percent: number, phase: string) => void>();
+function publishBattleLoad(percent: number, phase: string) {
+  const next = Math.max(0, Math.min(100, Math.round(percent)));
+  if (next === battleLoadPercent && phase === battleLoadPhase) return;
+  battleLoadPercent = next;
+  battleLoadPhase = phase;
+  for (const listener of battleLoadListeners) listener(next, phase);
+}
+function resetBattleLoad() {
+  battleLoadPercent = 0;
+  battleLoadPhase = "";
+  for (const listener of battleLoadListeners) listener(0, "");
+}
+
+/** 计策 → 原版 AnimEffect 名（火计1/火计2/水计…），战斗演出与战斗预载共用同一套规则。 */
+function spellEffectOfSkill(sk: SkillData): string | undefined {
+  return SPELL_EFFECT_BY_SKILL[sk.name]
+    ?? (sk.property === 5 ? "Fire2" : sk.property === 2 ? "Water2" : sk.property === 8 ? "Stone2" : sk.property === 16 ? "Heal1" : undefined);
+}
+
+/** 计策特效帧图 URL：effects/<AnimEffect>/NN.png。 */
+function spellEffectFrames(effect: string): string[] {
+  const clip = SPELL_EFFECT_CLIP[effect];
+  if (!clip) return [];
+  return Array.from({ length: clip.frames }, (_, frame) => `/game-assets/kongming/effects/${effect}/${String(frame).padStart(2, "0")}.png`);
+}
+
+/** 一场战斗会用到的全部图片：战场地面 / 地形、遇敌动画帧、敌我立绘（待机·攻击·阵亡）、头像与计策特效帧。 */
+function battleAssetPhases(args: {
+  units: BattleUnit[];
+  terrainSrc?: string | null;
+  skillNames: string[];
+  data: GameData | null;
+}): PreloadPhase[] {
+  const { units, terrainSrc, skillNames, data } = args;
+  const stage: string[] = ["/game-assets/kongming/ui/battle_ground.png"];
+  if (terrainSrc) stage.push(terrainSrc);
+  for (let f = 0; f <= 6; f++) stage.push(`/game-assets/kongming/effects/BattleStart/${String(f).padStart(2, "0")}.png`);
+  const sprites: string[] = [];
+  const faces: string[] = [];
+  for (const u of units) {
+    const sprite = spriteForModel(u.model);
+    if (sprite) sprites.push(sprite);
+    const dead = deathSpriteForModel(u.model);
+    if (dead) sprites.push(dead);
+    for (const f of [0, 1]) {
+      const ready = battleReadyFrameForModel(u.model, f);
+      if (ready) sprites.push(ready);
+    }
+    for (const f of attackSequenceForModel(u.model)) {
+      const frame = attackFrameForModel(u.model, f);
+      if (frame) sprites.push(frame);
+    }
+    const face = faceForProfile(u.profile);
+    if (face) faces.push(face);
+  }
+  const effects = new Set<string>();
+  for (const name of skillNames) {
+    const sk = data?.skills.get(name);
+    if (!sk) continue;
+    const effect = spellEffectOfSkill(sk);
+    if (effect && SPELL_EFFECT_CLIP[effect]) effects.add(effect);
+  }
+  const spellFrames: string[] = [];
+  for (const effect of [...effects].slice(0, 4)) spellFrames.push(...spellEffectFrames(effect));
+  return [
+    { label: "正在加载战场画面", urls: stage, weight: 3 },
+    { label: "正在加载武将战斗立绘", urls: sprites },
+    { label: "正在加载武将头像", urls: faces },
+    { label: "正在加载计策特效", urls: spellFrames },
+  ];
+}
+
+/** 场景底图之外的图片：队伍行走图、可见事件人物（NPC / 剧情武将）的行走图、精灵与头像。 */
+function sceneExtraAssetPhases(
+  scene: Scene,
+  d: GameData,
+  sn: { party: Member[]; flags: Record<string, true>; chapter: number },
+): PreloadPhase[] {
+  const chapter = chapterName(sn.chapter);
+  const strips = new Set<string>();
+  const faces = new Set<string>();
+  const addVisual = (strip?: string | null, sprite?: string | null) => {
+    if (strip) strips.add(strip);
+    if (sprite) strips.add(sprite);
+  };
+  const addFace = (profile?: string | null, name?: string | null) => {
+    const ch = name ? d.characters.get(name.trim()) : undefined;
+    const prof = profile || ch?.profile || "";
+    const face = prof ? faceForProfile(prof) : null;
+    if (face) faces.add(face);
+    const shopFace = shopFaceForProfile(profile);
+    if (shopFace) faces.add(shopFace);
+  };
+  for (const m of sn.party) {
+    addVisual(walkStripForModel(m.model), spriteForModel(m.model));
+    addFace(m.profile, m.name);
+  }
+  for (const e of scene.events ?? []) {
+    if (!e.id || !eventVisible(e, sn.flags, chapter)) continue;
+    const name = e.names[0]?.name?.trim() || npcNameFor(scene.level, e.id, e.pos) || "";
+    for (const nm of e.names ?? []) addFace(nm.profile, nm.name?.trim());
+    addFace(e.names[0]?.profile ?? null, name);
+    const ch = d.characters.get(name) ?? d.characters.get(e.names[0]?.profile ?? "");
+    const motion = npcMotionFor(scene.level, e.id, e.pos);
+    addVisual(npcWalkStripFor(motion) ?? walkStripForModel(ch?.modelTexture ?? e.model), spriteForModel(e.model ?? ch?.modelTexture));
+    for (const child of eventChildrenFor(scene.level, e.id)?.children ?? []) {
+      const visual = eventChildVisual(child, d);
+      if (visual) addVisual(visual.strip, visual.sprite);
+    }
+  }
+  return [
+    { label: "正在加载人物行走图", urls: [...strips], weight: 3 },
+    { label: "正在加载人物头像", urls: [...faces], weight: 1 },
+  ];
+}
+
 /** 切场加载动画：随机武将攻击帧 + 向右行进 + 百分比文案。 */
 function SceneLoadingOverlay({
   sceneName,
@@ -2161,6 +2367,83 @@ function SceneLoadingOverlay({
       </div>
     </div>
   );
+}
+
+/** 战斗资源加载卡：与切场遮罩同一套视觉，写清当前加载阶段与百分比，不让玩家对着纯黑幕干等。 */
+function BattleLoadingOverlay({
+  heroName,
+  profile,
+  model,
+  enemyName,
+  enemyCount,
+}: {
+  heroName: string;
+  profile: string;
+  model: string | null;
+  enemyName: string;
+  enemyCount: number;
+}) {
+  const sequence = attackSequenceForModel(model);
+  const hasAttackFrames = sequence.length > 0;
+  const readyFrames = hasAttackFrames
+    ? []
+    : [0, 1].map((f) => battleReadyFrameForModel(model, f)).filter((src): src is string => Boolean(src));
+  const fallbackSrc = faceForProfile(profile) ?? faceForProfile(heroName);
+  const frames = Array.from(new Set(
+    hasAttackFrames
+      ? sequence.map((f) => attackFrameForModel(model, f)).filter((src): src is string => Boolean(src))
+      : readyFrames.length > 0
+        ? readyFrames
+        : fallbackSrc ? [fallbackSrc] : [],
+  ));
+  const [frameIndex, setFrameIndex] = useState(0);
+  const [load, setLoad] = useState<{ percent: number; phase: string }>({ percent: battleLoadPercent, phase: battleLoadPhase });
+  useEffect(() => {
+    const listener = (percent: number, phase: string) => setLoad({ percent, phase });
+    battleLoadListeners.add(listener);
+    listener(battleLoadPercent, battleLoadPhase);
+    return () => { battleLoadListeners.delete(listener); };
+  }, []);
+  useEffect(() => {
+    const timer = window.setInterval(() => setFrameIndex((value) => value + 1), 170);
+    return () => window.clearInterval(timer);
+  }, []);
+  const activeFrame = frames.length > 0 ? frameIndex % frames.length : 0;
+  return (
+    <div className={styles.sceneLoadingOverlay} role="status" aria-live="polite">
+      <div className={styles.sceneLoadingCard}>
+        <div className={styles.sceneLoadingStage} aria-hidden="true">
+          <span className={styles.sceneLoadingGround} />
+          {frames.length > 0 && (
+            <div className={styles.sceneLoadingRunner}>
+              {frames.map((frameSrc, i) => (
+                <img
+                  key={frameSrc}
+                  className={`${styles.sceneLoadingHero} ${i === activeFrame ? styles.sceneLoadingHeroOn : ""}`}
+                  src={frameSrc}
+                  alt=""
+                  draggable={false}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+        <strong>{heroName}正在备战，已完成{load.percent}%…</strong>
+        <small className={styles.sceneLoadingPhase}>{load.phase || "正在准备战场"}</small>
+        <small>即将迎战 {enemyName}{enemyCount > 1 ? ` 等 ${enemyCount} 名敌将` : ""}</small>
+        <div className={styles.sceneLoadingBar} aria-label={`加载进度 ${load.percent}%`}>
+          <i style={{ width: `${load.percent}%` }} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 头像图片：缺图 / 404 时不显示破图，退回姓名首字（素材库里有少数敌将没有头像图）。 */
+function FaceImage({ src, name }: { src: string | null; name?: string | null }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (!src || failedSrc === src) return <span>{(name ?? "敌").trim()[0] ?? "敌"}</span>;
+  return <img src={src} alt="" onError={() => setFailedSrc(src)} />;
 }
 
 /**
@@ -2312,6 +2595,8 @@ export default function KongmingGame({
   const npcTickRef = useRef(0);
   const [npcClock, setNpcClock] = useState(0);
   const [sceneLoading, setSceneLoading] = useState<{ name: string; heroName: string; profile: string; model: string | null } | null>(null);
+  /** 战斗资源预载超过遇敌动画时长时显示的进度卡（1.5s 内加载完则保持原版节奏，不出现这张卡）。 */
+  const [battleLoading, setBattleLoading] = useState<{ heroName: string; profile: string; model: string | null; enemyName: string; enemyCount: number } | null>(null);
   const sceneSwitchingRef = useRef(false);
   const [battleAnimFrame, setBattleAnimFrame] = useState(0);
   const [battleStartWipe, setBattleStartWipe] = useState(false);
@@ -3309,10 +3594,10 @@ export default function KongmingGame({
         if (token !== currentSceneToken.current) return;
         const now = snapRef.current;
         // 延迟期间可能已经读档 / 切场 / 回到标题，或玩家正开着面板、正在对话/战斗：
-        // 此时不抢跑，稍后重试（最多约 6 秒），避免旧场景的自动事件盖掉刚读入的存档画面。
+        // 此时不抢跑，稍后重试（最多约 12 秒，覆盖战斗资源预载可能多等的几秒），避免旧场景的自动事件盖掉刚读入的存档画面。
         if (now.screen !== "field" || sceneSwitchingRef.current) return;
         if (now.dialogue || now.battle || now.panel || locked.current) {
-          if (attempt < 20) setTimeout(() => fire(attempt + 1), 300);
+          if (attempt < 40) setTimeout(() => fire(attempt + 1), 300);
           return;
         }
         if (now.flags[id]) return;
@@ -3379,6 +3664,13 @@ export default function KongmingGame({
     const scene = d.scenes.find((s) => s.level === level) ?? d.scenes[0];
     if (!scene) return;
     const mapSrc = scene.map?.src;
+    // 场景相关资源（队伍行走图、可见 NPC / 剧情武将的行走图与头像）和底图一起预载：进图后不再先空白再逐个冒出。
+    const preScene = snapRef.current;
+    const extraTask = preloadAssetPhases(
+      sceneExtraAssetPhases(scene, d, { party: preScene.party ?? [], flags: preScene.flags ?? {}, chapter: preScene.chapter }),
+      () => {},
+      { budgetMs: 2600, perImageMs: 2400, concurrency: 6 },
+    );
     if (mapSrc && !sceneImagePromises.has(mapSrc)) {
       // 随机挑一名带攻击帧的武将做加载动画；队伍、待命都没有时从全部武将数据里抽。
       const current = snapRef.current;
@@ -3396,10 +3688,15 @@ export default function KongmingGame({
       sceneSwitchingRef.current = true;
       try {
         try {
-          await preloadSceneMapImage(mapSrc);
+          await Promise.all([
+            // 底图加载失败也不能吞掉整个切场：仍进入目标场景，由 SVG 兜底底纹先撑住画面。
+            preloadSceneMapImage(mapSrc).catch((error) => {
+              console.warn("场景底图加载失败，使用兜底画面继续切场", mapSrc, error);
+            }),
+            extraTask,
+          ]);
         } catch (error) {
-          // 底图加载失败也不能吞掉整个切场：仍进入目标场景，由 SVG 兜底底纹先撑住画面。
-          console.warn("场景底图加载失败，使用兜底画面继续切场", mapSrc, error);
+          console.warn("场景相关资源预加载失败，继续切场", error);
         }
         // 让武将在进度条上完整跑一段，同时把 100% 进度条至少停留一瞬，避免加载完成瞬间遮罩就消失。
         await waitSceneLoadingAtLeast(loadingStartedAt);
@@ -3408,6 +3705,7 @@ export default function KongmingGame({
         setSceneLoading(null);
       }
     } else if (mapSrc) {
+      void extraTask;
       try {
         await preloadSceneMapImage(mapSrc);
       } catch (error) {
@@ -3772,6 +4070,7 @@ export default function KongmingGame({
     navToken.current += 1;
     setBattleStartWipe(false);
     setSceneLoading(null);
+    setBattleLoading(null);
     mutate((prev) => ({
       ...prev,
       screen: "title",
@@ -3818,11 +4117,48 @@ export default function KongmingGame({
     // 再切到战斗场景，黑幕继续盖 0.5s 后收幕。
     gameAudio.playSe("/game-assets/kongming/se/Battle_Start.wav");
     setBattleStartWipe(true);
+    // 本场战斗用到的图片（战场底纹、遇敌帧、敌我四态立绘、头像、计策特效帧）在遇敌动画这 1.5s 里并行预载：
+    // 1.5s 内到齐就照原版节奏直接进战斗；没到齐则先收掉黑幕、改显示带阶段与百分比的战斗加载卡继续等，
+    // 避免切到战斗屏后一片纯黑、图片迟迟不出现（冷缓存 / 慢网络时容易被当成黑屏卡死）。
+    const battleAdviser = s.adviser == null ? null : s.party.find((m) => m.id === s.adviser) ?? null;
+    const battleSkillNames = [
+      ...(battleAdviser ? memberSkillsAtLevel(battleAdviser, s.level) : []),
+      ...enemies.flatMap((u) => u.skills ?? []),
+    ];
+    resetBattleLoad();
+    let preloadDone = false;
+    const preloadTask = preloadAssetPhases(
+      battleAssetPhases({
+        units,
+        terrainSrc: battleTerrainAsset(battleDef?.terrain),
+        skillNames: battleSkillNames,
+        data: dataRef.current,
+      }),
+      (percent, label) => publishBattleLoad(percent, label),
+      { budgetMs: 5200, perImageMs: 3200, concurrency: 6 },
+    ).then(() => { preloadDone = true; });
     await sleep(1500);
     // 开场过渡期间被读档 / 切场 / 回标题打断：直接放弃这次战斗，不再切换 screen。
     if (!battleStarting.current || snapRef.current.sceneEpoch !== startEpoch || snapRef.current.screen !== "field") {
       setBattleStartWipe(false);
       return undefined;
+    }
+    if (!preloadDone) {
+      setBattleStartWipe(false);
+      setBattleLoading({
+        heroName: players[0]?.name ?? s.party[0]?.name ?? "刘备",
+        profile: players[0]?.profile ?? s.party[0]?.profile ?? "刘备",
+        model: players[0]?.model ?? s.party[0]?.model ?? null,
+        enemyName: battleNames[0] ?? "敌将",
+        enemyCount: battleNames.length,
+      });
+      await preloadTask;
+      // 预载期间同样可能被读档 / 切场 / 回标题打断。
+      if (!battleStarting.current || snapRef.current.sceneEpoch !== startEpoch || snapRef.current.screen !== "field") {
+        setBattleLoading(null);
+        return undefined;
+      }
+      setBattleLoading(null);
     }
     mutate((prev) => ({
       ...prev,
@@ -4087,9 +4423,8 @@ export default function KongmingGame({
       if (targets.length === 0) return;
       const speed = Math.max(0.5, snapRef.current.speed);
       // 原版按 Skill.animEffect 选特效；名字对不上时退回按属性（火/水/石/回复）兜底，
-      // 保证任何汉化写法下攻击类计策都有演出。
-      const effect = SPELL_EFFECT_BY_SKILL[sk.name]
-        ?? (sk.property === 5 ? "Fire2" : sk.property === 2 ? "Water2" : sk.property === 8 ? "Stone2" : sk.property === 16 ? "Heal1" : undefined);
+      // 保证任何汉化写法下攻击类计策都有演出（与战斗资源预载共用 spellEffectOfSkill）。
+      const effect = spellEffectOfSkill(sk);
       const clip = effect ? SPELL_EFFECT_CLIP[effect] : undefined;
       // 原版 AnimEffect 的音效按法术属性走：火=Fire、水=Water、石=Stone，
       // 恢复/复活分别是 Heal / Resurrect，其它（嘲骂、策反）用 Skill。
@@ -4679,6 +5014,7 @@ export default function KongmingGame({
       battleLoopResolve.current = null;
       heldKeys.current.clear();
       setBattleStartWipe(false);
+      setBattleLoading(null);
       locked.current = false;
       mutate((prev) => ({
         ...prev,
@@ -4692,6 +5028,7 @@ export default function KongmingGame({
     } finally {
       battleStarting.current = false;
       setBattleStartWipe(false);
+      setBattleLoading(null);
     }
   }, [addExp, adviserMaxMpOf, arrangeStoryParty, autoEquip, battlePrompt, consumeInventory, finishBattle, giveItemToParty, loadScene, makeBattleUnits, memberSkillsAtLevel, mutate, recalcHp, toast]);
 
@@ -5579,6 +5916,7 @@ export default function KongmingGame({
             // 渡船状态会被下一次「初出茅庐」或读档继承，表现为读档后画面全黑不能操作。
             setBattleStartWipe(false);
             setSceneLoading(null);
+            setBattleLoading(null);
             mutate((prev) => ({
               ...prev,
               screen: "title",
@@ -6043,6 +6381,7 @@ const openShop = useCallback(async () => {
     sceneSwitchingRef.current = false;
     setBattleStartWipe(false);
     setSceneLoading(null);
+    setBattleLoading(null);
     // 旧档 / 云存档可能缺字段或记录了没有地图的场景；读档前先补齐可安全渲染的基础结构，避免整页黑屏或卡住。
     const scene = d.scenes.find((x) => x.level === save.sceneLevel && x.map)
       ?? d.scenes.find((x) => x.level === 11 && x.map)
@@ -6053,6 +6392,16 @@ const openShop = useCallback(async () => {
     // 读档同样先预载并解码目标底图：以前读档直接切场景，大图（如大地图 2MB）交给
     // <image> 异步加载，期间整页只有底色、输入无响应，看起来就是“读取存档空白卡死”。
     const loadMapSrc = scene.map?.src;
+    // 底图之外，把读档后马上会画出来的行走图 / 头像一起预载（与底图并行，总预算封顶，绝不拖住读档）。
+    const loadExtraTask = preloadAssetPhases(
+      sceneExtraAssetPhases(scene, d, {
+        party: Array.isArray(save.party) ? save.party : [],
+        flags: save.flags && typeof save.flags === "object" && !Array.isArray(save.flags) ? save.flags : {},
+        chapter: Number(save.chapter) || 1,
+      }),
+      () => {},
+      { budgetMs: 2600, perImageMs: 2400, concurrency: 6 },
+    );
     if (loadMapSrc && !sceneImagePromises.has(loadMapSrc)) {
       const memberPool = [
         ...(Array.isArray(save.party) ? save.party : []),
@@ -6071,13 +6420,14 @@ const openShop = useCallback(async () => {
       setSceneLoading({ name: scene.name, heroName: picked.name, profile: picked.profile, model: picked.model });
       sceneSwitchingRef.current = true;
       try {
-        await preloadSceneMapImage(loadMapSrc);
+        await Promise.all([preloadSceneMapImage(loadMapSrc), loadExtraTask]);
         await waitSceneLoadingAtLeast(loadingStartedAt);
       } finally {
         sceneSwitchingRef.current = false;
         setSceneLoading(null);
       }
     } else if (loadMapSrc) {
+      void loadExtraTask;
       await preloadSceneMapImage(loadMapSrc);
     }
     try {
@@ -6299,6 +6649,7 @@ const openShop = useCallback(async () => {
     toast(zhoucangFix.repaired ? "已重置周仓战，可回大地图重新触发" : "读档完成");
     setSceneLoading(null);
     setBattleStartWipe(false);
+    setBattleLoading(null);
     const spawn = { x: save.x, y: save.y };
     currentSceneToken.current++;
     setTimeout(() => runAutoEvents(scene, spawn, currentSceneToken.current), 520);
@@ -7074,6 +7425,9 @@ const useSkillInfo = useCallback((name: string) => {
       gameoverReason: "",
       log: ["新游戏 · 序"],
     }));
+    setBattleLoading(null);
+    setSceneLoading(null);
+    setBattleStartWipe(false);
     const startScene = d.scenes.find((s) => s.level === 12);
     if (startScene) {
       // The prologue is rendered first; the first playable scene is 徐州宫殿.
@@ -9110,10 +9464,8 @@ const useSkillInfo = useCallback((name: string) => {
                     <TintedSprite className={styles.battleReadySprite} src={readyFrame} palette={palette} alt="" />
                   ) : sprite ? (
                     <TintedSprite src={sprite} palette={palette} />
-                  ) : faceForProfile(u.profile) ? (
-                    <img src={faceForProfile(u.profile)!} alt="" />
                   ) : (
-                    <span>{u.name[0]}</span>
+                    <FaceImage src={faceForProfile(u.profile)} name={u.name} />
                   )}
                 </div>
               </div>
@@ -9159,10 +9511,8 @@ const useSkillInfo = useCallback((name: string) => {
                       <TintedSprite className={styles.battleReadySprite} src={readyFrame} palette={palette} alt="" />
                     ) : sprite ? (
                       <TintedSprite src={sprite} palette={palette} />
-                    ) : faceForProfile(u.profile) ? (
-                      <img src={faceForProfile(u.profile)!} alt="" />
                     ) : (
-                      <span>{u.name[0]}</span>
+                      <FaceImage src={faceForProfile(u.profile)} name={u.name} />
                     )}
                   </div>
                   <div className={`${styles.battleHpBar} ${styles.battleHpBarEnemy}`}>
@@ -9193,7 +9543,7 @@ const useSkillInfo = useCallback((name: string) => {
               return (
                 <div className={styles.battleEnemyPage}>
                   <div className={styles.enemyPortrait}>
-                    {faceForProfile(e.profile) ? <img src={faceForProfile(e.profile)!} alt="" /> : <span>{(e.name ?? "敌")[0]}</span>}
+                    <FaceImage src={faceForProfile(e.profile)} name={e.name} />
                   </div>
                   <strong className={styles.enemyName}>{e.name || "敌将"} <small>{starText(e.star)}</small></strong>
                   <div className={styles.enemyStats}>
@@ -9239,7 +9589,11 @@ const useSkillInfo = useCallback((name: string) => {
               const face = faceUnit ? faceForProfile(faceUnit.profile) : null;
               return face ? (
                 <div className={styles.battlePortrait}>
-                  <img src={face} alt="" />
+                  <img
+                    src={face}
+                    alt=""
+                    onError={(event) => { event.currentTarget.style.visibility = "hidden"; }}
+                  />
                 </div>
               ) : null;
             })()}
@@ -9256,7 +9610,7 @@ const useSkillInfo = useCallback((name: string) => {
               const face = boss ? faceForProfile(boss.profile) : null;
               return (
                 <div className={styles.battleEnemyPortrait}>
-                  {face ? <img src={face} alt="" /> : <span>{boss?.name?.[0] ?? "敌"}</span>}
+                  <FaceImage src={face} name={boss?.name ?? "敌"} />
                   {boss && <strong>{boss.name} {starText(boss.star)}</strong>}
                 </div>
               );
@@ -10841,6 +11195,10 @@ const useSkillInfo = useCallback((name: string) => {
                   className={styles.dialogueFace}
                   src={dialogueFace ?? "/game-assets/kongming/ui/DialogueDefault.png"}
                   alt=""
+                  onError={(event) => {
+                    const fallback = "/game-assets/kongming/ui/DialogueDefault.png";
+                    if (!event.currentTarget.src.endsWith(fallback)) event.currentTarget.src = fallback;
+                  }}
                 />
                 <img className={styles.dialogueFaceBoard} src="/game-assets/kongming/ui/DialogueBoard.png" alt="" />
               </div>
@@ -10874,13 +11232,23 @@ const useSkillInfo = useCallback((name: string) => {
 
         {s.banner && <div className={styles.banner}>{s.banner}</div>}
         {s.toast && <div className={styles.toast}>{s.toast}</div>}
-        {s.faded && <div className={styles.fade} />}
+        {/* 战斗画面被剧情黑幕盖住时（Fade(true) 后接续的战斗）允许战斗屏正常显示，避免整屏黑屏无法操作。 */}
+        {s.faded && s.screen !== "battle" && <div className={styles.fade} />}
         {sceneLoading && (
           <SceneLoadingOverlay
             sceneName={sceneLoading.name}
             heroName={sceneLoading.heroName}
             profile={sceneLoading.profile}
             model={sceneLoading.model}
+          />
+        )}
+        {battleLoading && (
+          <BattleLoadingOverlay
+            heroName={battleLoading.heroName}
+            profile={battleLoading.profile}
+            model={battleLoading.model}
+            enemyName={battleLoading.enemyName}
+            enemyCount={battleLoading.enemyCount}
           />
         )}
         <BattleStartWipe active={battleStartWipe} />
