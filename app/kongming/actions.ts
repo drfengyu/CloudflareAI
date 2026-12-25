@@ -213,10 +213,10 @@ export interface KongmingMallBuyResult {
 }
 
 /**
- * 军帐 · 商城：用当期孔明券兑换元神 / 道具 / 装备。
+ * 军帐 · 商城：用当期孔明券兑换商品或用券刷新货架。
  *
- * 档位只能命中服务端 `KONGMING_MALL_OFFERS`，券在服务端走 `payWithCoupon` 扣减，
- * 奖励由客户端在服务端成功后写入存档（与券房兑金一致）。
+ * offerId 只认服务端 `mallOfferById` 的定价档（`coupon-<张数>` / `mall-refresh`），
+ * 券在服务端走 `payWithCoupon` 扣减，奖励由客户端在服务端成功后写入存档（与券房兑金一致）。
  */
 export async function buyKongmingMallOfferAction(input: {
   offerId: string;

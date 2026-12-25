@@ -51,14 +51,30 @@ import {
   exchangeKongmingGoldForTcrAction,
   redeemKongmingGoldAction,
 } from "@/app/kongming/actions";
-import { KONGMING_MALL_OFFERS, equipmentTierOfPrice, weaponShopTierOf, type MallOffer } from "@/lib/kongming/mall";
+import {
+  MALL_FREE_REFRESH_PER_DAY,
+  MALL_REFRESH_OFFER_ID,
+  MALL_REFRESH_TICKET_COST,
+  MALL_SHARD_COST,
+  MALL_TAB_DESC,
+  MALL_TABS,
+  hashSeed,
+  mallCouponOfferId,
+  mallNextSeed,
+  mallShelfFor,
+  weaponShopTierOf,
+  type MallEquipInfo,
+  type MallOffer,
+  type MallShelfInput,
+  type MallTab,
+} from "@/lib/kongming/mall";
 import { EQUIP_SLOT_COUNT, EQUIP_TYPE_LABELS, equipCrit, equipDodge, equipSummary } from "@/lib/kongming/extra-equipment";
 import type { ActivityCouponView } from "@/lib/activity/coupons";
 import { KongmingCouponPanel } from "./kongming-coupon-panel";
 import { gameAudio } from "@/lib/game/audio";
 import { SoundToggle } from "@/components/activity/sound-toggle";
 import {
-  Backpack, BookOpen, CalendarCheck, ChevronLeft, Coins, Compass, Crown, Flame, Gem, LogOut, Save, ScrollText, Settings, Shield, ShoppingBag, Sparkles, Swords, Tent, Ticket, Users, type LucideIcon,
+  Backpack, BookOpen, CalendarCheck, ChevronLeft, Coins, Compass, Crown, Flame, Gem, LogOut, RefreshCw, Save, ScrollText, Settings, Shield, ShoppingBag, Sparkles, Swords, Tent, Ticket, Users, type LucideIcon,
 } from "lucide-react";
 import { TintedSprite, TintedSvgSprite } from "./tinted-sprite";
 import { tintSprite } from "@/lib/kongming/tint";
@@ -553,6 +569,8 @@ interface PanelState {
   item?: string | null;
   /** 面板底部提示（如商城兑换结果）。 */
   note?: string | null;
+  /** 商城当前分区下标（0 元神 / 1 武器 / 2 防具 / 3 碎片 / 4 其他）。 */
+  mallTab?: number;
   /** 编成里正被拿起的武将下标；不为 null 时 W/S 直接移动该武将。 */
   drag?: number | null;
   /** 召唤功能块 / 券房招募共用的抽卡揭晓列表。 */
@@ -721,14 +739,97 @@ function sceneEventPos(
   return npcMotionFor(level, e.id, e.pos)?.base ?? npcStartPos(level, e.id) ?? e.pos;
 }
 
-/** 商城装备最多只比已进入过的最高档武器店新一级。 */
-function mallOffersFor(data: GameData, shopTier: number): MallOffer[] {
-  const allowedTier = Math.max(1, shopTier || 1) + 1;
-  return KONGMING_MALL_OFFERS.filter((o) => {
-    if (o.kind !== "equipment" || !o.target) return true;
-    const eq = data.equipment.get(o.target);
-    return !eq || equipmentTierOfPrice(eq.price) <= allowedTier;
-  });
+/** 商城货架的纯数据输入：装备表 + 常驻招募池，交给 lib/kongming/mall.ts 的 mallShelfFor 生成货架。 */
+function mallShelfInputOf(data: GameData, shopTier: number, seed: number): MallShelfInput {
+  const equipment: MallEquipInfo[] = [];
+  for (const e of data.equipment.values()) {
+    const price = Number(e?.price) || 0;
+    if (!e?.name || price <= 0) continue;
+    equipment.push({
+      name: e.name,
+      equipType: Number(e.equipType) || 0,
+      price,
+      summary: e.description?.trim() || equipSummary(e),
+    });
+  }
+  const pool = gachaPoolOf(data).map((name) => ({ name, rarity: gachaRarityOfName(data, name) }));
+  return { townTier: Math.max(1, Math.floor(Number(shopTier) || 1)), seed, pool, equipment };
+}
+
+/** 商城当日货架状态：跨过自然日自动重置免费刷新次数，并换回当天初始货架。 */
+function mallDayStateOf(
+  s: { mallDate?: string; mallFreeUsed?: number; mallPaidCount?: number; mallSeed?: number },
+  today: string,
+) {
+  const sameDay = s.mallDate === today;
+  const freeUsed = sameDay ? clamp(Math.floor(Number(s.mallFreeUsed) || 0), 0, MALL_FREE_REFRESH_PER_DAY) : 0;
+  const paidCount = sameDay ? Math.max(0, Math.floor(Number(s.mallPaidCount) || 0)) : 0;
+  const seed = sameDay && s.mallSeed ? (s.mallSeed >>> 0) : hashSeed(`km-mall:${today}`);
+  return { sameDay, freeUsed, paidCount, seed, freeLeft: MALL_FREE_REFRESH_PER_DAY - freeUsed };
+}
+
+/**
+ * 商城发放：把 offer 的奖励写进状态副本，返回提示文案（金购 / 券购共用）。
+ * 不改金、不扣券，只负责「获得什么」。
+ */
+function applyMallReward(
+  data: GameData | null,
+  prev: Snap,
+  offer: MallOffer,
+  give: (party: Member[], name: string, count: number) => { party: Member[]; left: number },
+): { patch: Partial<Snap>; note: string } {
+  if (offer.kind === "soul-random" || offer.kind === "soul-rare" || offer.kind === "soul-fixed") {
+    if (!data) return { patch: {}, note: "数据未就绪，未能获得元神" };
+    let name = offer.target ?? "";
+    if (offer.kind !== "soul-fixed") {
+      const all = gachaPoolOf(data);
+      const rare = offer.kind === "soul-rare"
+        ? all.filter((n) => {
+          const r = gachaRarityOfName(data, n);
+          return r === "SSR" || r === "Ultra";
+        })
+        : all;
+      const pool = rare.length > 0 ? rare : all;
+      if (pool.length === 0) return { patch: {}, note: "招募池为空，未能获得元神" };
+      name = pickGachaSoulName(data, pool);
+    }
+    if (!name) return { patch: {}, note: "未指定元神武将" };
+    const rarity = gachaRarityOfName(data, name);
+    const after = (prev.souls[name] ?? 0) + offer.amount;
+    return {
+      patch: { souls: { ...prev.souls, [name]: after } },
+      note: `获得「${name}」元神 ×${offer.amount}（${rarity} · 当前 ${after}）`,
+    };
+  }
+  if (offer.kind === "shard") {
+    const after = Math.max(0, Math.floor(Number(prev.soulShards) || 0)) + offer.amount;
+    return {
+      patch: { soulShards: after },
+      note: `获得 武将碎片 ×${offer.amount}（当前 ${after}，每 ${MALL_SHARD_COST} 枚可合成元神）`,
+    };
+  }
+  if ((offer.kind === "item" || offer.kind === "equipment") && offer.target) {
+    const res = give(prev.party, offer.target, offer.amount);
+    const got = offer.amount - res.left;
+    return {
+      patch: { party: res.party },
+      note: res.left > 0
+        ? `物品栏已满，${offer.target} ×${got} 已放入随身物品栏`
+        : `获得 ${offer.target} ×${offer.amount}，已放入随身物品栏`,
+    };
+  }
+  return { patch: {}, note: "已购买" };
+}
+
+/** 按当日货架种子重新生成货架并查找某件商品（避免拿旧货架的 offer 下单）。 */
+function mallOfferOf(data: GameData, s: Snap, offerId: string): MallOffer | null {
+  const day = mallDayStateOf(s, localDateKey(new Date()));
+  const shelf = mallShelfFor(mallShelfInputOf(data, s.shopTier, day.seed));
+  for (const tab of MALL_TABS) {
+    const hit = shelf[tab].find((o) => o.id === offerId);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 /** 原版 Character.TerrainNames：平2 山4 水8 */
@@ -1184,6 +1285,13 @@ interface SavePayload {
   gachaPity?: number;
   /** 已签到日期（YYYY-MM-DD，按本地自然日记录）。 */
   checkinDates?: string[];
+  /** 武将碎片：商城「碎片」分区购入，每 10 枚可在元神页合成 1 个随机常驻武将元神。 */
+  soulShards?: number;
+  /** 商城货架：所属自然日（YYYY-MM-DD）、当日已用免费刷新次数、已用券刷新次数、当前货架种子。 */
+  mallDate?: string;
+  mallFreeUsed?: number;
+  mallPaidCount?: number;
+  mallSeed?: number;
   /** 野外已战胜过的敌将名（提高再次遭遇概率）。 */
   defeatedEnemies?: string[];
   /** 千层塔限时试炼：期号、当前层（下一层待挑战）、历史最高通过层。 */
@@ -1228,8 +1336,15 @@ interface Snap {
   /** 已进入过的最高档武器店级别（1 起），用于商城装备解锁。 */
   shopTier: number;
   souls: Record<string, number>;
+  /** 武将碎片：商城「碎片」分区购入，每 10 枚可在元神页合成 1 个随机常驻武将元神。 */
+  soulShards: number;
   gachaPity: number;
   checkinDates: string[];
+  /** 商城货架：所属自然日（YYYY-MM-DD）、当日已用免费刷新次数、已用券刷新次数、当前货架种子。 */
+  mallDate: string;
+  mallFreeUsed: number;
+  mallPaidCount: number;
+  mallSeed: number;
   defeatedEnemies: string[];
   towerSeason: string;
   towerFloor: number;
@@ -1437,6 +1552,11 @@ function makeSavePayload(
     souls: s.souls,
     gachaPity: s.gachaPity,
     checkinDates: s.checkinDates,
+    soulShards: s.soulShards,
+    mallDate: s.mallDate,
+    mallFreeUsed: s.mallFreeUsed,
+    mallPaidCount: s.mallPaidCount,
+    mallSeed: s.mallSeed,
     defeatedEnemies: s.defeatedEnemies,
     towerSeason: s.towerSeason,
     towerFloor: s.towerFloor,
@@ -1852,8 +1972,13 @@ const EMPTY_SNAP: Snap = {  ready: false,
   archived: [],
   shopTier: 1,
   souls: {},
+  soulShards: 0,
   gachaPity: 0,
   checkinDates: [],
+  mallDate: "",
+  mallFreeUsed: 0,
+  mallPaidCount: 0,
+  mallSeed: 0,
   defeatedEnemies: [],
   towerSeason: "",
   towerFloor: 1,
@@ -6763,6 +6888,11 @@ const openShop = useCallback(async () => {
       archived: loadArchived,
       shopTier: Math.max(1, Math.floor(Number(save.shopTier) || 1)),
       souls: loadSouls,
+      soulShards: Math.max(0, Math.floor(Number(save.soulShards) || 0)),
+      mallDate: typeof save.mallDate === "string" ? save.mallDate : "",
+      mallFreeUsed: Math.max(0, Math.floor(Number(save.mallFreeUsed) || 0)),
+      mallPaidCount: Math.max(0, Math.floor(Number(save.mallPaidCount) || 0)),
+      mallSeed: Math.max(0, Math.floor(Number(save.mallSeed) || 0)),
       gachaPity: Math.max(0, Math.min(GACHA_SSR_PITY - 1, Math.floor(Number(save.gachaPity) || 0))),
       checkinDates: loadCheckinDates,
       defeatedEnemies: loadDefeatedEnemies,
@@ -7209,83 +7339,164 @@ const closeGachaRolls = useCallback(() => {
   });
 }, [mutate]);
 
-/** 军帐 · 商城：用当期孔明券兑换元神 / 道具 / 装备（券在服务端扣减，成功后发放奖励）。 */
-const buyMallOffer = useCallback(async (offerId: string) => {
-  const offer = KONGMING_MALL_OFFERS.find((o) => o.id === offerId);
-  if (!offer) return;
-  const preData = currentData();
-  if (offer.kind === "equipment" && !mallOffersFor(preData, snapRef.current.shopTier).some((o) => o.id === offer.id)) {
-    toast("商城装备尚未解锁：先探索更高一级的武器店");
-    return;
-  }
-  if (!activity) { toast("请先登录并在孔明传活动开启后兑换"); return; }
-  if (activity.status !== "active") { toast("孔明传活动未开启或不在活动期内"); return; }
-  if (couponTickets < offer.tickets) {
-    toast(`${activity.couponName}不足：需要 ${offer.tickets} 张，现有 ${couponTickets} 张`);
-    return;
-  }
+/** 商城内的提示：同时写进面板底部提示条（mallNote，持久可见）并弹 toast。 */
+const mallNotice = useCallback((message: string) => {
+  mutate((prev) => prev.panel?.kind === "mall" ? { ...prev, panel: { ...prev.panel, note: message } } : prev);
+  toast(message);
+}, [mutate, toast]);
+
+/** 军帐 · 商城：金购走本地存档扣金，券购走服务端扣券；成功后发放奖励。 */
+const buyMallOffer = useCallback(async (offerId: string, currency: "gold" | "coupon") => {
+  const d = currentData();
   const s = snapRef.current;
-  if ((offer.kind === "item" || offer.kind === "equipment") && offer.target) {
-    if (!s.party.some((m) => bagHasRoom(m.bag, offer.target!))) {
-      toast("随身物品栏已满（每名武将 8 格）");
-      return;
-    }
+  const offer = mallOfferOf(d, s, offerId);
+  if (!offer) { mallNotice("商品已刷新，请重新选择"); return; }
+  const isGold = currency === "gold";
+  if (isGold && offer.gold == null) {
+    mallNotice(`「${offer.label}」高于当前城镇售卖等级一档，只能用工券购买`);
+    return;
   }
-  mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note: `正在兑换 ${offer.label}…` } } : prev);
+  if ((offer.kind === "item" || offer.kind === "equipment") && offer.target
+    && !s.party.some((m) => bagHasRoom(m.bag, offer.target!))) {
+    mallNotice("随身物品栏已满（每名武将 8 格）");
+    return;
+  }
+  if (isGold) {
+    const cost = offer.gold!;
+    if (s.money < cost) { mallNotice(`金不足：需要 ${cost} 金，现有 ${s.money} 金`); return; }
+    let note = "";
+    mutate((prev) => {
+      if (prev.money < cost) return prev;
+      const res = applyMallReward(d, prev, offer, giveItemToParty);
+      note = res.note;
+      return {
+        ...prev,
+        ...res.patch,
+        money: prev.money - cost,
+        activityConsumeGold: (prev.activityConsumeGold ?? 0) + cost,
+        panel: prev.panel ? { ...prev.panel, note: `${res.note} · 花费 ${cost} 金` } : prev.panel,
+      };
+    });
+    if (note) toast(note);
+    return;
+  }
+  if (!activity) { mallNotice("请先登录并在孔明传活动开启后兑换"); return; }
+  if (activity.status !== "active") { mallNotice("孔明传活动未开启或不在活动期内"); return; }
+  if (couponTickets < offer.tickets) {
+    mallNotice(`${activity.couponName}不足：需要 ${offer.tickets} 张，现有 ${couponTickets} 张`);
+    return;
+  }
+  mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note: `正在用 ${offer.tickets} 张${activity.couponName}购买 ${offer.label}…` } } : prev);
   try {
-    const result = await buyKongmingMallOfferAction({ offerId: offer.id });
+    const result = await buyKongmingMallOfferAction({ offerId: mallCouponOfferId(offer.tickets) });
     if (!result.success) {
       mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note: result.message } } : prev);
       toast(result.message);
       return;
     }
     setCouponTickets(result.remaining ?? Math.max(0, couponTickets - offer.tickets));
-    const d = currentData();
     let note = result.message;
-    if (offer.kind === "soul-random") {
-      const pool = gachaPoolOf(d);
-      if (pool.length === 0) {
-        note = "招募池为空，未能获得元神";
-        mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note } } : prev);
-      } else {
-        const name = pickGachaSoulName(d, pool);
-        const rarity = gachaRarityOfName(d, name);
-        const after = (snapRef.current.souls[name] ?? 0) + offer.amount;
-        mutate((prev) => ({
-          ...prev,
-          souls: { ...prev.souls, [name]: (prev.souls[name] ?? 0) + offer.amount },
-          panel: prev.panel ? { ...prev.panel, note: `获得「${name}」元神 ×${offer.amount}（${rarity} · 当前 ${after}）` } : prev.panel,
-        }));
-        note = `获得「${name}」元神 ×${offer.amount}（${rarity}）`;
-      }
-    } else if ((offer.kind === "item" || offer.kind === "equipment") && offer.target) {
-      const target = offer.target;
-      let left = 0;
-      mutate((prev) => {
-        const res = giveItemToParty(prev.party, target, offer.amount);
-        left = res.left;
-        return {
-          ...prev,
-          party: res.party,
-          panel: prev.panel ? {
-            ...prev.panel,
-            note: res.left > 0
-              ? `物品栏已满，${target} ×${offer.amount - res.left} 已放入随身物品栏`
-              : `获得 ${target} ×${offer.amount}，已放入随身物品栏`,
-          } : prev.panel,
-        };
-      });
-      note = left > 0 ? `获得 ${target} ×${offer.amount - left}（物品栏已满，其余未入库）` : `获得 ${target} ×${offer.amount}`;
-    } else {
-      mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note } } : prev);
-    }
+    mutate((prev) => {
+      const res = applyMallReward(currentData(), prev, offer, giveItemToParty);
+      note = res.note;
+      return { ...prev, ...res.patch, panel: prev.panel ? { ...prev.panel, note: res.note } : prev.panel };
+    });
     toast(note);
   } catch (error) {
     const message = error instanceof Error ? error.message : "兑换失败，请稍后重试";
     mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note: message } } : prev);
     toast(message);
   }
-}, [activity, couponTickets, currentData, giveItemToParty, mutate, toast]);
+}, [activity, couponTickets, currentData, giveItemToParty, mallNotice, mutate, toast]);
+
+/** 军帐 · 商城：刷新货架。每天前 3 次免费，用完后每次消耗 1 张当期券（服务端扣券）。 */
+const refreshMallShelf = useCallback(async () => {
+  const today = localDateKey(new Date());
+  const day = mallDayStateOf(snapRef.current, today);
+  const nextSeedFor = (freeUsed: number, paidCount: number) => {
+    let seed = mallNextSeed(today, freeUsed, paidCount);
+    if (seed === day.seed) seed = (seed + 1) >>> 0;
+    return seed;
+  };
+  if (day.freeLeft > 0) {
+    const freeUsed = day.freeUsed + 1;
+    const seed = nextSeedFor(freeUsed, day.paidCount);
+    const freeLeftAfter = Math.max(0, MALL_FREE_REFRESH_PER_DAY - freeUsed);
+    mutate((prev) => ({
+      ...prev,
+      mallDate: today,
+      mallSeed: seed,
+      mallFreeUsed: freeUsed,
+      mallPaidCount: day.paidCount,
+      panel: prev.panel?.kind === "mall"
+        ? { ...prev.panel, cursor: 0, note: `已刷新货架（今日免费刷新剩余 ${freeLeftAfter} 次）` }
+        : prev.panel,
+    }));
+    toast(`已刷新货架 · 今日剩余免费刷新 ${freeLeftAfter} 次`);
+    return;
+  }
+  if (!activity || activity.status !== "active") {
+    mallNotice("今日免费刷新已用完，之后刷新需要活动券（请先登录并在活动期内）");
+    return;
+  }
+  if (couponTickets < MALL_REFRESH_TICKET_COST) {
+    mallNotice(`今日 ${MALL_FREE_REFRESH_PER_DAY} 次免费刷新已用完，用券刷新需要 ${MALL_REFRESH_TICKET_COST} 张${activity.couponName}（现有 ${couponTickets} 张）`);
+    return;
+  }
+  mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note: `正在用 ${MALL_REFRESH_TICKET_COST} 张${activity.couponName}刷新货架…` } } : prev);
+  try {
+    const result = await buyKongmingMallOfferAction({ offerId: MALL_REFRESH_OFFER_ID });
+    if (!result.success) {
+      mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note: result.message } } : prev);
+      toast(result.message);
+      return;
+    }
+    setCouponTickets(result.remaining ?? Math.max(0, couponTickets - MALL_REFRESH_TICKET_COST));
+    const paidCount = day.paidCount + 1;
+    const seed = nextSeedFor(day.freeUsed, paidCount);
+    mutate((prev) => ({
+      ...prev,
+      mallDate: today,
+      mallSeed: seed,
+      mallFreeUsed: day.freeUsed,
+      mallPaidCount: paidCount,
+      panel: prev.panel?.kind === "mall"
+        ? { ...prev.panel, cursor: 0, note: `已用 ${MALL_REFRESH_TICKET_COST} 张${activity.couponName}刷新货架` }
+        : prev.panel,
+    }));
+    toast(`已用 ${MALL_REFRESH_TICKET_COST} 张${activity.couponName}刷新货架`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "刷新失败，请稍后重试";
+    mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note: message } } : prev);
+    toast(message);
+  }
+}, [activity, couponTickets, mallNotice, mutate, toast]);
+
+/** 元神页 · 武将碎片合成：消耗 10 枚武将碎片换 1 个随机常驻武将元神。 */
+const synthesizeSoulShard = useCallback(() => {
+  const d = currentData();
+  const s = snapRef.current;
+  const have = Math.max(0, Math.floor(Number(s.soulShards) || 0));
+  if (have < MALL_SHARD_COST) { toast(`武将碎片不足：合成需要 ${MALL_SHARD_COST} 枚，现有 ${have} 枚`); return; }
+  const pool = gachaPoolOf(d);
+  if (pool.length === 0) { toast("招募池为空，无法合成"); return; }
+  const name = pickGachaSoulName(d, pool);
+  const rarity = gachaRarityOfName(d, name);
+  let note = "";
+  mutate((prev) => {
+    const left = Math.max(0, Math.floor(Number(prev.soulShards) || 0));
+    if (left < MALL_SHARD_COST) { note = `武将碎片不足：合成需要 ${MALL_SHARD_COST} 枚，现有 ${left} 枚`; return prev; }
+    const after = (prev.souls[name] ?? 0) + 1;
+    note = `消耗 ${MALL_SHARD_COST} 枚武将碎片，获得「${name}」元神 ×1（${rarity} · 当前 ${after}）`;
+    return {
+      ...prev,
+      soulShards: left - MALL_SHARD_COST,
+      souls: { ...prev.souls, [name]: after },
+      panel: prev.panel ? { ...prev.panel, note } : prev.panel,
+    };
+  });
+  if (note) toast(note);
+}, [currentData, mutate, toast]);
 
   /** 每日签到：按本地自然日领取当天（周一至周日对应）的物品奖励，并写入 checkinDates。 */
   const claimDailyCheckin = useCallback(() => {
@@ -7543,8 +7754,13 @@ const useSkillInfo = useCallback((name: string) => {
       archived: [],
       shopTier: 1,
       souls: {},
+      soulShards: 0,
       gachaPity: 0,
       checkinDates: [],
+      mallDate: "",
+      mallFreeUsed: 0,
+      mallPaidCount: 0,
+      mallSeed: 0,
       defeatedEnemies: [],
       towerSeason: "",
       towerFloor: 1,
@@ -8453,10 +8669,12 @@ const useSkillInfo = useCallback((name: string) => {
       }
       if (p.kind === "souls") {
         if (key === "KeyK") { closePanel(); return; }
-        // 元神页：查看持有元神，已有武将 J 升星，未拥有且满 10 元神 J 合成 1★。
+        // 元神页：查看持有元神，已有武将 J 升星，未拥有且满 10 元神 J 合成 1★；末尾一行用 10 枚武将碎片合成随机元神。
         const entries = soulEntriesOf(s.party, s.reserve, s.souls);
-        if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? Math.max(1, entries.length) - 1 : 1)) % Math.max(1, entries.length) } } : prev);
+        const total = Math.max(1, entries.length + 1);
+        if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? total - 1 : 1)) % total } } : prev);
         if (key === "KeyJ") {
+          if (p.cursor >= entries.length) { synthesizeSoulShard(); return; }
           const e = entries[p.cursor];
           if (e) { if (e.owned) upgradeMemberStar(e.name); else synthesizeMember(e.name); }
         }
@@ -8480,13 +8698,33 @@ const useSkillInfo = useCallback((name: string) => {
       }
       if (p.kind === "mall") {
         if (key === "KeyK") { closePanel(); return; }
-        // 商城页：用当期孔明券兑换元神 / 道具 / 装备，装备受已探索武器店档位限制。
-        const mallOffers = dataRef.current ? mallOffersFor(dataRef.current, s.shopTier) : [];
-        const count = Math.max(1, mallOffers.length);
-        if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? count - 1 : 1)) % count, note: null } } : prev);
-        if (key === "KeyJ") {
-          const offer = mallOffers[p.cursor];
-          if (offer) void buyMallOffer(offer.id);
+        // 商城页：Q/E 切换分区，W/S/A/D 在 3 列商品卡片间移动，J 金购，L 券购，R 刷新货架。
+        const tabIdx = clamp(p.mallTab ?? 0, 0, MALL_TABS.length - 1);
+        const shelf = dataRef.current
+          ? mallShelfFor(mallShelfInputOf(dataRef.current, s.shopTier, mallDayStateOf(s, localDateKey(new Date())).seed))
+          : null;
+        const offers = shelf ? shelf[MALL_TABS[tabIdx]] : [];
+        const count = Math.max(1, offers.length);
+        const moveCursor = (delta: number) => mutate((prev) => prev.panel ? {
+          ...prev,
+          panel: { ...prev.panel, cursor: (((clamp(prev.panel.cursor, 0, count - 1) + delta) % count) + count) % count, note: null },
+        } : prev);
+        if (key === "KeyQ" || key === "KeyE") {
+          const delta = key === "KeyQ" ? -1 : 1;
+          mutate((prev) => prev.panel ? {
+            ...prev,
+            panel: { ...prev.panel, mallTab: (tabIdx + delta + MALL_TABS.length) % MALL_TABS.length, cursor: 0, note: null },
+          } : prev);
+          return;
+        }
+        if (key === "KeyW") { moveCursor(-3); return; }
+        if (key === "KeyS") { moveCursor(3); return; }
+        if (key === "KeyA") { moveCursor(-1); return; }
+        if (key === "KeyD") { moveCursor(1); return; }
+        if (key === "KeyR") { void refreshMallShelf(); return; }
+        if (key === "KeyJ" || key === "KeyL") {
+          const offer = offers[clamp(p.cursor, 0, Math.max(0, offers.length - 1))];
+          if (offer) void buyMallOffer(offer.id, key === "KeyJ" ? "gold" : "coupon");
         }
         return;
       }
@@ -8701,7 +8939,7 @@ const useSkillInfo = useCallback((name: string) => {
       else if (key === "KeyJ") void interact();
       else if (key === "KeyK") closePanel();
     }
-  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, claimDailyCheckin, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, saveGame, sellShopItem, startNewGame, startTowerFloor, startYellowTurban, swapReserveWithParty, synthesizeMember, toast, transferItem, unequipItem, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
+  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, claimDailyCheckin, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, refreshMallShelf, saveGame, sellShopItem, startNewGame, startTowerFloor, startYellowTurban, swapReserveWithParty, synthesizeMember, synthesizeSoulShard, toast, transferItem, unequipItem, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
 
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
@@ -8949,6 +9187,14 @@ const useSkillInfo = useCallback((name: string) => {
     if (s.panel.kind === "inventory" && s.panel.stage !== "transfer") {
       virtualExtras.push({ code: "KeyL", label: "L", sub: "转交" });
     }
+    if (s.panel.kind === "mall") {
+      virtualExtras.push(
+        { code: "KeyQ", label: "Q", sub: "上区" },
+        { code: "KeyE", label: "E", sub: "下区" },
+        { code: "KeyL", label: "L", sub: "券购" },
+        { code: "KeyR", label: "R", sub: "刷新" },
+      );
+    }
   }
   if (!s.panel && s.room && s.room.tab === "storage" && s.room.storageMode === "deposit") {
     virtualExtras.push(
@@ -9110,7 +9356,9 @@ const useSkillInfo = useCallback((name: string) => {
   const battleCommands = pendingUnit?.key === battleLeaderKey
     ? ["攻击", "总攻", "谋略", "部将", "宝物", "撤退"]
     : ["攻击", "防御", "谋略", "部将", "宝物", ""];
-  const visibleMallOffers = mallOffersFor(data, s.shopTier);
+  // 商城当日货架：按当日种子生成 5 个分区（每区 ≤ 6 件），跨天自动重置免费刷新次数并换新货。
+  const mallDay = mallDayStateOf(s, localDateKey(new Date()));
+  const mallShelf = s.panel?.kind === "mall" ? mallShelfFor(mallShelfInputOf(data, s.shopTier, mallDay.seed)) : null;
   const equipmentInv = (() => {
     const eqTarget = s.party[clamp(s.panel?.member ?? 0, 0, Math.max(0, s.party.length - 1))];
     const totals = new Map<string, number>();
@@ -9162,7 +9410,7 @@ const useSkillInfo = useCallback((name: string) => {
           大厅：初出茅庐 新游戏 · 匡扶汉室 读档 · 厉兵秣马 设置 · 解甲归田 退出；探索时使用底部功能栏与顶栏按钮
         </p>
       </div>
-      <div ref={frameWrapRef} className={`${styles.frameWrap} ${fullscreenView ? styles.frameWrapFull : ""} ${s.panel?.kind === "yellowturban" ? styles.frameWrapYtModal : ""}`}>
+      <div ref={frameWrapRef} className={`${styles.frameWrap} ${fullscreenView ? styles.frameWrapFull : ""} ${s.panel?.kind === "yellowturban" ? styles.frameWrapYtModal : ""} ${s.panel?.kind === "mall" ? styles.frameWrapMallModal : ""}`}>
       <div className={`${styles.frame} ${s.shake ? styles.shake : ""}`}>
         {s.screen === "loading" && (
           <div className={styles.loading}>
@@ -10579,13 +10827,16 @@ const useSkillInfo = useCallback((name: string) => {
               {panel.kind === "souls" && (() => {
                 const entries = soulEntriesOf(s.party, s.reserve, s.souls);
                 const total = Object.values(s.souls).reduce((a, b) => a + Math.max(0, b), 0);
+                const shards = Math.max(0, Math.floor(Number(s.soulShards) || 0));
+                const shardRow = entries.length;
+                const shardReady = shards >= MALL_SHARD_COST;
                 return (
                   <div className={styles.panelBody} data-km-scroll="1">
                     <div className={styles.moneyLine}>
-                      持有元神 <b>{entries.length} 种 · {total} 个</b>
+                      持有元神 <b>{entries.length} 种 · {total} 个</b>　武将碎片 <b>{shards} 枚</b>
                       <span className={styles.formationHint}>1★ 合成 10 · 升星 1→2 需 20 / 2→3 需 50 / 3→4 需 120 / 4→5 需 250</span>
                     </div>
-                    {entries.length === 0 && <p className={styles.emptyText}>尚无元神（常驻招募重复武将可转化，商城可用券兑换）</p>}
+                    {entries.length === 0 && <p className={styles.emptyText}>尚无元神（常驻招募重复武将可转化，商城可用金 / 券兑换）</p>}
                     {entries.map((e, i) => {
                       const action = e.owned
                         ? e.star >= MAX_STAR
@@ -10614,7 +10865,22 @@ const useSkillInfo = useCallback((name: string) => {
                         </div>
                       );
                     })}
-                    <p className={styles.partyHint}>W/S 选择　J 升星／合成 1★　K 返回</p>
+                    <div
+                      data-km-cursor={panel.cursor === shardRow ? "1" : undefined}
+                      className={`${styles.listRow} ${panel.cursor === shardRow ? styles.rowOn : ""}`}
+                      onClick={() => {
+                        mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: shardRow } } : prev);
+                        fireKey("KeyJ");
+                      }}
+                    >
+                      <span>武将碎片 ×{shards}</span>
+                      <span>
+                        {shardReady
+                          ? `◆ J 合成随机元神 ×1（消耗 ${MALL_SHARD_COST} 枚）`
+                          : `集齐 ${MALL_SHARD_COST} 枚可合成 1 个随机常驻武将元神（现有 ${shards}）`}
+                      </span>
+                    </div>
+                    <p className={styles.partyHint}>W/S 选择　J 升星／合成 1★／碎片合成元神　K 返回</p>
                   </div>
                 );
               })()}
@@ -10668,31 +10934,112 @@ const useSkillInfo = useCallback((name: string) => {
 
               {panel.kind === "mall" && (() => {
                 const couponName = activity?.couponName ?? "孔明券";
+                const tabIdx = clamp(panel.mallTab ?? 0, 0, MALL_TABS.length - 1);
+                const tab = MALL_TABS[tabIdx];
+                const offers = mallShelf ? mallShelf[tab] : [];
+                const freeLeft = mallDay.freeLeft;
+                const setTab = (i: number) => mutate((prev) => prev.panel ? {
+                  ...prev,
+                  panel: { ...prev.panel, mallTab: ((i % MALL_TABS.length) + MALL_TABS.length) % MALL_TABS.length, cursor: 0, note: null },
+                } : prev);
+                const selectOffer = (i: number) => mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i, note: null } } : prev);
+                const artOf = (offer: MallOffer) => {
+                  if (offer.soulOf) {
+                    const src = gachaImageOf(offer.soulOf);
+                    const pal = data.palettes.get(offer.soulOf)
+                      ?? data.palettes.get(data.characters.get(offer.soulOf)?.profile ?? "")
+                      ?? null;
+                    return src
+                      ? <TintedSprite className={styles.mallArtSprite} src={src} palette={pal} alt="" />
+                      : <span className={styles.mallArtGlyph} data-kind={offer.kind}>{offer.glyph || "魂"}</span>;
+                  }
+                  if (offer.image) return <img className={styles.mallArtImg} src={offer.image} alt="" loading="lazy" />;
+                  return <span className={styles.mallArtGlyph} data-kind={offer.kind}>{offer.glyph}</span>;
+                };
                 return (
-                  <div className={styles.panelBody} data-km-scroll="1">
-                    <div className={styles.moneyLine}>
-                      所持 <b>{activity ? `${couponName} ${couponTickets} 张` : "未登录 / 无活动券"}</b>
-                      <span className={styles.formationHint}>J 兑换</span>
+                  <div className={`${styles.panelBody} ${styles.mallBody}`} data-km-scroll="1">
+                    <div className={styles.mallTop}>
+                      <div className={styles.mallWallet}>
+                        <span className={styles.mallWalletItem}><Money kind="gold" amount={s.money} /><em>金</em></span>
+                        <span className={styles.mallWalletItem}><Money kind="coupon" amount={activity ? couponTickets : 0} /><em>{activity ? couponName : "未登录 · 无活动券"}</em></span>
+                        <span className={styles.mallWalletItem}><b>{s.soulShards ?? 0}</b><em>武将碎片</em></span>
+                      </div>
+                      <button
+                        type="button"
+                        className={`${styles.mallRefreshBtn} ${freeLeft <= 0 ? styles.mallRefreshPaid : ""}`}
+                        onClick={() => void refreshMallShelf()}
+                      >
+                        <RefreshCw size="0.95em" />
+                        <span>刷新货架</span>
+                        <small>{freeLeft > 0 ? `今日免费 ${freeLeft}/${MALL_FREE_REFRESH_PER_DAY} 次` : `今日免费已用完 · ${MALL_REFRESH_TICKET_COST} 券/次`}</small>
+                        <i>R</i>
+                      </button>
                     </div>
-                    {visibleMallOffers.map((offer, i) => {
-                      const short = couponTickets < offer.tickets;
-                      return (
-                        <div
-                          key={offer.id}
-                          data-km-cursor={panel.cursor === i ? "1" : undefined}
-                          className={`${styles.listRow} ${panel.cursor === i ? styles.rowOn : ""}`}
-                          onClick={() => {
-                            mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: i } } : prev);
-                            fireKey("KeyJ");
-                          }}
+                    <div className={styles.mallTabs} role="tablist">
+                      {MALL_TABS.map((t, i) => (
+                        <button
+                          key={t}
+                          type="button"
+                          role="tab"
+                          aria-selected={i === tabIdx}
+                          className={`${styles.mallTab} ${i === tabIdx ? styles.mallTabOn : ""}`}
+                          onClick={() => setTab(i)}
                         >
-                          <span>[{offer.category}] {offer.label}</span>
-                          <span><Money kind="coupon" amount={offer.tickets} />{short ? "（券不足）" : ""}　<em>{offer.desc}</em></span>
-                        </div>
-                      );
-                    })}
-                    {panel.note && <div className={styles.moneyLine}>提示：<b>{panel.note}</b></div>}
-                    <p className={styles.partyHint}>W/S 选择　J 用 {couponName} 兑换　K 返回</p>
+                          {t}
+                          <small>{mallShelf ? mallShelf[t].length : 0}</small>
+                        </button>
+                      ))}
+                    </div>
+                    <div className={styles.mallTabDesc}>{MALL_TAB_DESC[tab]}</div>
+                    {offers.length === 0 ? (
+                      <p className={styles.emptyText}>本分区今日暂无可售商品，点右上角「刷新货架」换一批。</p>
+                    ) : (
+                      <div className={styles.mallGrid}>
+                        {offers.map((offer, i) => {
+                          const selected = panel.cursor === i;
+                          const goldShort = offer.gold != null && s.money < offer.gold;
+                          const couponShort = couponTickets < offer.tickets;
+                          return (
+                            <div
+                              key={offer.id}
+                              data-km-cursor={selected ? "1" : undefined}
+                              data-km-offer={offer.id}
+                              className={`${styles.mallCard} ${selected ? styles.mallCardOn : ""} ${offer.gold == null ? styles.mallCardCouponOnly : ""}`}
+                              onClick={() => selectOffer(i)}
+                            >
+                              <div className={styles.mallArt}>
+                                {artOf(offer)}
+                                {offer.tier > 0 && <span className={styles.mallTier}>{offer.tier} 档</span>}
+                              </div>
+                              <div className={styles.mallName}>{offer.label}</div>
+                              <div className={styles.mallDesc}>{offer.desc}</div>
+                              <div className={styles.mallPrices}>
+                                {offer.gold != null ? (
+                                  <button
+                                    type="button"
+                                    className={`${styles.mallBuy} ${styles.mallBuyGold} ${goldShort ? styles.mallBuyShort : ""}`}
+                                    onClick={(e) => { e.stopPropagation(); selectOffer(i); void buyMallOffer(offer.id, "gold"); }}
+                                  >
+                                    <Money kind="gold" amount={offer.gold} /><small>J</small>
+                                  </button>
+                                ) : (
+                                  <span className={styles.mallNoGold}>高于城镇等级 · 仅券购</span>
+                                )}
+                                <button
+                                  type="button"
+                                  className={`${styles.mallBuy} ${styles.mallBuyCoupon} ${couponShort ? styles.mallBuyShort : ""}`}
+                                  onClick={(e) => { e.stopPropagation(); selectOffer(i); void buyMallOffer(offer.id, "coupon"); }}
+                                >
+                                  <Money kind="coupon" amount={offer.tickets} /><small>L</small>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {panel.note && <div className={styles.mallNote}>提示：<b>{panel.note}</b></div>}
+                    <p className={styles.partyHint}>Q/E 切换分区　W/S/A/D 选商品　J 金购买　L 券购买　R 刷新货架　K 返回</p>
                   </div>
                 );
               })()}
