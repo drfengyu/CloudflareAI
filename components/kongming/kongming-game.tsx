@@ -68,13 +68,39 @@ import {
   type MallShelfInput,
   type MallTab,
 } from "@/lib/kongming/mall";
+import {
+  HANJU_CITIES,
+  HANJU_CLEAR_ITEMS,
+  HANJU_CLEAR_MONEY,
+  HANJU_EXCLUDED,
+  HANJU_FACTION_NAMES,
+  HANJU_FACTION_ORDER,
+  HANJU_NEIGHBORS,
+  HANJU_OWNER_NAMES,
+  HANJU_SQUAD_MAX,
+  createHanjuGame,
+  hanjuAdjacent,
+  hanjuAttackOdds,
+  hanjuCityName,
+  hanjuEndTurn,
+  hanjuHashSeed,
+  hanjuOddsLabel,
+  hanjuOwnerCounts,
+  hanjuPlayerAct,
+  hanjuPlayerRest,
+  normalizeHanjuState,
+  type HanjuActionResult,
+  type HanjuChar,
+  type HanjuGeneral,
+  type HanjuState,
+} from "@/lib/kongming/hanju";
 import { EQUIP_SLOT_COUNT, EQUIP_TYPE_LABELS, equipCrit, equipDodge, equipSummary } from "@/lib/kongming/extra-equipment";
 import type { ActivityCouponView } from "@/lib/activity/coupons";
 import { KongmingCouponPanel } from "./kongming-coupon-panel";
 import { gameAudio } from "@/lib/game/audio";
 import { SoundToggle } from "@/components/activity/sound-toggle";
 import {
-  Backpack, BookOpen, CalendarCheck, ChevronLeft, Coins, Compass, Crown, Flame, Gem, LogOut, RefreshCw, Save, ScrollText, Settings, Shield, ShoppingBag, Sparkles, Swords, Tent, Ticket, Users, type LucideIcon,
+  Backpack, BookOpen, CalendarCheck, Castle, ChevronLeft, Coins, Compass, Crown, Flame, Gem, LogOut, RefreshCw, Save, ScrollText, Settings, Shield, ShoppingBag, Sparkles, Swords, Tent, Ticket, Users, type LucideIcon,
 } from "lucide-react";
 import { TintedSprite, TintedSvgSprite } from "./tinted-sprite";
 import { tintSprite } from "@/lib/kongming/tint";
@@ -226,6 +252,7 @@ type PanelKind =
   | "summon"
   | "tower"
   | "yellowturban"
+  | "hanju"
   | "story";
 
 /** 军帐根菜单顺序；末尾“返回”不占 PanelKind。 */
@@ -1300,6 +1327,8 @@ interface SavePayload {
   towerBest?: number;
   /** 限时活动「黄巾起义」本期期号；过期后本期事件旗标重置。 */
   ytSeason?: string;
+  /** 限时活动「半熟英雄」当前对局（含期号，跨期自动失效可重开）。 */
+  hanju?: HanjuState | null;
   /** 券房寄存处的物品。 */
   storage?: BagSlot[];
   money: number;
@@ -1350,6 +1379,7 @@ interface Snap {
   towerFloor: number;
   towerBest: number;
   ytSeason: string;
+  hanju: HanjuState | null;
   storage: BagSlot[];
   money: number;
   /** 本档通过活动券等站外货币换得的金，计入「游戏充值活动」。 */
@@ -1562,6 +1592,7 @@ function makeSavePayload(
     towerFloor: s.towerFloor,
     towerBest: s.towerBest,
     ytSeason: s.ytSeason,
+    hanju: s.hanju,
     storage: s.storage,
     money: s.money,
     activityRechargeGold: s.activityRechargeGold ?? 0,
@@ -1984,6 +2015,7 @@ const EMPTY_SNAP: Snap = {  ready: false,
   towerFloor: 1,
   towerBest: 0,
   ytSeason: "",
+  hanju: null,
   storage: [],
   money: 0,
   activityRechargeGold: 0,
@@ -2810,6 +2842,8 @@ export default function KongmingGame({
   const returnPosRef = useRef<{ level: number; x: number; y: number; dir: [number, number] } | null>(null);
   /** 进入黄巾起义活动地图前的所在地，离开活动时原路送回。 */
   const ytReturnRef = useRef<{ level: number; x: number; y: number; dir: [number, number] } | null>(null);
+  /** 半熟英雄：关闭战报卡的回调（供键盘/落子处理器在“有战报未确认”时先收起战报）。 */
+  const dismissHanjuReportRef = useRef<(() => void) | null>(null);
   /**
    * 原版 `SceneManager.PreviousSceneName / PreviousSceneTag`：每次转场前把
    * 「离开的场景名 + 本次用的入口门 tag」记下来，`transitionType=3`（原版
@@ -5486,6 +5520,15 @@ export default function KongmingGame({
         towerFloor: s.towerFloor,
         towerBest: s.towerBest,
         ytSeason: s.ytSeason,
+        hanju: s.hanju ? {
+          season: s.hanju.season,
+          turn: s.hanju.turn,
+          status: s.hanju.status,
+          rewardClaimed: !!s.hanju.rewardClaimed,
+          owners: hanjuOwnerCounts(s.hanju),
+          generals: s.hanju.generals.filter((g) => g.faction === "player").map((g) => ({ name: g.name, city: g.cityId, hp: g.hp, maxHp: g.maxHp, soldiers: g.soldiers, acted: g.acted, alive: g.alive })),
+          report: s.hanju.report ? { title: s.hanju.report.title, captured: s.hanju.report.captured } : null,
+        } : null,
         defeatedEnemies: s.defeatedEnemies,
         battleOutcome: s.battle?.outcome ?? null,
         battleUnits: s.battle?.units.map((u) => ({
@@ -6900,6 +6943,7 @@ const openShop = useCallback(async () => {
       towerFloor: loadTowerFloor,
       towerBest: Math.min(TOWER_MAX_FLOOR, Math.max(loadTowerBest, loadTowerFloor - 1)),
       ytSeason: typeof save.ytSeason === "string" ? save.ytSeason : "",
+      hanju: normalizeHanjuState(save.hanju),
       storage: loadStorage,
       money: save.money,
       activityRechargeGold: save.activityRechargeGold ?? 0,
@@ -7594,6 +7638,125 @@ const synthesizeSoulShard = useCallback(() => {
     }
   }, [loadScene, mutate, toast]);
 
+  /* ------------------ 限时活动「半熟英雄」：点将 / 行动 / 结束回合 / 发奖 ------------------ */
+
+  /** 可点将池：content.json 里有立绘、非杂兵、武/智至少一项 ≥100 的武将（按名去重，与规则模块排除表一致）。 */
+  const hanjuPool = useCallback((): HanjuChar[] => {
+    const d = currentData();
+    const pool: HanjuChar[] = [];
+    if (!d) return pool;
+    const seen = new Set<string>();
+    for (const c of d.characters.values()) {
+      if (!c.profile || HANJU_EXCLUDED.has(c.name) || seen.has(c.name)) continue;
+      const str = c.stats[4] ?? 0;
+      const ler = c.stats[5] ?? 0;
+      if (Math.max(str, ler) < 100) continue;
+      seen.add(c.name);
+      pool.push({ name: c.name, str, ler, spd: c.stats[6] ?? 0 });
+    }
+    return pool;
+  }, [currentData]);
+
+  /** 当前期仍有效的半熟英雄对局（跨期视为过期，可重新点将）。 */
+  const hanjuActive = useCallback((): HanjuState | null => {
+    const st = snapRef.current.hanju;
+    return st && st.season === towerSeasonNow().id ? st : null;
+  }, []);
+
+  /** 点将开局：随机三名武将各带四名杂兵，半熟军据新野，与全熟军（襄阳）、夹生军（江夏）三足鼎立。 */
+  const startHanjuGame = useCallback(() => {
+    const pool = hanjuPool();
+    if (pool.length < 9) { toast("武将数据尚未就绪，请稍后再试"); return; }
+    const season = towerSeasonNow();
+    const seed = (hanjuHashSeed(`${season.id}:${Date.now()}:${Math.random()}`) >>> 0) || 1;
+    const fresh = createHanjuGame(seed, pool, season.id);
+    // 通关奖励按「期」只发一次：本期已领过的话，重新开局也沿用已领标记，不会重复发奖。
+    const prevHanju = snapRef.current.hanju;
+    const state: HanjuState = prevHanju && prevHanju.season === season.id && prevHanju.rewardClaimed ? { ...fresh, rewardClaimed: true } : fresh;
+    const homeIdx = Math.max(0, HANJU_CITIES.findIndex((c) => c.id === state.generals[0]?.cityId));
+    const names = state.generals.filter((g) => g.faction === "player").map((g) => g.name).join("、");
+    mutate((prev) => ({
+      ...prev,
+      hanju: state,
+      panel: prev.panel?.kind === "hanju" ? { ...prev.panel, member: 0, cursor: homeIdx } : prev.panel,
+      toast: null,
+    }));
+    toast(`半熟英雄开局：${names} 各带四名杂兵，抢占荆州九城！`);
+  }, [hanjuPool, mutate, toast]);
+
+  /** 落子结算：记首占赏金、本期首次九城一统时发通关奖励（金 + 物品），写回状态并提示。 */
+  const commitHanju = useCallback((res: HanjuActionResult) => {
+    if (!res.ok) { toast(res.message); return; }
+    let next = res.state;
+    const bounty = res.report?.money ?? 0;
+    const cleared = next.status === "won" && !next.rewardClaimed;
+    let party = snapRef.current.party;
+    const gains: string[] = [];
+    let left = 0;
+    if (cleared) {
+      for (const it of HANJU_CLEAR_ITEMS) {
+        const r = giveItemToParty(party, it.name, it.count);
+        party = r.party;
+        const got = it.count - r.left;
+        if (got > 0) gains.push(`${it.name}×${got}`);
+        left += r.left;
+      }
+      next = { ...next, rewardClaimed: true };
+    }
+    mutate((prev) => ({
+      ...prev,
+      party: cleared ? party : prev.party,
+      money: prev.money + bounty + (cleared ? HANJU_CLEAR_MONEY : 0),
+      hanju: next,
+      toast: null,
+    }));
+    if (cleared) {
+      toast(`半熟英雄通关！金 +${HANJU_CLEAR_MONEY}${bounty ? ` · 首占赏金 +${bounty}` : ""}${gains.length ? ` · ${gains.join("、")}` : ""}${left > 0 ? `（物品栏已满，${left} 件未发）` : ""}`);
+    } else if (res.message) {
+      toast(bounty > 0 ? `${res.message} · 赏金 +${bounty}` : res.message);
+    }
+  }, [giveItemToParty, mutate, toast]);
+
+  /** 对指定城池执行「移防 / 攻城 / 休整」（城 = 该将所在城时视为休整）。 */
+  const hanjuAct = useCallback((generalId: string, cityId: string) => {
+    const st = hanjuActive();
+    if (!st) { toast("尚未点将开局"); return; }
+    if (st.status !== "playing") { toast(st.status === "won" ? "本期已九城一统，可重新开局" : "本期已半场败北，可重新开局"); return; }
+    if (st.report) { dismissHanjuReportRef.current?.(); return; }
+    commitHanju(hanjuPlayerAct(st, generalId, cityId));
+  }, [commitHanju, hanjuActive, toast]);
+
+  const hanjuRest = useCallback((generalId: string) => {
+    const st = hanjuActive();
+    if (!st || st.status !== "playing" || st.report) return;
+    commitHanju(hanjuPlayerRest(st, generalId));
+  }, [commitHanju, hanjuActive]);
+
+  /** 结束我方回合：全熟军、夹生军依次行动，再回到我方第 N+1 回合。 */
+  const hanjuEnd = useCallback(() => {
+    const st = hanjuActive();
+    if (!st || st.status !== "playing" || st.report) return;
+    const out = hanjuEndTurn(st);
+    commitHanju({ state: out.state, report: out.focus, message: out.message, ok: true });
+  }, [commitHanju, hanjuActive]);
+
+  const dismissHanjuReport = useCallback(() => {
+    mutate((prev) => (prev.hanju?.report ? { ...prev, hanju: { ...prev.hanju, report: null } } : prev));
+  }, [mutate]);
+  dismissHanjuReportRef.current = dismissHanjuReport;
+
+  /** 打开半熟英雄面板：光标默认落在首位我方武将所在城池。 */
+  const openHanjuPanel = useCallback(() => {
+    openPanel("hanju");
+    mutate((prev) => {
+      if (prev.panel?.kind !== "hanju") return prev;
+      const st = prev.hanju && prev.hanju.season === towerSeasonNow().id ? prev.hanju : null;
+      const first = st?.generals.find((g) => g.faction === "player" && g.alive);
+      const idx = first ? HANJU_CITIES.findIndex((c) => c.id === first.cityId) : 0;
+      return { ...prev, panel: { ...prev.panel, member: 0, cursor: Math.max(0, idx) } };
+    });
+  }, [mutate, openPanel]);
+
   const depositToStorage = useCallback((memberIndex: number, slotIndex: number) => {
   mutate((prev) => {
     const m = prev.party[memberIndex];
@@ -7766,6 +7929,7 @@ const useSkillInfo = useCallback((name: string) => {
       towerFloor: 1,
       towerBest: 0,
       ytSeason: "",
+      hanju: null,
       storage: [],
       room: null,
       money: start.money,
@@ -8618,6 +8782,54 @@ const useSkillInfo = useCallback((name: string) => {
         }
         return;
       }
+      if (p.kind === "hanju") {
+        const hj = s.hanju && s.hanju.season === towerSeasonNow().id ? s.hanju : null;
+        // 战报卡：J / K / 回车 / 空格确认收起
+        if (hj?.report) {
+          if (key === "KeyJ" || key === "KeyK" || key === "Enter" || key === "Space") dismissHanjuReport();
+          return;
+        }
+        if (key === "KeyK") { closePanel(); return; }
+        if (!hj) { if (key === "KeyJ") startHanjuGame(); return; }
+        if (hj.status !== "playing") { if (key === "KeyR") startHanjuGame(); return; }
+        const myGens = hj.generals.filter((g) => g.faction === "player");
+        // Q / E：切换我方武将（跳过已下野的），光标跟随到其所在城
+        if (key === "KeyQ" || key === "KeyE") {
+          const alive = myGens.filter((g) => g.alive);
+          if (alive.length === 0) return;
+          const cur = myGens[clamp(p.member ?? 0, 0, myGens.length - 1)];
+          let at = alive.findIndex((g) => g.id === cur?.id);
+          if (at < 0) at = 0;
+          const nextG = alive[(at + (key === "KeyQ" ? alive.length - 1 : 1)) % alive.length];
+          const member = myGens.findIndex((g) => g.id === nextG.id);
+          const cursor = Math.max(0, HANJU_CITIES.findIndex((c) => c.id === nextG.cityId));
+          mutate((prev) => prev.panel?.kind === "hanju" ? { ...prev, panel: { ...prev.panel, member, cursor } } : prev);
+          return;
+        }
+        // W / A / S / D：在 3×3 沙盘上移光标（环形）
+        if (key === "KeyW" || key === "KeyS" || key === "KeyA" || key === "KeyD") {
+          const def = HANJU_CITIES[clamp(p.cursor ?? 0, 0, HANJU_CITIES.length - 1)];
+          let col = def.col;
+          let row = def.row;
+          if (key === "KeyW") row = (row + 2) % 3;
+          else if (key === "KeyS") row = (row + 1) % 3;
+          else if (key === "KeyA") col = (col + 2) % 3;
+          else col = (col + 1) % 3;
+          const nextIdx = HANJU_CITIES.findIndex((c) => c.col === col && c.row === row);
+          if (nextIdx >= 0) mutate((prev) => prev.panel?.kind === "hanju" ? { ...prev, panel: { ...prev.panel, cursor: nextIdx } } : prev);
+          return;
+        }
+        // J：对光标城池下令（本城休整 / 相邻己城移防 / 相邻非己城攻城）
+        if (key === "KeyJ") {
+          const gen = myGens[clamp(p.member ?? 0, 0, Math.max(0, myGens.length - 1))];
+          const cityDef = HANJU_CITIES[clamp(p.cursor ?? 0, 0, HANJU_CITIES.length - 1)];
+          if (gen && cityDef) hanjuAct(gen.id, cityDef.id);
+          return;
+        }
+        if (key === "KeyL") { hanjuEnd(); return; }
+        if (key === "KeyR") { startHanjuGame(); return; }
+        return;
+      }
       if (p.kind === "settings") {
         if (key === "KeyK") { closePanel(); return; }
         if (key === "KeyJ" || key === "KeyW" || key === "KeyS") mutate((prev) => ({ ...prev, speed: prev.speed >= 2 ? 0.75 : prev.speed + 0.25 }));
@@ -8939,7 +9151,7 @@ const useSkillInfo = useCallback((name: string) => {
       else if (key === "KeyJ") void interact();
       else if (key === "KeyK") closePanel();
     }
-  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, claimDailyCheckin, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, refreshMallShelf, saveGame, sellShopItem, startNewGame, startTowerFloor, startYellowTurban, swapReserveWithParty, synthesizeMember, synthesizeSoulShard, toast, transferItem, unequipItem, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
+  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, claimDailyCheckin, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, refreshMallShelf, saveGame, sellShopItem, startNewGame, startTowerFloor, startYellowTurban, dismissHanjuReport, hanjuAct, hanjuEnd, startHanjuGame, swapReserveWithParty, synthesizeMember, synthesizeSoulShard, toast, transferItem, unequipItem, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
 
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
@@ -9316,6 +9528,7 @@ const useSkillInfo = useCallback((name: string) => {
     summon: "常驻召唤",
     tower: "千层塔 · 限时试炼",
     yellowturban: "黄巾起义 · 限时活动",
+    hanju: "半熟英雄 · 限时活动",
     story: "剧情",
     save: "保存进度",
     load: "读取进度",
@@ -9410,7 +9623,7 @@ const useSkillInfo = useCallback((name: string) => {
           大厅：初出茅庐 新游戏 · 匡扶汉室 读档 · 厉兵秣马 设置 · 解甲归田 退出；探索时使用底部功能栏与顶栏按钮
         </p>
       </div>
-      <div ref={frameWrapRef} className={`${styles.frameWrap} ${fullscreenView ? styles.frameWrapFull : ""} ${s.panel?.kind === "yellowturban" ? styles.frameWrapYtModal : ""} ${s.panel?.kind === "mall" ? styles.frameWrapMallModal : ""}`}>
+      <div ref={frameWrapRef} className={`${styles.frameWrap} ${fullscreenView ? styles.frameWrapFull : ""} ${s.panel?.kind === "yellowturban" ? styles.frameWrapYtModal : ""} ${s.panel?.kind === "hanju" ? styles.frameWrapHjModal : ""} ${s.panel?.kind === "mall" ? styles.frameWrapMallModal : ""}`}>
       <div className={`${styles.frame} ${s.shake ? styles.shake : ""}`}>
         {s.screen === "loading" && (
           <div className={styles.loading}>
@@ -9814,6 +10027,9 @@ const useSkillInfo = useCallback((name: string) => {
                         </button>
                         <button type="button" className={styles.fieldYtBtn} title={`黄巾起义限时活动 · 已推进 ${s.ytSeason === towerSeason.id ? YELLOW_TURBAN_STAGES.filter((st) => s.flags[st.id]).length : 0}/4`} onClick={() => openPanel("yellowturban")}>
                           <Swords size="1.8em" /><span>黄巾起义</span>
+                        </button>
+                        <button type="button" className={styles.fieldHjBtn} title={`半熟英雄限时活动 · ${s.hanju && s.hanju.season === towerSeason.id ? (s.hanju.status === "won" ? "本期已九城一统" : s.hanju.status === "lost" ? "本期已败北，可重新开局" : `第 ${s.hanju.turn} 回合 · 半熟军 ${hanjuOwnerCounts(s.hanju).player}/9 城`) : "待点将开局"}`} onClick={openHanjuPanel}>
+                          <Castle size="1.8em" /><span>半熟英雄</span>
                         </button>
                       </div>
                     </div>
@@ -10612,6 +10828,230 @@ const useSkillInfo = useCallback((name: string) => {
                         {inYt ? "靠近场景中的黄巾武将即可触发下一幕战斗" : cleared ? "本期已通关，可再次进入活动地图游览" : "进入后从第一幕开始推进，四幕全部平定即可领取通关奖励"}
                       </span>
                     </div>
+                  </div>
+                );
+              })()}
+
+              {panel.kind === "hanju" && (() => {
+                const season = towerSeasonNow();
+                const hj = s.hanju && s.hanju.season === season.id ? s.hanju : null;
+                const counts = hj ? hanjuOwnerCounts(hj) : { player: 0, full: 0, half: 0, neutral: HANJU_CITIES.length };
+                const myGens = hj ? hj.generals.filter((g) => g.faction === "player") : [];
+                const selIdx = clamp(panel.member ?? 0, 0, Math.max(0, myGens.length - 1));
+                const sel = myGens[selIdx] ?? null;
+                const cursorIdx = clamp(panel.cursor ?? 0, 0, HANJU_CITIES.length - 1);
+                const faceOf = (name: string) => {
+                  const c = data.characters.get(name);
+                  return faceForProfile(c?.profile || name);
+                };
+                const report = hj?.report ?? null;
+                const selectGen = (g: HanjuGeneral) => {
+                  const member = myGens.findIndex((x) => x.id === g.id);
+                  const cursor = Math.max(0, HANJU_CITIES.findIndex((c) => c.id === g.cityId));
+                  mutate((prev) => prev.panel?.kind === "hanju" ? { ...prev, panel: { ...prev.panel, member, cursor } } : prev);
+                };
+                const clickCity = (cityId: string) => {
+                  if (!hj || hj.status !== "playing") return;
+                  if (!sel) return;
+                  if (!sel.alive) { toast("该将已下野，请换一名武将"); return; }
+                  if (sel.acted) { toast(`${sel.name} 本回合已行动`); return; }
+                  if (cityId === sel.cityId || hanjuAdjacent(sel.cityId, cityId)) { hanjuAct(sel.id, cityId); return; }
+                  const own = myGens.find((g) => g.alive && g.cityId === cityId);
+                  if (own) selectGen(own); else toast("只能对相邻城池下令");
+                };
+                return (
+                  <div className={`${styles.panelBody} ${styles.towerBody} ${styles.hjBody}`} data-km-scroll="1">
+                    <div className={styles.towerHero}>
+                      <div className={styles.towerHeroIcon}><Castle size="1.9em" /></div>
+                      <div>
+                        <span className={styles.checkinKicker}>限时活动 · 第 {season.id.replace(/-/g, "")} 期 · {season.label}</span>
+                        <h3>半熟英雄 <em>{hj ? hj.status === "won" ? "九城一统" : hj.status === "lost" ? "半场败北" : `第 ${hj.turn} 回合` : "待点将"}</em></h3>
+                        <p>随机三名武将各带四名杂兵，在荆州九城沙盘上攻城、守城。本期剩余 <b>{season.days} 天 {season.hours} 小时</b>，占满全部九城的势力获胜。</p>
+                      </div>
+                      <div className={styles.towerFloorMark}>
+                        <small>半熟军城池</small>
+                        <strong>{counts.player}/{HANJU_CITIES.length}</strong>
+                        <span>全熟 {counts.full} · 夹生 {counts.half}{counts.neutral ? ` · 无主 ${counts.neutral}` : ""}</span>
+                      </div>
+                    </div>
+
+                    {!hj ? (
+                      <div className={styles.towerSection}>
+                        <h4>玩法 <small>参考《半熟英雄》：将带四杂兵 · 攻城战 · 守城战 · 占满全部城池者胜</small></h4>
+                        <ul className={styles.hjRules}>
+                          <li><b>点将开局</b>：随机 3 名武将，各带 4 名杂兵。我方「半熟军」据守新野，「全熟军」据襄阳、「夹生军」据江夏，其余六城为无主城（乡勇把守）。</li>
+                          <li><b>每将每回合一次行动</b>：留在本城休整（+1 杂兵、回复四成兵力）／移到相邻己方城／攻打相邻的非己方城。</li>
+                          <li><b>攻城</b>：先击退无主城的乡勇；敌城则要按顺序逐一击败城中每名守将才能占城。守方享城防加成（城等级越高越硬），每折损一名守将，城等级降 1 级。</li>
+                          <li><b>守城与合兵</b>：全熟军、夹生军每回合会合兵攻城、互相攻伐；我军守城同样吃城防加成，败将退回最近的己方城。把相邻的我方武将聚到同一前线再打，胜算更高。</li>
+                          <li><b>胜负</b>：任意势力占满九城即胜；我方城池尽失则败北。首占一城得赏金 60 金；本期首次一统九城领通关奖励，随时可「重新开局」。</li>
+                        </ul>
+                        <div className={styles.towerRewards}>
+                          <span><Coins size="1em" /> 通关金 <b>+{HANJU_CLEAR_MONEY}</b></span>
+                          {HANJU_CLEAR_ITEMS.map((it) => <span key={it.name}><Gem size="1em" /> {it.name} <b>×{it.count}</b></span>)}
+                        </div>
+                        <div className={styles.summonFoot}>
+                          <button type="button" className={`${styles.towerStartBtn} ${styles.hjStartBtn}`} onClick={() => startHanjuGame()}>
+                            <Castle size="1.05em" /> 点将开局 <b>J</b>
+                          </button>
+                          <span className={styles.towerHint}>开局后 Q/E 换将 · WASD 移光标 · J 下令 · L 结束回合 · K 返回</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className={styles.hjConsole}>
+                          <div className={styles.hjBoard} role="grid" aria-label="荆州九城沙盘">
+                            {HANJU_CITIES.map((def, idx) => {
+                              const city = hj.cities.find((c) => c.id === def.id)!;
+                              const garrison = hj.generals.filter((g) => g.alive && g.cityId === def.id);
+                              const isCursor = idx === cursorIdx;
+                              const here = !!sel && sel.alive && sel.cityId === def.id;
+                              const canAct = !!sel && sel.alive && !sel.acted && hj.status === "playing";
+                              const adjacent = !!sel && sel.alive && hanjuAdjacent(sel.cityId, def.id);
+                              const isAttack = adjacent && city.owner !== "player";
+                              const isMove = adjacent && city.owner === "player";
+                              const canRest = here && canAct && (sel!.hp < sel!.maxHp || sel!.soldiers < HANJU_SQUAD_MAX);
+                              const odds = isAttack && canAct ? hanjuAttackOdds(hj, sel!.id, def.id) : null;
+                              const ownerName = HANJU_OWNER_NAMES[city.owner];
+                              return (
+                                <button
+                                  key={def.id}
+                                  type="button"
+                                  className={`${styles.hjCity} ${isCursor ? styles.hjCityCursor : ""} ${here ? styles.hjCityHere : ""} ${isAttack && canAct ? styles.hjCityTarget : ""} ${isMove && canAct ? styles.hjCityMove : ""}`}
+                                  data-owner={city.owner}
+                                  onClick={() => clickCity(def.id)}
+                                  title={`${def.name} · ${ownerName}${city.owner === "neutral" ? ` · 乡勇 ${city.militia}` : ` · 城 Lv${city.level}`}`}
+                                >
+                                  <span className={styles.hjCityHead}>
+                                    <b className={styles.hjCityName}>{def.name}</b>
+                                    <em className={styles.hjCityLv} data-lv={city.level}>Lv{city.level}</em>
+                                  </span>
+                                  <span className={styles.hjCityFaces}>
+                                    {garrison.length === 0 && city.owner === "neutral" && city.militia > 0 && (
+                                      <i className={styles.hjMilitia} title={`乡勇 ${city.militia} 名`}>乡勇 ×{city.militia}</i>
+                                    )}
+                                    {garrison.length === 0 && !(city.owner === "neutral" && city.militia > 0) && (
+                                      <i className={styles.hjEmpty}>空城</i>
+                                    )}
+                                    {garrison.map((g) => {
+                                      const f = faceOf(g.name);
+                                      return (
+                                        <span key={g.id} className={`${styles.hjFace} ${g.faction === "player" ? styles.hjFaceMine : ""} ${sel?.id === g.id ? styles.hjFaceSel : ""}`} title={`${g.name} 兵 ${g.hp}/${g.maxHp} 杂兵 ${g.soldiers}/${HANJU_SQUAD_MAX}${g.acted ? "（已行动）" : ""}`}>
+                                          {f ? <img src={f} alt={g.name} /> : <i>{g.name[0]}</i>}
+                                          <span className={styles.hjPips} data-n={g.soldiers}>{Array.from({ length: HANJU_SQUAD_MAX }, (_, k) => <u key={k} data-on={k < g.soldiers ? "1" : "0"} />)}</span>
+                                        </span>
+                                      );
+                                    })}
+                                  </span>
+                                  <span className={styles.hjCityFoot}>
+                                    <em className={styles.hjCityOwner} data-owner={city.owner}>{ownerName}</em>
+                                    {isAttack && canAct && odds !== null && <em className={styles.hjOdds} data-tier={odds >= 0.65 ? "hi" : odds >= 0.45 ? "mid" : "lo"}>胜算 {Math.round(odds * 100)}% · {hanjuOddsLabel(odds)}</em>}
+                                    {!isAttack && isMove && canAct && <em className={styles.hjHint}>移防</em>}
+                                    {here && canRest && <em className={styles.hjHint}>休整 · 本城</em>}
+                                    {here && sel?.acted && <em className={styles.hjHint}>已行动</em>}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <div className={styles.hjSide}>
+                            <div className={styles.hjSquad}>
+                              {myGens.map((g, i) => {
+                                const f = faceOf(g.name);
+                                const pct = Math.max(0, Math.min(100, Math.round((g.hp / Math.max(1, g.maxHp)) * 100)));
+                                return (
+                                  <button key={g.id} type="button" className={`${styles.hjGen} ${i === selIdx ? styles.hjGenOn : ""} ${!g.alive ? styles.hjGenDead : ""}`} onClick={() => selectGen(g)} title={g.alive ? `${g.name} 驻 ${hanjuCityName(g.cityId)}` : `${g.name} 已下野`}>
+                                    <span className={styles.hjGenFace}>{f ? <img src={f} alt={g.name} /> : <i>{g.name[0]}</i>}</span>
+                                    <span className={styles.hjGenInfo}>
+                                      <b>{g.name}<em>{g.alive ? `驻 ${hanjuCityName(g.cityId)}` : "已下野"}</em></b>
+                                      {g.alive ? (
+                                        <>
+                                          <span className={styles.hjHpBar}><i style={{ width: `${pct}%` }} /></span>
+                                          <small>兵 {g.hp}/{g.maxHp} · 杂兵 {g.soldiers}/{HANJU_SQUAD_MAX}</small>
+                                        </>
+                                      ) : <small>兵败退回无城可归，已下野</small>}
+                                    </span>
+                                    <span className={styles.hjGenState}>{!g.alive ? "—" : g.acted ? "已行动" : "待命"}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div className={styles.hjOrder}>
+                              {hj.status === "playing" && sel && sel.alive ? (
+                                <>
+                                  <p>
+                                    <b>{sel.name}</b> 驻 <b>{hanjuCityName(sel.cityId)}</b>：点相邻城池下令，或直接用下方按钮对光标城池执行。
+                                    {sel.acted ? "本回合已行动。" : "本回合待命。"}
+                                  </p>
+                                  <div className={styles.hjOps}>
+                                    <button type="button" className={`${styles.hjOp} ${styles.hjOpPrimary}`} onClick={() => hanjuAct(sel.id, HANJU_CITIES[cursorIdx].id)}>
+                                      执行 <b>J</b> · {cursorIdx === HANJU_CITIES.findIndex((c) => c.id === sel.cityId) ? "休整" : hanjuAdjacent(sel.cityId, HANJU_CITIES[cursorIdx].id) ? (hj.cities[cursorIdx].owner === "player" ? "移防" : `攻城 ${hanjuCityName(HANJU_CITIES[cursorIdx].id)}`) : "光标未邻接"}
+                                    </button>
+                                    <button type="button" className={styles.hjOp} onClick={() => hanjuEnd()}>结束回合 <b>L</b></button>
+                                    <button type="button" className={`${styles.hjOp} ${styles.hjOpGhost}`} onClick={() => startHanjuGame()}>重新开局 <b>R</b></button>
+                                  </div>
+                                </>
+                              ) : (
+                                <div className={styles.hjResultBox}>
+                                  <b>{hj.status === "won" ? "九城一统 · 半熟英雄！" : hj.status === "lost" ? "半场败北 · 城池尽失" : "我军无人可战"}</b>
+                                  <span>{hj.status === "won" ? (hj.rewardClaimed ? `本期通关奖励已发放：金 ${HANJU_CLEAR_MONEY} · ${HANJU_CLEAR_ITEMS.map((it) => `${it.name}×${it.count}`).join("、")}。` : "") : "可点「重新开局」再战一局，随机三名武将重新点将。"}</span>
+                                  <div className={styles.hjOps}>
+                                    <button type="button" className={`${styles.hjOp} ${styles.hjOpPrimary}`} onClick={() => startHanjuGame()}>重新开局 <b>R</b></button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className={styles.hjLog}>
+                          <h4>战况 <small>Q/E 换将 · WASD 移光标 · J 执行 / 确认战报 · L 结束回合 · R 重开 · K 返回</small></h4>
+                          <ul>
+                            {hj.log.slice(0, 4).map((entry, i) => (
+                              <li key={`${hj.turn}-${i}`} data-tone={entry.tone}><span>第{entry.turn}回</span>{entry.text}</li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        {hj.status === "won" && (
+                          <div className={styles.towerRewards}>
+                            <span><Coins size="1em" /> 通关金 <b>+{HANJU_CLEAR_MONEY}</b></span>
+                            {HANJU_CLEAR_ITEMS.map((it) => <span key={it.name}><Gem size="1em" /> {it.name} <b>×{it.count}</b></span>)}
+                            <em className={styles.hjRewardState}>{hj.rewardClaimed ? "本期已发放（每期仅一次）" : ""}</em>
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                    {report && (
+                      <div className={styles.hjReportLayer} role="dialog" aria-modal="true" aria-label="战报">
+                        <div className={styles.hjReportCard} data-captured={report.captured ? "1" : "0"}>
+                          <header className={styles.hjReportHead}>
+                            <span>{report.title}</span>
+                            <em>{report.captured ? "城破" : "兵退"}</em>
+                          </header>
+                          <div className={styles.hjReportBody} data-km-scroll="1">
+                            {report.segments.map((seg, si) => (
+                              <section key={si} className={styles.hjReportSeg} data-win={seg.winner}>
+                                <h5>
+                                  <span>第 {si + 1} 阵</span>
+                                  <b>{report.cityName} 守将 {seg.defender}</b>
+                                  <i>{seg.winner === "att" ? "攻方胜" : "守方胜"}</i>
+                                </h5>
+                                {seg.lines.map((line, li) => <p key={li}>{line}</p>)}
+                                <small>
+                                  {report.attackerName} 余兵 {seg.attHp}/{seg.attMaxHp} · 随行杂兵 {seg.attSoldiers} ／ {seg.defender} 余兵 {seg.defHp}/{seg.defMaxHp} · 杂兵 {seg.defSoldiers}
+                                </small>
+                              </section>
+                            ))}
+                          </div>
+                          <footer className={styles.hjReportFoot}>
+                            <p>{report.summary}</p>
+                            <button type="button" className={`${styles.hjOp} ${styles.hjOpPrimary}`} onClick={() => dismissHanjuReport()}>确认战报 <b>J</b></button>
+                          </footer>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })()}
