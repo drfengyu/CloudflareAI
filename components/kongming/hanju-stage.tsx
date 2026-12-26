@@ -10,6 +10,8 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
+  attackFrameForModel,
+  attackSequenceForModel,
   battleReadyFrameForModel,
   deathSpriteForModel,
   faceForProfile,
@@ -23,8 +25,8 @@ import * as HJ from "@/lib/kongming/hanju";
 import s from "./hanju-stage.module.css";
 
 /* ============================================================================
- * 限时活动「半熟英雄」地图场景（v0.108.73）
- * 荆州九城舆图 + 实时匀速行军 + 常规战斗页式攻城/野战 + 10 分钟一月的月末庆典 & 内政管理
+ * 限时活动「半熟英雄」地图场景（v0.108.75）
+ * 荆州九城舆图 + 实时匀速行军 + 常规战斗页式攻城/野战 + 5 分钟一月的月末庆典 & 内政管理
  * ========================================================================== */
 
 export interface HanjuStageProps {
@@ -101,6 +103,24 @@ function walkFrameForAngle(angle: number, phase: number): number {
 const SOLDIER_MODEL = "52";
 const SOLDIER_READY = [0, 1].map((f) => battleReadyFrameForModel(SOLDIER_MODEL, f)).filter((src): src is string => Boolean(src));
 const SOLDIER_DEAD = deathSpriteForModel(SOLDIER_MODEL);
+/** 流水 4 帧波光叠层（半透明高光，与底图同尺寸 1660×2820，逐帧错位形成流动）。 */
+const WATER_FRAMES = [0, 1, 2, 3].map((i) => `/game-assets/kongming/hanju/hanju-water-${i}.png`);
+/** 原版大地图城外立绘（原版世界地图城镇图标，去草地底，2× 64×50）。 */
+const CITY_ART = "/game-assets/kongming/hanju/cities/castle.png";
+
+/** 我方触发战斗时的军情急报文案：「xxx城防，xxx敌军xxx来了！」 */
+function battleAlertText(b: HJ.HanjuBattleState): string {
+  const cityName = b.cityId ? HJ.hanjuCityName(b.cityId) : "";
+  const defName = b.defenderFaction === HJ.HANJU_PLAYER ? "半熟军" : HJ.hanjuFactionName(b.defenderFaction);
+  const attName = b.attackerFaction === HJ.HANJU_PLAYER ? "半熟军" : HJ.hanjuFactionName(b.attackerFaction);
+  if (b.kind === "defend") {
+    return `${cityName}城防 Lv${b.cityDefense}，${attName}敌军${b.attackerName}来了！`;
+  }
+  if (b.kind === "siege") {
+    return `${cityName}城防 Lv${b.cityDefense}，${defName}敌军${b.defenderName}来了！`;
+  }
+  return `野外遭遇，${attName}敌军${b.attackerName}来了！`;
+}
 
 function hexToRgb01(hex: string): [number, number, number] {
   const h = hex.replace("#", "");
@@ -315,6 +335,39 @@ export function HanjuStage(props: HanjuStageProps) {
       setHoverCity(null);
     }
   }, [overlayActive]);
+
+  /* ---------------- 舆图流水动画：4 帧循环 ---------------- */
+  const [waterFrame, setWaterFrame] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => setWaterFrame((f) => (f + 1) % WATER_FRAMES.length), 750);
+    return () => window.clearInterval(id);
+  }, []);
+
+  /* ---------------- 战斗急报：我方触发战斗时视野切到对应城池，先提示再进战斗 ---------------- */
+  const [battleIntro, setBattleIntro] = useState<{ id: string; text: string } | null>(null);
+  const introBattleIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const b = st.pendingBattle;
+    if (!b || st.status !== "playing" || st.festival || st.domestic) {
+      if (!b) {
+        introBattleIdRef.current = null;
+        setBattleIntro(null);
+      }
+      return;
+    }
+    if (introBattleIdRef.current === b.id) return;
+    introBattleIdRef.current = b.id;
+    // 自动切换视野：攻城/守城居中到对应城池，野战居中到遭遇点
+    const cityDef = b.cityId ? HJ.HANJU_CITY_BY_ID[b.cityId] : null;
+    if (cityDef) {
+      setCam(clampCamRef.current({ x: cityDef.x + 60, y: cityDef.y + 40 }));
+    } else if (typeof b.x === "number" && typeof b.y === "number") {
+      setCam(clampCamRef.current({ x: b.x, y: b.y }));
+    }
+    setBattleIntro({ id: b.id, text: battleAlertText(b) });
+    const t = window.setTimeout(() => setBattleIntro((prev) => (prev && prev.id === b.id ? null : prev)), 1800);
+    return () => window.clearTimeout(t);
+  }, [st.pendingBattle, st.status, st.festival, st.domestic]);
 
   /* ---------------- 世界拖拽 ---------------- */
   const dragRef = useRef<{ id: number; x: number; y: number; cx: number; cy: number; moved: boolean } | null>(null);
@@ -594,22 +647,30 @@ export function HanjuStage(props: HanjuStageProps) {
       >
         <div className={s.world} style={worldStyle}>
           <img className={s.worldBg} src="/game-assets/kongming/hanju/hanju-world.png" alt="" draggable={false} />
+          {WATER_FRAMES.map((src, i) => (
+            <img
+              key={src}
+              className={s.worldWater}
+              data-active={i === waterFrame ? "1" : "0"}
+              src={src}
+              alt=""
+              draggable={false}
+            />
+          ))}
           <svg className={s.roads} width={WORLD_W} height={WORLD_H} viewBox={`0 0 ${WORLD_W} ${WORLD_H}`}>
-            <text className={s.worldLabel} x={WORLD_W / 2 - 210} y={WORLD_H - 150}>
+            <text className={s.worldLabel} x={WORLD_W / 2 - 210} y={WORLD_H - 56}>
               荆 襄 九 城
             </text>
-            {previewPath && previewPath.length > 1 && (
-              <>
-                <polyline
-                  className={s.routePreviewBase}
-                  points={previewPath.map((id) => `${HJ.HANJU_CITY_BY_ID[id].x},${HJ.HANJU_CITY_BY_ID[id].y}`).join(" ")}
-                />
-                <polyline
-                  className={s.routePreview}
-                  points={previewPath.map((id) => `${HJ.HANJU_CITY_BY_ID[id].x},${HJ.HANJU_CITY_BY_ID[id].y}`).join(" ")}
-                />
-              </>
-            )}
+            {previewPath && previewPath.length > 1 && (() => {
+              const pts = HJ.hanjuPathPoints(previewPath);
+              const str = pts.map((p) => `${p.x},${p.y}`).join(" ");
+              return (
+                <>
+                  <polyline className={s.routePreviewBase} points={str} />
+                  <polyline className={s.routePreview} points={str} />
+                </>
+              );
+            })()}
           </svg>
 
           {/* 城池节点 */}
@@ -639,35 +700,41 @@ export function HanjuStage(props: HanjuStageProps) {
                 onPointerEnter={() => setHoverCity(c.id)}
                 onPointerLeave={() => setHoverCity((prev) => (prev === c.id ? null : prev))}
               >
-                <span className={s.cityHead}>
-                  <span className={s.cityName}>{def.name}</span>
-                  <i className={s.cityLv}>Lv{c.defense}</i>
-                  <span className={s.cityPips}>
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <i key={n} data-on={n <= c.defense ? "1" : "0"} />
-                    ))}
+                <span className={s.cityArt}>
+                  <img src={CITY_ART} alt="" draggable={false} />
+                </span>
+                <span className={s.cityFlag} />
+                <span className={s.cityPlate}>
+                  <span className={s.cityHead}>
+                    <span className={s.cityName}>{def.name}</span>
+                    <i className={s.cityLv}>Lv{c.defense}</i>
+                    <span className={s.cityPips}>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <i key={n} data-on={n <= c.defense ? "1" : "0"} />
+                      ))}
+                    </span>
                   </span>
-                </span>
-                <span className={s.cityFaces}>
-                  {garrison.length === 0 ? (
-                    <em className={s.cityEmpty}>空城</em>
-                  ) : (
-                    garrison.slice(0, HJ.HANJU_GARRISON_MAX).map((g) => {
-                      const look = buildLook(data, g.name);
-                      return (
-                        <span key={g.id} className={s.cityFace} data-mine={g.faction === HJ.HANJU_PLAYER ? "1" : "0"} title={`${g.name} 兵${g.hp}/${g.maxHp} 杂兵×${g.soldiers}`}>
-                          {look.face ? <img src={look.face} alt={g.name} loading="lazy" draggable={false} /> : <i style={{ ["--fc" as string]: color }}>{g.name.slice(0, 1)}</i>}
-                        </span>
-                      );
-                    })
-                  )}
-                </span>
-                <span className={s.cityFoot}>
-                  <em>{c.owner === HJ.HANJU_PLAYER ? "半熟军" : HJ.hanjuFactionName(c.owner)}</em>
-                  <em className={s.cityIncome}>
-                    +{income}
-                    {c.incomeMul !== 1 ? `×${c.incomeMul}` : ""}/月
-                  </em>
+                  <span className={s.cityFaces}>
+                    {garrison.length === 0 ? (
+                      <em className={s.cityEmpty}>空城</em>
+                    ) : (
+                      garrison.slice(0, HJ.HANJU_GARRISON_MAX).map((g) => {
+                        const look = buildLook(data, g.name);
+                        return (
+                          <span key={g.id} className={s.cityFace} data-mine={g.faction === HJ.HANJU_PLAYER ? "1" : "0"} title={`${g.name} 兵${g.hp}/${g.maxHp} 杂兵×${g.soldiers}`}>
+                            {look.face ? <img src={look.face} alt={g.name} loading="lazy" draggable={false} /> : <i style={{ ["--fc" as string]: color }}>{g.name.slice(0, 1)}</i>}
+                          </span>
+                        );
+                      })
+                    )}
+                  </span>
+                  <span className={s.cityFoot}>
+                    <em>{c.owner === HJ.HANJU_PLAYER ? "半熟军" : HJ.hanjuFactionName(c.owner)}</em>
+                    <em className={s.cityIncome}>
+                      +{income}
+                      {c.incomeMul !== 1 ? `×${c.incomeMul}` : ""}/月
+                    </em>
+                  </span>
                 </span>
                 {c.lastEvent && <span className={s.cityEvent} data-kind={c.lastEvent}>{c.lastEvent}</span>}
                 {isHere && <span className={s.cityHere}>◆ 出发地</span>}
@@ -770,13 +837,9 @@ export function HanjuStage(props: HanjuStageProps) {
         {/* 小地图 */}
         <div className={s.miniWrap}>
           <div ref={miniRef} className={s.minimap} data-hanju-minimap onPointerDown={onMiniDown} onPointerMove={onMiniMove} onPointerUp={onMiniUp} onPointerCancel={onMiniUp}>
+            <img className={s.miniBg} src="/game-assets/kongming/hanju/hanju-world.png" alt="" draggable={false} />
+            <img className={s.miniBg} data-active="1" src={WATER_FRAMES[waterFrame]} alt="" draggable={false} />
             <svg viewBox={`0 0 ${WORLD_W} ${WORLD_H}`} preserveAspectRatio="none">
-              {HJ.HANJU_ROADS.map(([a, b]) => {
-                const ca = HJ.HANJU_CITY_BY_ID[a];
-                const cb = HJ.HANJU_CITY_BY_ID[b];
-                if (!ca || !cb) return null;
-                return <line key={`${a}-${b}`} className={s.miniRoad} x1={ca.x} y1={ca.y} x2={cb.x} y2={cb.y} strokeWidth={22} />;
-              })}
               {st.cities.map((c) => {
                 const def = HJ.HANJU_CITY_BY_ID[c.id];
                 return (
@@ -785,14 +848,27 @@ export function HanjuStage(props: HanjuStageProps) {
                     className={`${s.miniDot}${miniFocus === c.id ? ` ${s.miniDotFocus}` : ""}`}
                     cx={def.x}
                     cy={def.y}
-                    r={miniFocus === c.id ? 58 : 42}
+                    r={miniFocus === c.id ? 40 : 28}
                     fill={factionColor(c.owner)}
                   />
                 );
               })}
               {st.marches.map((m) => {
                 const pos = HJ.hanjuMarchPosition(m.path, m.departAt, st.clock);
-                return <circle key={m.id} cx={pos.x} cy={pos.y} r={26} fill={m.faction === HJ.HANJU_PLAYER ? "#e6fff9" : "#ffd0b8"} stroke="#000" strokeWidth={10} />;
+                const mine = m.faction === HJ.HANJU_PLAYER;
+                return (
+                  <circle
+                    key={m.id}
+                    className={s.miniMarch}
+                    data-mine={mine ? "1" : "0"}
+                    cx={pos.x}
+                    cy={pos.y}
+                    r={mine ? 22 : 18}
+                    fill={factionColor(m.faction)}
+                    stroke={mine ? "#ffffff" : "#0a0f10"}
+                    strokeWidth={mine ? 9 : 6}
+                  />
+                );
               })}
               <rect
                 className={s.miniView}
@@ -800,7 +876,7 @@ export function HanjuStage(props: HanjuStageProps) {
                 y={camView.y - view.h / 2 / scale}
                 width={view.w / scale}
                 height={view.h / scale}
-                strokeWidth={26}
+                strokeWidth={18}
               />
             </svg>
             <span className={s.miniCap}>舆图</span>
@@ -833,17 +909,29 @@ export function HanjuStage(props: HanjuStageProps) {
               </p>
               <p>
                 <span>可征募</span>
-                <b>城防 Lv{focusedCity.defense} 名/月</b>
+                <b>
+                  城防 Lv{focusedCity.defense} × 8 = {HJ.hanjuRecruitCap(focusedCity.defense)} 名/月
+                </b>
               </p>
+              {focusedCity.owner === HJ.HANJU_PLAYER && (
+                <p>
+                  <span>储备兵士</span>
+                  <b>
+                    {focusedCity.reserve ?? 0}/{HJ.HANJU_RESERVE_MAX}（出城前自动补满）
+                  </b>
+                </p>
+              )}
             </div>
           )}
         </div>
 
-        {/* 军情 */}
-        <div className={s.bottomBar}>
-          <h6>军情</h6>
+        {/* 军情（完整显示，最新在上，可滚动回看） */}
+        <div className={s.bottomBar} data-hanju-log>
+          <h6>
+            军情<small>共 {st.log.length} 条</small>
+          </h6>
           <ul>
-            {st.log.slice(0, 3).map((l, i) => (
+            {st.log.map((l, i) => (
               <li key={`${l.month}-${l.clock}-${i}`} data-tone={l.tone}>
                 <small>第{l.month}月</small>
                 {l.text}
@@ -855,8 +943,16 @@ export function HanjuStage(props: HanjuStageProps) {
         {toastMsg && <div className={s.toastMsg}>{toastMsg}</div>}
       </div>
 
+      {/* ================= 战斗急报（切镜提示，1.8s 后进入战斗层） ================= */}
+      {battleIntro && st.pendingBattle && st.pendingBattle.id === battleIntro.id && st.status === "playing" && !st.festival && !st.domestic && (
+        <div className={s.battleAlert} data-hanju-alert data-city={st.pendingBattle.cityId ?? ""}>
+          <span>军情急报</span>
+          <b>{battleIntro.text}</b>
+        </div>
+      )}
+
       {/* ================= 战斗层 ================= */}
-      {st.pendingBattle && st.status === "playing" && !st.festival && !st.domestic && (
+      {st.pendingBattle && st.status === "playing" && !st.festival && !st.domestic && !(battleIntro && battleIntro.id === st.pendingBattle.id) && (
         <BattleOverlay
           key={st.pendingBattle.id}
           battle={st.pendingBattle}
@@ -1070,8 +1166,13 @@ function CityPanel({
             <>
               <dt>可征募</dt>
               <dd>
-                <b>城防 Lv{city.defense}</b>
-                <span className={s.cpNoteLine}>名/月（内政时）</span>
+                <b>城防 Lv{city.defense} × 8 = {HJ.hanjuRecruitCap(city.defense)} 名/月</b>
+                <span className={s.cpNoteLine}>内政时征募；多出的兵士先储备，出城前自动补满 4 个杂兵位</span>
+              </dd>
+              <dt>储备兵士</dt>
+              <dd>
+                <b>{city.reserve ?? 0}/{HJ.HANJU_RESERVE_MAX}</b>
+                <span className={s.cpNoteLine}>本月剩余名额 {city.recruitLeft ?? 0} 名</span>
               </dd>
             </>
           )}
@@ -1239,9 +1340,13 @@ function battleResultText(b: HJ.HanjuBattleState, playerSide: HJ.HanjuBattleSide
       : { win: false, title: "野战失利", text: `${b.attackerName} 不敌 ${b.defenderName}，败退下野。` };
   }
   if (b.kind === "siege") {
-    return won
-      ? { win: true, title: "破 敌 将", text: `击破 ${HJ.hanjuCityName(b.cityId)} 守将 ${b.defenderName}！若城中还有守将则继续连战。` }
-      : { win: false, title: "攻城失利", text: `${b.attackerName} 败于 ${b.defenderName} 麾下，下野。` };
+    if (!won) return { win: false, title: "攻城失利", text: `${b.attackerName} 败于 ${b.defenderName} 麾下，下野。` };
+    const wave = b.wave ?? 1;
+    const total = Math.max(wave, b.wavesTotal ?? 1);
+    if (wave < total) {
+      return { win: true, title: `第 ${wave}/${total} 战 告捷`, text: `击破 ${HJ.hanjuCityName(b.cityId)} 守将 ${b.defenderName}！城中尚有守将，继续第 ${wave + 1} 战。` };
+    }
+    return { win: true, title: "破 城", text: `击破 ${HJ.hanjuCityName(b.cityId)} 最后一员守将 ${b.defenderName}，${HJ.hanjuCityName(b.cityId)} 城破易主！` };
   }
   return won
     ? { win: true, title: "守 城 成 功", text: `击退 ${HJ.hanjuFactionName(b.attackerFaction)} ${b.attackerName}，守住了 ${HJ.hanjuCityName(b.cityId)}。` }
@@ -1262,6 +1367,15 @@ function BattleOverlay({
   const [anim, setAnim] = useState<{ events: HJ.HanjuBattleEvent[]; idx: number; base: Record<string, number> } | null>(null);
   /** 原版战斗待机两帧：每 500ms 切一次（阵亡后停用）。 */
   const [animFrame, setAnimFrame] = useState(0);
+  /** 攻击帧：演出轮到某单位出手时按原版攻击帧序 ~120ms 切帧（主将用角色模型，杂兵用兵士模型 52）。 */
+  const [atkTick, setAtkTick] = useState(0);
+  const actorEvent = anim && anim.idx >= 0 ? anim.events[anim.idx] : null;
+  useEffect(() => {
+    if (!actorEvent) return;
+    setAtkTick(0);
+    const t = window.setInterval(() => setAtkTick((v) => v + 1), 120);
+    return () => window.clearInterval(t);
+  }, [actorEvent]);
   const battleRef = useRef(battle);
   battleRef.current = battle;
   const animRef = useRef(anim);
@@ -1377,16 +1491,22 @@ function BattleOverlay({
     const readyFrames = u.kind === "general" ? look?.battleReady ?? [] : SOLDIER_READY;
     const deadArt = u.kind === "general" ? look?.deadSprite ?? null : SOLDIER_DEAD;
     const fieldArt = u.kind === "general" ? look?.sprite ?? null : spriteForModel(SOLDIER_MODEL);
+    // 攻击帧：轮到该单位出手的一轮演出里按原版攻击帧序切图（主将用角色模型，杂兵用兵士模型 52）；无攻击帧则回退待机
+    const unitModel = u.kind === "general" ? look?.model ?? null : SOLDIER_MODEL;
+    const atkSeq = attackSequenceForModel(unitModel);
+    const atkFrame = isActor && !dead && atkSeq.length ? atkSeq[atkTick % atkSeq.length] : null;
+    const atkSrc = atkFrame != null ? attackFrameForModel(unitModel, atkFrame) : null;
     const readySrc = readyFrames.length ? readyFrames[animFrame % readyFrames.length] : null;
-    const spriteSrc = (dead ? deadArt : null) ?? readySrc ?? fieldArt;
-    const spriteKind = dead && deadArt ? "dead" : readySrc ? "ready" : fieldArt ? "field" : "face";
+    const spriteSrc = (dead ? deadArt : null) ?? (atkSrc ? atkSrc : null) ?? readySrc ?? fieldArt;
+    const spriteKind = dead && deadArt ? "dead" : atkSrc ? "attack" : readySrc ? "ready" : fieldArt ? "field" : "face";
+    const shownFrame = atkFrame != null ? atkFrame : animFrame;
     return (
       <div
         key={`${u.key}-${isTarget && curEv ? anim?.idx ?? 0 : "s"}`}
         className={`${s.battleUnit}${u.kind === "general" ? ` ${s.unitGeneral}` : ` ${s.unitSoldier}`}${dead ? ` ${s.unitDead}` : ""}${isActor ? ` ${s.unitActor}` : ""}${isTarget ? ` ${s.unitHit}` : ""}`}
         data-unit={u.key}
       >
-        <span className={`${s.unitFace}${u.kind === "soldier" ? ` ${s.unitFaceSoldier}` : ""}`} data-sprite={spriteKind} data-side={side} data-frame={animFrame}>
+        <span className={`${s.unitFace}${u.kind === "soldier" ? ` ${s.unitFaceSoldier}` : ""}`} data-sprite={spriteKind} data-side={side} data-frame={shownFrame}>
           {spriteSrc ? (
             <TintedSprite
               src={spriteSrc}
@@ -1808,8 +1928,10 @@ function DomesticOverlay({
               const fortifyCost = HJ.HANJU_FORTIFY_BASE_COST * c.defense;
               const canFortify = c.defense < HJ.HANJU_MAX_DEFENSE && !c.fortified && state.coins >= fortifyCost;
               const recruitLeft = c.recruitLeft ?? 0;
+              const recruitCap = HJ.hanjuRecruitCap(c.defense);
+              const reserve = c.reserve ?? 0;
               const hasRoomGen = garrison.some((g) => g.soldiers < HJ.HANJU_SQUAD_MAX);
-              const canRecruit = recruitLeft > 0 && state.coins >= HJ.HANJU_SOLDIER_COST && hasRoomGen;
+              const canRecruit = recruitLeft > 0 && state.coins >= HJ.HANJU_SOLDIER_COST && (hasRoomGen || reserve < HJ.HANJU_RESERVE_MAX);
               return (
                 <section key={c.id} className={s.domCity} data-dom-city={c.id}>
                   <div className={s.domCityHead}>
@@ -1829,7 +1951,10 @@ function DomesticOverlay({
                   </div>
                   <div className={s.domFacts}>
                     <span>
-                      本月可征募 <b>{recruitLeft}</b>/{c.defense}
+                      本月可征募 <b>{recruitLeft}</b>/{recruitCap}（城防 Lv{c.defense}×8）
+                    </span>
+                    <span>
+                      储备 <b>{reserve}</b>/{HJ.HANJU_RESERVE_MAX}（出城前自动补兵）
                     </span>
                     <span>
                       兵士 <b>{HJ.HANJU_SOLDIER_COST}</b>/名 · 每将 4 位
