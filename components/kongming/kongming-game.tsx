@@ -7660,7 +7660,7 @@ const synthesizeSoulShard = useCallback(() => {
     return st && st.season === towerSeasonNow().id ? st : null;
   }, []);
 
-  /** 开新局（不直接写档）：半熟军 3 将据新野，其余八城各成一独立势力；沿用本期已领通关奖励标记。 */
+  /** 开新局（不直接写档）：半熟军随机 3 名 SSR+ 武将 + 8 预备兵士据新野，其余八城各成一独立势力；沿用本期已领通关奖励标记。 */
   const buildHanjuGame = useCallback((): HanjuState | null => {
     const pool = hanjuPool();
     if (pool.length < 9) { toast("武将数据尚未就绪，请稍后再试"); return null; }
@@ -7680,7 +7680,7 @@ const synthesizeSoulShard = useCallback(() => {
       st = buildHanjuGame();
       if (!st) return;
       const names = st.generals.filter((g) => g.faction === HANJU_PLAYER).map((g) => g.name).join("、");
-      toast(`半熟英雄开局：${names} 各带四名杂兵，抢占荆州九城！`);
+      toast(`半熟英雄开局：SSR+ 豪杰 ${names} 各带四名杂兵与 8 名预备兵士，抢占荆州九城！`);
     }
     mutate((p) => ({ ...p, hanju: st, hanjuScene: true, panel: null, toast: null }));
   }, [buildHanjuGame, mutate, toast]);

@@ -1,6 +1,6 @@
 {
   "name": "cloudflare-ai-console",
-  "version": "0.108.75",
+  "version": "0.108.76",
   "private": true,
   "scripts": {
     "dev": "next dev",

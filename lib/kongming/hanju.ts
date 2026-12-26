@@ -3,18 +3,17 @@
  *
  * 参考 FC《半熟英雄》：
  *  - 荆州九城分布在 2000×1660 的舆图上，城与城之间隔着一段路（官道连成路网，城池间 380–760 像素）；
- *  - 我方「半熟军」据新野起步，其余八城各自独立成军（襄阳军、江夏军、长沙军…），每城有自己的城防（1–5 级）与城收入；
+ *  - 我方「半熟军」随机 3 名 SSR+ 武将与 8 名预备兵士据新野起步，其余八城各自独立成军（襄阳军、江夏军、长沙军…），每城有自己的城防（1–5 级）与城收入；
  *  - 每城最多驻守 5 名武将，每将最多带 4 名杂兵；杂兵的攻防由主将属性折算（见 hanjuSoldierStats）；
- *  - 派遣：选我方驻城武将 → 选目标城池 → 生成一条行军路线（路网最短路），武将沿官道匀速（HANJU_SPEED）走向目标；
+ *  - 派遣：选我方驻城武将 → 选目标城池 → 生成一条行军路线（路网最短路），武将沿官道按常规手动移动同速（HANJU_SPEED）走向目标；
  *    敌方 AI 同样派遣单位在地图上匀速行军、攻城、互相攻伐；
- *  - 到敌城 → 城内守将（最多 5 名）依次出战；野外撞上敌方行军武将（距离 < HANJU_ENCOUNTER_DIST）→ 野战；
- *    战斗为「主将 + 杂兵」对阵，守方享城防加成（兵力 ×(1+0.12×(lv-1))，攻击 ×(1+0.10×(lv-1))）；
- *  - 敌方打敌方城胜利时随机保留至少一名原守将（归降新主），其余下野；
- *  - 战败的武将成为在野（下野），会在月末庆典按概率加入其他城池（或出现在三选一里被玩家招揽）；
- *  - 游戏内每 10 分钟（HANJU_MONTH_MS）进入月末庆典：各城随机事件（三选一武将 / 丰收收入翻倍 / 欠收收入减半 /
+ *  - 到敌城 → 城战总场次严格 = 城防等级（1–5）；城中守将依次出战，守将已尽由城防军顶上（守城方可用预备兵士补兵/编入）；
+ *    野外撞上敌方行军武将（距离 < HANJU_ENCOUNTER_DIST）→ 野战；战斗为「主将 + 杂兵」对阵，守方享城防加成；
+ *  - 攻城无降将：城破时原守将（含尚未出战的）全部下野；战败的武将成为在野，月末庆典按概率加入其他城池（或出现在三选一里被玩家招揽）；
+ *  - 游戏内每 5 分钟（HANJU_MONTH_MS）进入月末庆典：各城随机事件（三选一武将 / 丰收收入翻倍 / 欠收收入减半 /
  *    商队来访 / 流民投军 / 瘟疫 / 城防修缮 / 山贼劫掠…），城池月收入为「半熟币」；
- *  - 庆典结束进入内政管理：每名武将每月发俸禄，结算后半熟币为负必须解雇武将补足财政；每城每月可征募
- *    「城防等级」名兵士补充到武将的 4 个杂兵位（每名 HANJU_SOLDIER_COST 半熟币）；可花半熟币修缮城防（最高 5 级）；
+ *  - 庆典结束进入内政管理：每名武将每月发俸禄，结算后半熟币为负必须解雇武将补足财政；每城每月可征募「城防等级×8」名兵士（每名 HANJU_SOLDIER_COST 半熟币）；
+ *    城内待命武将最高智力越高，修缮城防越便宜（最高减 50%）；多余兵士存为预备兵士，出城前 / 守城战前自动补兵；
  *  - 占满全部九城即「九城一统」通关（每期首次发通关金 700 + 物品）。
  *
  * 存档结构 `HanjuState` 直接写进存档载荷（SavePayload.hanju），读档时经 `normalizeHanjuState` 校验。
@@ -30,8 +29,11 @@ export const HANJU_STEP_MS = 50;
 export const HANJU_AI_INTERVAL = 1200;
 /** 同一敌方势力两次出兵之间的冷却（游戏内毫秒）；旧版 9–15 秒且出兵率很低，新版更积极但保留领地节奏。 */
 export const HANJU_AI_COOLDOWN = 11000;
-/** 行军速度：所有单位同一速度匀速移动（舆图世界像素 / 秒）。 */
-export const HANJU_SPEED = 150;
+/** 原版大地图一格 12px；玩家常规剧情手动走一格 180ms。 */
+export const HANJU_CELL_PX = 12;
+export const HANJU_WALK_STEP_MS = 180;
+/** 行军速度：与常规剧情手动移动同速（12px / 180ms ≈ 66.67 世界像素 / 秒）。 */
+export const HANJU_SPEED = HANJU_CELL_PX / (HANJU_WALK_STEP_MS / 1000);
 /** 野外遭遇距离（世界像素）。 */
 export const HANJU_ENCOUNTER_DIST = 46;
 /** 舆图世界大小：半熟英雄舆图 1660×2820（原版 12px 图块按荆州布局重新拼搭）。 */
@@ -45,7 +47,7 @@ export const HANJU_GARRISON_MAX = 5;
 export const HANJU_MAX_DEFENSE = 5;
 /** 每城每月征兵名额 = 城防等级 × 该值（Lv1 8 名 … Lv5 40 名）。 */
 export const HANJU_RECRUIT_PER_DEF = 8;
-/** 城内储备兵士上限（多余兵士在武将出城前自动补满 4 个杂兵位）。 */
+/** 城内预备兵士上限（多余兵士在武将出城前 / 守城战前自动补满 4 个杂兵位）。 */
 export const HANJU_RESERVE_MAX = 60;
 export function hanjuRecruitCap(defense: number): number {
   const lv = Math.max(1, Math.min(HANJU_MAX_DEFENSE, Math.round(Number(defense) || 1)));
@@ -53,8 +55,14 @@ export function hanjuRecruitCap(defense: number): number {
 }
 /** 开局半熟币。 */
 export const HANJU_START_COINS = 120;
-/** 征募 1 名兵士（补到武将的杂兵位）的价格。 */
-export const HANJU_SOLDIER_COST = 24;
+/** 开局我方新野的预备兵士数（可供武将出城补充与守城战补充）。 */
+export const HANJU_START_RESERVE = 8;
+/** 招募 SSR+ 的基础属性下限：武 / 智最高值 ≥180（SSR 180–199，Ultra ≥200）。 */
+export const HANJU_SSR_PLUS_MIN = 180;
+/** 城防修缮的智力减费上限：最高智力时半价。 */
+export const HANJU_FORTIFY_INTEL_MAX_DISCOUNT = 0.5;
+/** 征募 1 名兵士（补到武将的杂兵位或存入预备兵士）的价格（半价后）。 */
+export const HANJU_SOLDIER_COST = 12;
 /** 解雇 1 名武将补充的财政（半熟币）。 */
 export const HANJU_DISMISS_COINS = 45;
 /** 修缮城防的基础费用：当前城防 × 该值。 */
@@ -344,6 +352,11 @@ export function hanjuSalaryOf(g: { str: number; ler: number; spd: number }): num
   return HANJU_SALARY_BASE + Math.round(((Number(g.str) || 0) + (Number(g.ler) || 0) + (Number(g.spd) || 0)) / 90);
 }
 
+/** 是否 SSR+（武 / 智最高值 ≥180；对应原版稀有度 SSR / Ultra）。 */
+export function isHanjuSsrPlus(c: { str: number; ler: number }): boolean {
+  return Math.max(Number(c.str) || 0, Number(c.ler) || 0) >= HANJU_SSR_PLUS_MIN;
+}
+
 /* ------------------------------ 状态结构 ------------------------------ */
 
 export type HanjuStatus = "playing" | "won" | "lost";
@@ -389,7 +402,7 @@ export interface HanjuCityState {
   incomeMul: number;
   /** 本月剩余可征募兵士数（= 城防等级 × 8，进入内政时刷新）。 */
   recruitLeft: number;
-  /** 城内储备兵士：多招的兵士先存城里，武将出城前自动补满 4 个杂兵位。 */
+  /** 城内预备兵士：多招的兵士先存城里，武将出城前与城防战自动补满 4 个杂兵位。 */
   reserve?: number;
   /** 本月是否已修缮过城防。 */
   fortified?: boolean;
@@ -459,9 +472,11 @@ export interface HanjuBattleState {
   defenderFaction: string;
   /** 守方所在城防等级（野战为 0）。 */
   cityDefense: number;
-  /** 攻城战当前场次（1 起）与总场次（= min(城防等级, 守将数)；野战为 1/1）。 */
+  /** 攻城战当前场次（1 起）与总场次（严格 = 城防等级，守将不足由城防军补位；野战为 1/1）。 */
   wave?: number;
   wavesTotal?: number;
+  /** 本场守方是否为城防守军（守将已尽时由预备兵士/城防军顶上，战败不算武将下野）。 */
+  defenderGarrison?: boolean;
   attMul: { hp: number; atk: number };
   defMul: { hp: number; atk: number };
   units: HanjuBattleUnit[];
@@ -724,7 +739,7 @@ export function createHanjuGame(seed: number, pool: HanjuChar[], season: string)
     defense: clampNum(def.defense, 1, HANJU_MAX_DEFENSE),
     incomeMul: 1,
     recruitLeft: def.id === HANJU_START_CITY ? hanjuRecruitCap(def.defense) : 0,
-    reserve: 0,
+    reserve: def.id === HANJU_START_CITY ? HANJU_START_RESERVE : 0,
     fortified: false,
   }));
 
@@ -752,22 +767,31 @@ export function createHanjuGame(seed: number, pool: HanjuChar[], season: string)
     stat: { won: 0, lost: 0, captured: 0, months: 0 },
   };
 
-  let idx = 0;
   const pickedPlayer: string[] = [];
   const pickedEnemy: string[] = [];
+  // 玩家开局随机 3 名 SSR+ 武将（武 / 智 ≥180）；若点将池 SSR+ 不足 3 人则退回全池补齐。
+  const eliteDeck = shuffleWith(candidates.filter(isHanjuSsrPlus), rng);
+  const playerDeck = eliteDeck.length >= HANJU_PLAYER_START_GENERALS ? eliteDeck : deck;
+  const chosenPlayer: HanjuChar[] = [];
   for (let i = 0; i < HANJU_PLAYER_START_GENERALS; i++) {
-    const c = deck[idx++];
+    const c = playerDeck[i];
     if (!c) break;
+    chosenPlayer.push(c);
+  }
+  for (const c of chosenPlayer) {
     s.generals.push(makeGeneral(s, c, "player", HANJU_START_CITY));
     pickedPlayer.push(c.name);
   }
+  const playerNames = new Set(chosenPlayer.map((c) => c.name));
+  const enemyDeck = deck.filter((c) => !playerNames.has(c.name));
+  let enemyIdx = 0;
   for (const def of HANJU_CITIES) {
     if (def.id === HANJU_START_CITY) continue;
     const count = HANJU_AI_START_GENERALS[def.id] ?? 1;
     const faction = hanjuCityFaction(def.id);
     const names: string[] = [];
     for (let i = 0; i < count; i++) {
-      const c = deck[idx++];
+      const c = enemyDeck[enemyIdx++];
       if (!c) break;
       s.generals.push(makeGeneral(s, c, faction, def.id));
       names.push(c.name);
@@ -779,7 +803,7 @@ export function createHanjuGame(seed: number, pool: HanjuChar[], season: string)
     month: 1,
     clock: 0,
     tone: "info",
-    text: `点将揭幕：半熟军 据新野，点出 ${pickedPlayer.join("、")}；其余八城各自成军（${pickedEnemy.join("，")}）。占满九城者一统荆州！`,
+    text: `点将揭幕：半熟军 据新野，点出 SSR+ 豪杰 ${pickedPlayer.join("、")}，并拨 8 名预备兵士；其余八城各自成军（${pickedEnemy.join("，")}）。占满九城者一统荆州！`,
   });
   return s;
 }
@@ -872,16 +896,15 @@ export function hanjuMakeBattle(
   at?: { x: number; y: number } | null,
   wave = 1,
   wavesTotal?: number,
+  garrisonDef?: HanjuGeneral | null,
 ): HanjuBattleState {
   const att = hanjuGeneral(state, attackerId)!;
-  const def = hanjuGeneral(state, defenderId)!;
+  const def = garrisonDef ?? hanjuGeneral(state, defenderId)!;
   const city = cityId ? hanjuCity(state, cityId) : undefined;
   const lv = city ? clampNum(city.defense, 1, HANJU_MAX_DEFENSE) : 0;
   const bonus = lv > 0 ? hanjuCityDefBonus(lv) : { hp: 1, atk: 1 };
-  const defenders = city
-    ? state.generals.filter((g) => g.faction === city.owner && g.status === "idle" && g.cityId === city.id).length
-    : 1;
-  const total = wavesTotal ?? (kind === "field" || !city ? 1 : Math.max(1, Math.min(lv, defenders)));
+  // 城战总场次严格 = 城防等级（1–5）；守将不足的场次由城防军补位，不因守将少而减场。
+  const total = wavesTotal ?? (kind === "field" || !city ? 1 : Math.max(1, lv));
   const curWave = Math.max(1, Math.min(total, Math.round(wave) || 1));
   const units = [
     ...buildBattleSide("att", att, 1, 1),
@@ -898,7 +921,7 @@ export function hanjuMakeBattle(
     kind,
     cityId,
     attackerId,
-    defenderId,
+    defenderId: garrisonDef ? "" : defenderId,
     attackerName: att.name,
     defenderName: def.name,
     attackerFaction: att.faction,
@@ -906,6 +929,7 @@ export function hanjuMakeBattle(
     cityDefense: lv,
     wave: curWave,
     wavesTotal: total,
+    ...(garrisonDef ? { defenderGarrison: true } : {}),
     attMul: { hp: 1, atk: 1 },
     defMul: bonus,
     units,
@@ -1059,15 +1083,13 @@ function defeatGeneral(s: HanjuState, g: HanjuGeneral) {
   g.hp = Math.max(0, g.hp);
 }
 
-/** 攻城 / 守城战总场次：= min(城防等级, 城中待命守将数)；1 级城即使多将也只打一场。 */
-function cityBattleWaves(s: HanjuState, city: HanjuCityState): number {
-  const lv = clampNum(city.defense, 1, HANJU_MAX_DEFENSE);
-  const defenders = s.generals.filter((g) => g.faction === city.owner && g.status === "idle" && g.cityId === city.id).length;
-  return Math.max(1, Math.min(lv, defenders));
+/** 城战总场次：严格 = 城防等级（1–5）；守将不足时由城防军补位，不因守将少而减场。 */
+function cityBattleWaves(city: HanjuCityState): number {
+  return clampNum(city.defense, 1, HANJU_MAX_DEFENSE);
 }
 
-/** 武将出城（玩家派遣 / AI 出兵）前：用城中储备兵士自动补满 4 个杂兵位。 */
-function autoRefillBeforeMarch(city: HanjuCityState | undefined, g: HanjuGeneral): number {
+/** 武将出城 / 守城战前：用城中预备兵士自动补满 4 个杂兵位。 */
+function autoRefillFromReserve(city: HanjuCityState | undefined, g: HanjuGeneral): number {
   if (!city || g.soldiers >= HANJU_SQUAD_MAX) return 0;
   const reserve = Math.max(0, Math.round(Number(city.reserve) || 0));
   const take = Math.min(HANJU_SQUAD_MAX - g.soldiers, reserve);
@@ -1075,6 +1097,73 @@ function autoRefillBeforeMarch(city: HanjuCityState | undefined, g: HanjuGeneral
   g.soldiers += take;
   city.reserve = reserve - take;
   return take;
+}
+
+/** 用预备兵士补兵并写军情（when: 出城前 / 守城战前）。 */
+function refillFromReserveAndLog(s: HanjuState, city: HanjuCityState | undefined, g: HanjuGeneral, when: string): number {
+  const refilled = autoRefillFromReserve(city, g);
+  if (city && refilled > 0) {
+    pushLog(s, `${g.name} ${when}自 ${hanjuCityName(city.id)} 预备兵士补足 ${refilled} 名杂兵`, "info");
+  }
+  return refilled;
+}
+
+/** 守将已尽的城战场次：由城防守军顶上；城中还有预备兵士时每场最多编入 4 名（不占守将位）。 */
+function makeCityGarrison(city: HanjuCityState): { unit: HanjuGeneral; reserveUsed: number } {
+  const lv = clampNum(city.defense, 1, HANJU_MAX_DEFENSE);
+  const reserve = Math.max(0, Math.round(Number(city.reserve) || 0));
+  const take = Math.min(HANJU_SQUAD_MAX, reserve);
+  city.reserve = reserve - take;
+  const str = 56 + lv * 16 + take * 4;
+  const ler = 40 + lv * 10 + take * 2;
+  const spd = 42 + lv * 6;
+  const maxHp = Math.round(300 + str * 1.9);
+  return {
+    reserveUsed: take,
+    unit: {
+      id: `garrison:${city.id}`,
+      name: `${hanjuCityName(city.id)}城防军`,
+      faction: city.owner,
+      cityId: city.id,
+      hp: maxHp,
+      maxHp,
+      str,
+      ler,
+      spd,
+      atk: Math.round(40 + str * 0.55),
+      def: Math.round(24 + ler * 0.5),
+      soldiers: take,
+      salary: 0,
+      status: "idle",
+    },
+  };
+}
+
+/** 构造城战某一场：优先下一个守将（守城战前自动用预备兵补兵），守将已尽则编入城防军。 */
+function buildCityBattle(
+  s: HanjuState,
+  kind: "siege" | "defend",
+  att: HanjuGeneral,
+  city: HanjuCityState,
+  wave: number,
+  waves: number,
+  nextDef?: HanjuGeneral | null,
+): HanjuBattleState {
+  const pos = { x: HANJU_CITY_BY_ID[city.id]?.x ?? 0, y: HANJU_CITY_BY_ID[city.id]?.y ?? 0 };
+  if (nextDef) {
+    refillFromReserveAndLog(s, city, nextDef, "守城战前");
+    return hanjuMakeBattle(s, kind, att.id, nextDef.id, city.id, pos, wave, waves);
+  }
+  const gar = makeCityGarrison(city);
+  const lead = wave === 1 ? "城中无守将" : "守将已尽";
+  pushLog(
+    s,
+    gar.reserveUsed > 0
+      ? `${hanjuCityName(city.id)} ${lead}，城防军率 ${gar.reserveUsed} 名预备兵士顶上（第 ${wave}/${waves} 战）`
+      : `${hanjuCityName(city.id)} ${lead}，城防军顶上（第 ${wave}/${waves} 战）`,
+    "info",
+  );
+  return hanjuMakeBattle(s, kind, att.id, "", city.id, pos, wave, waves, gar.unit);
 }
 
 /**
@@ -1148,10 +1237,8 @@ export function hanjuDispatch(state: HanjuState, generalId: string, targetCityId
   if (from === targetCityId) return { ok: false, state, message: "已在该城驻守" };
   const path = hanjuPath(from, targetCityId);
   if (!path || path.length < 2) return { ok: false, state, message: "没有可走的官道" };
-  // 出城前：城中储备兵士自动补满该将的 4 个杂兵位
-  const fromCity = hanjuCity(s, from);
-  const refilled = autoRefillBeforeMarch(fromCity, g);
-  if (refilled > 0) pushLog(s, `${g.name} 出城前自 ${hanjuCityName(from)} 储备补足 ${refilled} 名兵士`, "info");
+  // 出城前：城中预备兵士自动补满该将的 4 个杂兵位
+  refillFromReserveAndLog(s, hanjuCity(s, from), g, "出城前");
   s.marches.push({
     id: `m${s.nextId++}`,
     generalId: g.id,
@@ -1252,8 +1339,8 @@ function runAi(s: HanjuState) {
     if (!best) continue;
     const path = hanjuPath(fromCityId, best.id);
     if (!path) continue;
-    // AI 出兵前同样用出发城储备补满杂兵位
-    autoRefillBeforeMarch(hanjuCity(s, fromCityId), gen);
+    // AI 出兵前同样用出发城预备兵士补满杂兵位
+    autoRefillFromReserve(hanjuCity(s, fromCityId), gen);
     s.marches.push({
       id: `m${s.nextId++}`,
       generalId: gen.id,
@@ -1304,13 +1391,8 @@ function resolveArrivals(s: HanjuState): boolean {
       march.leg = march.leg; // path.length === leg
       if (march.faction === "player") {
         const defenders = s.generals.filter((g) => g.faction === city.owner && g.status === "idle" && g.cityId === cityId);
-        if (defenders.length === 0) {
-          captureCity(s, city, gen, march);
-          checkEnd(s);
-          return s.status !== "playing";
-        }
-        const def = defenders[0];
-        s.pendingBattle = hanjuMakeBattle(s, "siege", gen.id, def.id, cityId, { x: HANJU_CITY_BY_ID[city.id]?.x ?? 0, y: HANJU_CITY_BY_ID[city.id]?.y ?? 0 }, 1, cityBattleWaves(s, city));
+        // 严格按城防等级打满场次：即使城中无守将，也由城防军（有预备兵士则编入）顶上，不再无条件空城直占
+        s.pendingBattle = buildCityBattle(s, "siege", gen, city, 1, cityBattleWaves(city), defenders[0]);
         return true;
       }
       // AI 攻城（含攻打玩家城池）
@@ -1326,28 +1408,39 @@ function resolveArrivals(s: HanjuState): boolean {
 function aiAttackCity(s: HanjuState, march: HanjuMarch, city: HanjuCityState, attacker: HanjuGeneral) {
   const owner = city.owner;
   const defenders = s.generals.filter((g) => g.faction === owner && g.status === "idle" && g.cityId === city.id);
-  if (defenders.length === 0) {
-    captureCity(s, city, attacker, march);
-    checkEnd(s);
-    return;
-  }
-  // 战斗场次 = min(城防等级, 守将数)：1 级城即使多将也只打一场，败则全城守将下野
-  const waves = Math.max(1, Math.min(clampNum(city.defense, 1, HANJU_MAX_DEFENSE), defenders.length));
+  // 战斗场次严格 = 城防等级（1–5），与守将数无关；守将不足（含 0 守将空城）由城防军 / 预备兵士补位
+  const waves = cityBattleWaves(city);
   if (owner === "player") {
-    // 玩家守城：交给玩家操作（守方带城防加成，首战）
-    s.pendingBattle = hanjuMakeBattle(s, "defend", attacker.id, defenders[0].id, city.id, { x: HANJU_CITY_BY_ID[city.id]?.x ?? 0, y: HANJU_CITY_BY_ID[city.id]?.y ?? 0 }, 1, waves);
+    // 玩家守城：交给玩家操作（守方带城防加成；守城战前自动用预备兵士补兵，首战）
+    s.pendingBattle = buildCityBattle(s, "defend", attacker, city, 1, waves, defenders[0]);
     return;
   }
-  // AI 对 AI：自动结算，最多打 waves 场
+  // AI 对 AI：自动结算，打满 waves 场（守将不足时城防军顶上）
   const rng = () => nextRand(s);
   let fought = 0;
   for (let i = 0; i < waves; i++) {
-    const def = defenders[i];
-    if (!def || attacker.hp <= 0) break;
+    if (attacker.hp <= 0) break;
+    let def = defenders[i];
+    let isGarrison = false;
+    if (!def) {
+      const gar = makeCityGarrison(city);
+      def = gar.unit;
+      isGarrison = true;
+      const lead = i === 0 ? "城中无守将" : "守将已尽";
+      pushLog(
+        s,
+        gar.reserveUsed > 0
+          ? `${hanjuCityName(city.id)} ${lead}，城防军率 ${gar.reserveUsed} 名预备兵士顶上（第 ${i + 1}/${waves} 战）`
+          : `${hanjuCityName(city.id)} ${lead}，城防军顶上（第 ${i + 1}/${waves} 战）`,
+        "info",
+      );
+    } else {
+      autoRefillFromReserve(city, def);
+    }
     fought += 1;
     const result = hanjuAutoBattle(attacker, def, city.defense, rng);
     if (result === "att") {
-      defeatGeneral(s, def);
+      if (!isGarrison) defeatGeneral(s, def);
       pushLog(s, `${hanjuFactionName(attacker.faction)} ${attacker.name} 击败 ${hanjuFactionName(owner)} ${def.name}`, "info");
     } else {
       removeMarch(s, march.id);
@@ -1445,20 +1538,22 @@ export function hanjuAfterBattle(state: HanjuState): HanjuState {
   const s = cloneState(state);
   const b = s.pendingBattle!;
   const att = hanjuGeneral(s, b.attackerId);
-  const def = hanjuGeneral(s, b.defenderId);
-  if (!att || !def) {
+  const isGarrison = Boolean(b.defenderGarrison);
+  const def = isGarrison ? undefined : hanjuGeneral(s, b.defenderId);
+  if (!att || (!def && !isGarrison)) {
     s.pendingBattle = null;
     return s;
   }
   writeBackGeneral(att, b, "att");
-  writeBackGeneral(def, b, "def");
+  if (def) writeBackGeneral(def, b, "def");
   s.stat = s.stat ?? { won: 0, lost: 0, captured: 0, months: 0 };
   const result = b.result;
   const city = b.cityId ? hanjuCity(s, b.cityId) : undefined;
   const marchOfAtt = s.marches.find((m) => m.generalId === att.id);
-  const marchOfDef = s.marches.find((m) => m.generalId === def.id);
+  const marchOfDef = def ? s.marches.find((m) => m.generalId === def.id) : undefined;
 
   if (b.kind === "field") {
+    if (!def) { s.pendingBattle = null; return s; }
     // 我方（att）在野外撞上敌方（def）
     if (result === "att") {
       s.stat.won += 1;
@@ -1487,17 +1582,24 @@ export function hanjuAfterBattle(state: HanjuState): HanjuState {
   if (!city) { s.pendingBattle = null; return s; }
 
   const wave = Math.max(1, Math.round(Number(b.wave) || 1));
-  const waves = Math.max(wave, Math.round(Number(b.wavesTotal) || 1), cityBattleWaves(s, city));
+  const waves = Math.max(wave, Math.round(Number(b.wavesTotal) || 1), cityBattleWaves(city));
+  const defName = def?.name ?? b.defenderName;
 
   if (b.kind === "siege") {
     if (result === "att") {
       s.stat.won += 1;
-      defeatGeneral(s, def);
-      pushLog(s, `${att.name} 击破 ${hanjuCityName(city.id)} 守将 ${def.name}` + (waves > 1 ? `（第 ${wave}/${waves} 战）` : ""), "good");
-      const nextDef = s.generals.find((g) => g.faction === city.owner && g.status === "idle" && g.cityId === city.id && g.id !== def.id);
-      // 场次 = 城防等级：还有下一场才继续叫阵；否则城破（captureCity 会把剩余守将全部下野）
-      if (nextDef && att.hp > 0 && wave < waves) {
-        s.pendingBattle = hanjuMakeBattle(s, "siege", att.id, nextDef.id, city.id, { x: HANJU_CITY_BY_ID[city.id]?.x ?? 0, y: HANJU_CITY_BY_ID[city.id]?.y ?? 0 }, wave + 1, waves);
+      if (def) defeatGeneral(s, def);
+      pushLog(
+        s,
+        isGarrison
+          ? `${att.name} 击破 ${hanjuCityName(city.id)} 城防军` + (waves > 1 ? `（第 ${wave}/${waves} 战）` : "")
+          : `${att.name} 击破 ${hanjuCityName(city.id)} 守将 ${defName}` + (waves > 1 ? `（第 ${wave}/${waves} 战）` : ""),
+        "good",
+      );
+      const nextDef = s.generals.find((g) => g.faction === city.owner && g.status === "idle" && g.cityId === city.id && g.id !== def?.id);
+      // 场次严格 = 城防等级：还有下一场就一定继续（守将已尽由城防军/预备兵士顶上）；打满才城破
+      if (att.hp > 0 && wave < waves) {
+        s.pendingBattle = buildCityBattle(s, "siege", att, city, wave + 1, waves, nextDef);
         return s;
       }
       const march = s.marches.find((m) => m.generalId === att.id) ?? null;
@@ -1505,7 +1607,7 @@ export function hanjuAfterBattle(state: HanjuState): HanjuState {
     } else if (result === "def") {
       s.stat.lost += 1;
       if (marchOfAtt) removeMarch(s, marchOfAtt.id);
-      pushLog(s, `${att.name} 攻城失利，败于 ${def.name} 麾下，下野`, "bad");
+      pushLog(s, `${att.name} 攻城失利，败于 ${defName} 麾下，下野`, "bad");
       defeatGeneral(s, att);
     } else {
       if (marchOfAtt) {
@@ -1525,19 +1627,19 @@ export function hanjuAfterBattle(state: HanjuState): HanjuState {
     s.stat.won += 1;
     if (marchOfAtt) removeMarch(s, marchOfAtt.id);
     defeatGeneral(s, att);
-    pushLog(s, `守城：${def.name} 击退 ${hanjuFactionName(att.faction)} ${att.name}，守住 ${hanjuCityName(city.id)}`, "good");
+    pushLog(s, `守城：${defName} 击退 ${hanjuFactionName(att.faction)} ${att.name}，守住 ${hanjuCityName(city.id)}`, "good");
     s.pendingBattle = null;
   } else {
     s.stat.lost += 1;
-    defeatGeneral(s, def);
-    pushLog(s, `守城：${def.name} 不敌 ${hanjuFactionName(att.faction)} ${att.name}，${hanjuCityName(city.id)} 告急`, "bad");
-    const nextDef = s.generals.find((g) => g.faction === "player" && g.status === "idle" && g.cityId === city.id && g.id !== def.id);
-    // 场次 = 城防等级：1 级城即使多将也只打一场，败则城陷、全城守将下野
-    if (nextDef && att.hp > 0 && wave < waves) {
-      s.pendingBattle = hanjuMakeBattle(s, "defend", att.id, nextDef.id, city.id, { x: HANJU_CITY_BY_ID[city.id]?.x ?? 0, y: HANJU_CITY_BY_ID[city.id]?.y ?? 0 }, wave + 1, waves);
+    if (def) defeatGeneral(s, def);
+    pushLog(s, `守城：${defName} 不敌 ${hanjuFactionName(att.faction)} ${att.name}，${hanjuCityName(city.id)} 告急`, "bad");
+    const nextDef = s.generals.find((g) => g.faction === "player" && g.status === "idle" && g.cityId === city.id && g.id !== def?.id);
+    // 场次严格 = 城防等级：未打满前由下一名守将或城防军（消耗预备兵士）继续守城
+    if (att.hp > 0 && wave < waves) {
+      s.pendingBattle = buildCityBattle(s, "defend", att, city, wave + 1, waves, nextDef);
       return s;
     }
-    // 守军尽没 / 场次打完 → 城陷：captureCity 会把仍在城中的我方武将全部下野
+    // 打满场次 → 城陷：captureCity 会把仍在城中的我方武将全部下野
     const march = s.marches.find((m) => m.generalId === att.id) ?? null;
     captureCity(s, city, att, march);
     s.pendingBattle = null;
@@ -1820,10 +1922,39 @@ export function hanjuDomesticDismiss(state: HanjuState, generalId: string): Hanj
   return { ok: true, state: s, message: `已解雇 ${g.name}，财政 +${HANJU_DISMISS_COINS} 半熟币` };
 }
 
+export interface HanjuFortifyQuote {
+  /** 未打折的基础修缮费 = 当前城防 × HANJU_FORTIFY_BASE_COST。 */
+  base: number;
+  /** 城中待命武将最高智力（无待命武将则 0）。 */
+  intel: number;
+  /** 智力减费百分比（0–50）。 */
+  discountPct: number;
+  /** 实际修缮费（至少 1）。 */
+  cost: number;
+}
+
+/**
+ * 内政修缮城防报价：城中待命武将智力越高越便宜（最高智力 255 时减 50%，封顶半价）。
+ * 规则与内政面板共用同一口径。
+ */
+export function hanjuFortifyQuote(state: Pick<HanjuState, "generals" | "cities">, cityId: string): HanjuFortifyQuote {
+  const city = state.cities.find((c) => c.id === cityId);
+  if (!city) return { base: 0, intel: 0, discountPct: 0, cost: 0 };
+  const base = HANJU_FORTIFY_BASE_COST * Math.max(1, Math.round(Number(city.defense) || 1));
+  let intel = 0;
+  for (const g of state.generals) {
+    if (g.faction !== city.owner || g.status !== "idle" || g.cityId !== city.id) continue;
+    intel = Math.max(intel, Math.max(0, Math.min(255, Math.round(Number(g.ler) || 0))));
+  }
+  const cut = Math.min(HANJU_FORTIFY_INTEL_MAX_DISCOUNT, intel / (255 / HANJU_FORTIFY_INTEL_MAX_DISCOUNT));
+  const cost = Math.max(1, Math.round(base * (1 - cut)));
+  return { base, intel, discountPct: Math.round(cut * 100), cost };
+}
+
 /**
  * 征募兵士：每城每月名额 = 城防等级 × 8，每名 HANJU_SOLDIER_COST。
- * 优先补到指定的（或杂兵位最少的）待命武将；武将满编后多招的兵士进入城内储备，
- * 在武将出城（派遣 / 出兵）前自动补满 4 个杂兵位。
+ * 优先补到指定的（或杂兵位最少的）待命武将；武将满编后多招的兵士进入城内预备兵士，
+ * 在武将出城（派遣 / 出兵）前与守城战前自动补满 4 个杂兵位。
  */
 export function hanjuDomesticRecruit(state: HanjuState, cityId: string, generalId?: string): HanjuDomesticResult {
   const s0 = state;
@@ -1843,7 +1974,7 @@ export function hanjuDomesticRecruit(state: HanjuState, cityId: string, generalI
     ? under.find((x) => x.id === generalId)
     : under.slice().sort((a, c) => a.soldiers - c.soldiers)[0];
   if (!g && (city.reserve ?? 0) >= HANJU_RESERVE_MAX) {
-    return { ok: false, state, message: `${hanjuCityName(cityId)} 储备兵士已满（${HANJU_RESERVE_MAX}），且城中武将杂兵位已满` };
+    return { ok: false, state, message: `${hanjuCityName(cityId)} 预备兵士已满（${HANJU_RESERVE_MAX}），且城中武将杂兵位已满` };
   }
   const s = cloneState(s0);
   const c2 = hanjuCity(s, cityId)!;
@@ -1855,25 +1986,27 @@ export function hanjuDomesticRecruit(state: HanjuState, cityId: string, generalI
     return { ok: true, state: s, message: `征募 1 名兵士补充到 ${g2.name} 麾下（-${HANJU_SOLDIER_COST} 半熟币）` };
   }
   c2.reserve = Math.min(HANJU_RESERVE_MAX, Math.max(0, Math.round(Number(c2.reserve) || 0)) + 1);
-  return { ok: true, state: s, message: `征募 1 名兵士存入 ${hanjuCityName(cityId)}（储备 ${c2.reserve}），武将出城前自动补入（-${HANJU_SOLDIER_COST} 半熟币）` };
+  return { ok: true, state: s, message: `征募 1 名兵士存入 ${hanjuCityName(cityId)}（预备兵士 ${c2.reserve}），出城前 / 守城战前自动补入（-${HANJU_SOLDIER_COST} 半熟币）` };
 }
 
-/** 修缮城防：花费 当前城防 × HANJU_FORTIFY_BASE_COST，城防 +1（最高 5 级，每城每月一次）。 */
+/** 修缮城防：花费 = 当前城防 × 70 × 智力折扣（城中待命武将最高智力，最高减 50%），城防 +1（最高 5 级，每城每月一次）。 */
 export function hanjuDomesticFortify(state: HanjuState, cityId: string): HanjuDomesticResult {
   if (!state.domestic) return { ok: false, state, message: "当前不在内政管理" };
   const city = hanjuCity(state, cityId);
   if (!city || city.owner !== "player") return { ok: false, state, message: "只能修缮我方城池" };
   if (city.defense >= HANJU_MAX_DEFENSE) return { ok: false, state, message: "城防已达最高 Lv5" };
   if (city.fortified) return { ok: false, state, message: "本月已修缮过该城城防" };
-  const cost = HANJU_FORTIFY_BASE_COST * city.defense;
+  const quote = hanjuFortifyQuote(state, cityId);
+  const cost = quote.cost;
   if (state.coins < cost) return { ok: false, state, message: `半熟币不足（修缮需 ${cost}）` };
   const s = cloneState(state);
   const c2 = hanjuCity(s, cityId)!;
   s.coins -= cost;
   c2.defense = Math.min(HANJU_MAX_DEFENSE, c2.defense + 1);
   c2.fortified = true;
-  pushLog(s, `修缮 ${hanjuCityName(cityId)} 城防（-${cost} 半熟币），城防升至 Lv${c2.defense}`, "good");
-  return { ok: true, state: s, message: `${hanjuCityName(cityId)} 城防升至 Lv${c2.defense}（-${cost} 半熟币）` };
+  const cutText = quote.discountPct > 0 ? `，最高智 ${quote.intel} 减 ${quote.discountPct}%` : "";
+  pushLog(s, `修缮 ${hanjuCityName(cityId)} 城防（-${cost} 半熟币${cutText}），城防升至 Lv${c2.defense}`, "good");
+  return { ok: true, state: s, message: `${hanjuCityName(cityId)} 城防升至 Lv${c2.defense}（-${cost} 半熟币${cutText}）` };
 }
 
 /** 结束内政：财政必须不为负；进入下个月。 */

@@ -94,17 +94,16 @@
 .worldWater[data-active="1"] { opacity: 1; }
 .roads { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; overflow: visible; }
 .routePreviewBase { fill: none; stroke: rgba(18, 30, 22, 0.85); stroke-width: 16; stroke-linecap: round; stroke-linejoin: round; }
-.routePreview { fill: none; stroke: #ffe58a; stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 22 16; opacity: 1; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65)); animation: routeDash 0.9s linear infinite; }
+.routePreview { fill: none; stroke: #ffe58a; stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; opacity: 1; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65)); animation: routeDash 0.9s linear infinite; }
 @keyframes routeDash { to { stroke-dashoffset: -38; } }
-.worldLabel { fill: rgba(255, 247, 214, 0.62); paint-order: stroke; stroke: rgba(42, 56, 30, 0.6); stroke-width: 7; font-size: 46px; letter-spacing: 0.3em; font-weight: 700; }
+.worldLabel { fill: rgba(255, 247, 214, 0.58); paint-order: stroke; stroke: rgba(42, 56, 30, 0.6); stroke-width: 5; font-size: 28px; letter-spacing: 0.3em; font-weight: 700; }
 
 /* ---------- 城池节点 ---------- */
+/* 锚点位于城坐标（0 尺寸），城外立绘按原版 32×25 世界像素随镜头缩放；铭牌/旗/事件反向缩放保持屏幕尺寸 */
 .city {
   position: absolute;
-  transform: translate(-50%, -68%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+  width: 32px; height: 25px;
+  transform: translate(-50%, -50%);
   padding: 0;
   border: none;
   background: none;
@@ -114,34 +113,45 @@
   appearance: none;
   font: inherit;
   text-align: center;
+  overflow: visible;
   z-index: 2;
-  transition: transform 0.12s, filter 0.12s;
 }
-.city:hover, .cityHover { transform: translate(-50%, -68%) scale(1.04); z-index: 4; filter: drop-shadow(0 0 7px var(--fc, #ffe08a)); }
-.citySel { z-index: 5; filter: drop-shadow(0 0 8px #ffe08a); }
+.city:hover, .cityHover { z-index: 4; }
+.city:hover .cityArt, .cityHover .cityArt { transform: scale(1.12); filter: drop-shadow(0 0 6px var(--fc, #ffe08a)) drop-shadow(0 2px 1px rgba(0, 0, 0, 0.6)); }
+.citySel { z-index: 5; }
+.citySel .cityArt { filter: drop-shadow(0 0 6px rgba(255, 224, 138, 0.95)) drop-shadow(0 2px 1px rgba(0, 0, 0, 0.6)); }
 .citySel .cityPlate { border-color: #ffe08a; box-shadow: 0 0 0 1.5px rgba(255, 224, 138, 0.75), 0 0.3em 0.8em rgba(0, 0, 0, 0.6); }
 .cityTarget { z-index: 5; }
 .cityTarget .cityPlate { border-color: #8eead6; border-style: dashed; box-shadow: 0 0 0 1.5px rgba(142, 234, 214, 0.65), 0 0.3em 0.8em rgba(0, 0, 0, 0.6); }
-.cityTarget .cityArt img { filter: drop-shadow(0 0 6px #8eead6) drop-shadow(0 0 2px #8eead6); }
-.cityTarget::after {
-  content: "▶ 派往";
-  position: absolute; top: 2px; left: 50%; transform: translate(-50%, -100%);
+.cityTarget .cityArt img { filter: drop-shadow(0 0 4px #8eead6) drop-shadow(0 0 1px #8eead6); }
+.cityTargetBadge {
+  position: absolute; left: 0; top: calc(-12.5px * var(--hs, 1) - 6px); transform: translate(-50%, -100%);
   font-size: 11px; padding: 0.05em 0.5em; border-radius: 999px;
   background: #1b6f64; color: #d6fff6; white-space: nowrap; letter-spacing: 0.04em; z-index: 6;
   border: 1px solid #8eead6;
+  pointer-events: none;
 }
-/* 原版大地图城外立绘（32×25 原图 2× = 64×50，按 3× 显示） */
-.cityArt { position: relative; display: block; width: 96px; height: 75px; flex: 0 0 auto; pointer-events: none; filter: drop-shadow(0 3px 2px rgba(0, 0, 0, 0.6)); }
+/* 原版大地图城外立绘 32×25（原图 1× 世界像素，不放大；铭牌等 UI 用 --inv 反向缩放） */
+.cityArt {
+  position: absolute; left: 0; top: 0; display: block; width: 32px; height: 25px;
+  transform-origin: 50% 50%;
+  transition: transform 0.12s, filter 0.12s;
+  filter: drop-shadow(0 2px 1px rgba(0, 0, 0, 0.6));
+  pointer-events: auto; cursor: pointer;
+  image-rendering: pixelated;
+}
 .cityArt img { width: 100%; height: 100%; object-fit: contain; display: block; image-rendering: pixelated; pointer-events: none; -webkit-user-drag: none; }
+/* 屏幕等大的 UI 层：锚在城心，反向缩放抵消镜头放大 */
+.cityUI { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform: scale(var(--inv, 1)); transform-origin: 0 0; pointer-events: none; }
 /* 势力旗（插在城楼右上角，颜色随所属势力） */
-.cityFlag { position: absolute; top: 1px; left: 50%; margin-left: 18px; width: 15px; height: 11px; background: var(--fc, #888); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 68%, 0 100%); filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)); pointer-events: none; }
-/* 城牌：半透明深色铭牌，承载城名/城防/驻守头像/势力与月收入 */
+.cityFlag { position: absolute; left: calc(16px * var(--hs, 1) - 8px); top: calc(-12.5px * var(--hs, 1) - 1px); width: 15px; height: 11px; background: var(--fc, #888); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 68%, 0 100%); filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)); pointer-events: none; }
+/* 城牌：半透明深色铭牌，承载城名/城防/驻守头像/势力与月收入；紧跟立绘下沿 */
 .cityPlate {
+  position: absolute; left: 0; top: calc(12.5px * var(--hs, 1) + 5px); transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 1px;
-  margin-top: -6px;
   min-width: 96px;
   max-width: 138px;
   padding: 2px 6px 3px;
@@ -149,6 +159,8 @@
   border: 1px solid var(--fc, rgba(190, 161, 101, 0.6));
   background: linear-gradient(180deg, rgba(12, 20, 18, 0.88), rgba(6, 10, 10, 0.9));
   box-shadow: 0 0.3em 0.8em rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+  pointer-events: auto;
 }
 .cityHead { display: flex; align-items: center; justify-content: center; gap: 0.28em; line-height: 1.05; white-space: nowrap; }
 .cityName { font-size: 14px; font-weight: 700; letter-spacing: 0.08em; color: #fff4d8; text-shadow: 0 1px 0 #000, 0 0 3px rgba(0, 0, 0, 0.9); }
@@ -165,15 +177,17 @@
 .cityFoot em { font-style: normal; }
 .cityIncome { color: #ffd166; }
 .cityEmpty { color: #9a968a; font-size: 10px; }
-.cityEvent { position: absolute; top: 4px; right: -4px; z-index: 3; font-size: 10px; padding: 0 0.36em; border-radius: 3px; background: #6a2f2f; color: #ffd9c9; border: 1px solid rgba(255, 190, 160, 0.4); white-space: nowrap; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
+.cityEvent { position: absolute; left: calc(16px * var(--hs, 1) + 2px); top: calc(-12.5px * var(--hs, 1) - 12px); z-index: 3; font-size: 10px; padding: 0 0.36em; border-radius: 3px; background: #6a2f2f; color: #ffd9c9; border: 1px solid rgba(255, 190, 160, 0.4); white-space: nowrap; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
 .cityEvent[data-kind="harvest"] { background: #4c5a1c; color: #f1ffbf; border-color: rgba(220, 240, 140, 0.45); }
 .cityEvent[data-kind="draw"] { background: #4a2a66; color: #ecd4ff; border-color: rgba(220, 180, 255, 0.5); }
-.cityHere { position: absolute; left: 50%; bottom: -1.15em; transform: translateX(-50%); font-size: 10px; font-weight: 600; color: #8eead6; white-space: nowrap; letter-spacing: 0.04em; text-shadow: 0 1px 2px #000, 0 0 4px #000; }
+.cityHere { position: absolute; left: 0; top: calc(12.5px * var(--hs, 1) + 60px); transform: translateX(-50%); font-size: 10px; font-weight: 600; color: #8eead6; white-space: nowrap; letter-spacing: 0.04em; text-shadow: 0 1px 2px #000, 0 0 4px #000; }
 
 /* ---------- 行军单位 ---------- */
+/* 行军单位随世界移动，但屏幕尺寸反向缩放（约 2 格高，与常规剧情行走人物比例一致） */
 .march {
   position: absolute;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(var(--inv, 1));
+  transform-origin: 50% 50%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -610,25 +624,61 @@
 .festTitle[data-kind="harvest"] { color: #d8f28a; }
 .festTitle[data-kind="poor"], .festTitle[data-kind="plague"], .festTitle[data-kind="bandit"] { color: #ffab97; }
 .festText { color: #e6dcc0; line-height: 1.5; margin: 0; }
-.festCands { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4em; margin-top: 0.25em; }
+.festPhaseHint { margin: 0; font-size: 0.92em; color: #d9ccf5; letter-spacing: 0.02em; }
+.festPhaseHint[data-fest-phase="picking"] { color: #9ff3df; font-weight: 600; }
+/* 三选一洗牌：三张候选卡绝对定位，同一 DOM 节点只做 translateX 换位，因此立绘/姓名/数值全程随同一武将保持一致 */
+.festCands { position: relative; height: 166px; margin-top: 0.2em; }
 .festCand {
-  appearance: none; cursor: pointer; font: inherit; text-align: left;
-  display: flex; flex-direction: column; align-items: center; gap: 0.2em;
+  position: absolute; top: 0; left: 0;
+  width: calc((100% - 0.8em) / 3);
+  height: calc(100% - 22px);
+  box-sizing: border-box;
+  appearance: none; cursor: pointer; font: inherit; text-align: center;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.2em;
   padding: 0.4em 0.3em 0.45em;
   border-radius: 6px;
   border: 1px solid rgba(190, 161, 101, 0.5);
   background: linear-gradient(180deg, rgba(30, 40, 38, 0.92), rgba(10, 16, 16, 0.94));
   color: #f4ecd6;
+  transition: transform 0.36s cubic-bezier(0.3, 0.7, 0.25, 1), border-color 0.16s, box-shadow 0.16s;
+  z-index: 1;
+  will-change: transform;
 }
+.festCand[data-moving="1"] { z-index: 2; box-shadow: 0 0 0.9em rgba(255, 224, 138, 0.24); }
 .festCand:hover:not(:disabled) { border-color: #ffe08a; box-shadow: 0 0 1em rgba(255, 214, 120, 0.28); }
 .festCand:disabled { opacity: 0.35; }
-.festCand[data-picked="1"] { border-color: #9ff3df; opacity: 1; box-shadow: 0 0 1.1em rgba(120, 232, 212, 0.4); }
-.festCandFace { width: clamp(42px, 4.4cqw, 62px); height: clamp(42px, 4.4cqw, 62px); border-radius: 6px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.25); background: #101817; display: grid; place-items: center; }
+.festCands[data-phase="intro"] .festCand:disabled,
+.festCands[data-phase="shuffling"] .festCand:disabled { opacity: 1; cursor: default; }
+.festCands[data-phase="picking"] .festCand { border-color: rgba(214, 184, 112, 0.78); box-shadow: 0 0 0.7em rgba(255, 214, 120, 0.13); }
+.festSlotLabels { position: absolute; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4em; pointer-events: none; }
+.festSlotLabels span { text-align: center; font-size: 12px; font-weight: 700; letter-spacing: 0.16em; padding-left: 0.16em; color: #ffd166; text-shadow: 0 1px 2px #000; }
+.festCandFace { width: clamp(42px, 4.4cqw, 62px); height: clamp(42px, 4.4cqw, 62px); border-radius: 6px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.25); background: #101817; display: grid; place-items: center; flex: 0 0 auto; }
 .festCandFace img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .festCandFace i { font-style: normal; font-size: 1.6em; color: #fff; }
 .festCand b { font-size: 1.12em; color: #fff2d2; letter-spacing: 0.05em; white-space: nowrap; }
 .festCand span { font-size: 0.86em; color: #bdb49a; white-space: nowrap; }
 .festCand em { font-style: normal; font-size: 0.84em; color: #ffd166; white-space: nowrap; }
+/* 选中后揭晓：真实立绘大图 + xxx 很荣幸加入 */
+.festReveal {
+  display: flex; align-items: center; gap: 1em;
+  padding: 0.7em 0.9em; margin-top: 0.15em;
+  border-radius: 8px;
+  border: 1px solid rgba(159, 243, 223, 0.6);
+  background:
+    radial-gradient(80% 120% at 18% 40%, rgba(120, 232, 212, 0.18), transparent 60%),
+    linear-gradient(180deg, rgba(22, 44, 40, 0.94), rgba(8, 18, 16, 0.96));
+  box-shadow: 0 0 1.3em rgba(120, 232, 212, 0.2);
+  animation: festRevealIn 0.28s ease-out;
+}
+@keyframes festRevealIn { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }
+.festRevealFace { width: clamp(88px, 11.5cqw, 132px); height: clamp(88px, 11.5cqw, 132px); border-radius: 7px; overflow: hidden; border: 2px solid #9ff3df; background: #101817; display: grid; place-items: center; flex: 0 0 auto; box-shadow: 0 0.3em 0.9em rgba(0, 0, 0, 0.55); }
+.festRevealFace img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.festRevealFace i { font-style: normal; font-size: 2em; color: #fff; }
+.festRevealInfo { display: flex; flex-direction: column; gap: 0.3em; min-width: 0; }
+.festRevealInfo b { font-size: clamp(18px, 2cqw, 26px); color: #fff4d8; letter-spacing: 0.08em; }
+.festRevealInfo span { font-size: 0.92em; color: #bdb49a; line-height: 1.35; }
+.festRevealInfo p { margin: 0.1em 0 0; font-size: clamp(15px, 1.7cqw, 21px); font-weight: 700; color: #9ff3df; letter-spacing: 0.04em; text-shadow: 0 0 8px rgba(120, 232, 212, 0.35); }
+.festRevealSkip { margin: 0; color: #bdb49a; text-align: center; }
 .festSkip { display: flex; justify-content: center; width: 100%; padding-top: 0.1em; }
 .festWander { margin: 0; color: #cfc6ad; font-size: 0.92em; line-height: 1.42; }
 .festWander b { color: #ffe08a; }
@@ -697,13 +747,13 @@
   .cdBar { width: 52px; }
   .topBtn { font-size: 11px; padding: 0.28em 0.62em; }
 
-  .city { min-width: 92px; max-width: 116px; }
+  .cityPlate { min-width: 84px; max-width: 112px; }
   .cityName { font-size: 12.5px; }
   .cityFace { width: 21px; height: 21px; }
   .cityFaces { min-height: 21px; }
   .cityFoot { font-size: 9px; }
   .cityEvent { font-size: 9px; }
-  .cityHere { font-size: 9px; bottom: -1em; }
+  .cityHere { font-size: 9px; top: calc(12.5px * var(--hs, 1) + 58px); }
 
   .marchSprite { width: 30px; height: 30px; }
   .marchWalk { width: 40px; height: 40px; }
@@ -734,10 +784,14 @@
 
   .modalLayer { padding: 0.4em; }
   .modalCard { font-size: 12px; }
-  .festCands { gap: 0.3em; }
+  .festCands { height: 188px; }
   .festCand { padding: 0.34em 0.2em 0.4em; }
   .festCand span { white-space: normal; font-size: 0.8em; text-align: center; line-height: 1.25; }
   .festCand b { font-size: 1.04em; }
+  .festReveal { gap: 0.6em; padding: 0.55em 0.6em; }
+  .festRevealFace { width: 72px; height: 72px; }
+  .festRevealInfo b { font-size: 17px; }
+  .festRevealInfo p { font-size: 14.5px; }
   .mBtn { padding: 0.42em 0.9em; }
   .domGrid { grid-template-columns: minmax(0, 1fr); }
   .domOps .mBtn { padding: 0.32em 0.7em; font-size: 0.98em; }

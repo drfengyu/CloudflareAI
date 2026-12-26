@@ -105,7 +105,7 @@ const SOLDIER_READY = [0, 1].map((f) => battleReadyFrameForModel(SOLDIER_MODEL, 
 const SOLDIER_DEAD = deathSpriteForModel(SOLDIER_MODEL);
 /** 流水 4 帧波光叠层（半透明高光，与底图同尺寸 1660×2820，逐帧错位形成流动）。 */
 const WATER_FRAMES = [0, 1, 2, 3].map((i) => `/game-assets/kongming/hanju/hanju-water-${i}.png`);
-/** 原版大地图城外立绘（原版世界地图城镇图标，去草地底，2× 64×50）。 */
+/** 原版大地图城外立绘（原版世界地图城镇图标 32×25，按原图 1× 世界像素绘制，不再放大）。 */
 const CITY_ART = "/game-assets/kongming/hanju/cities/castle.png";
 
 /** 我方触发战斗时的军情急报文案：「xxx城防，xxx敌军xxx来了！」 */
@@ -193,9 +193,11 @@ export function HanjuStage(props: HanjuStageProps) {
   }, []);
 
   const startCity = HJ.HANJU_CITY_BY_ID[HJ.HANJU_START_CITY];
-  const [cam, setCam] = useState<{ x: number; y: number }>(() => ({ x: startCity.x + 60, y: startCity.y + 40 }));
+  const [cam, setCam] = useState<{ x: number; y: number }>(() => ({ x: startCity.x + 50, y: startCity.y + 20 }));
   const narrow = view.w < 640;
-  const scale = narrow ? clamp(view.w / 400, 0.72, 1.05) : clamp(view.w / 1150, 0.46, 1.12);
+  // 游玩视野收紧：桌面一屏约 42 格宽（500 世界px；原 1150），窄屏约 26 格宽（320 世界px）。
+  const scale = narrow ? clamp(view.w / 320, 1.05, 1.85) : clamp(view.w / 500, 0.9, 2.6);
+  const invScale = 1 / scale;
   const clampCam = useCallback(
     (c: { x: number; y: number }) => {
       const hw = Math.min(WORLD_W / 2, view.w / 2 / scale);
@@ -360,7 +362,7 @@ export function HanjuStage(props: HanjuStageProps) {
     // 自动切换视野：攻城/守城居中到对应城池，野战居中到遭遇点
     const cityDef = b.cityId ? HJ.HANJU_CITY_BY_ID[b.cityId] : null;
     if (cityDef) {
-      setCam(clampCamRef.current({ x: cityDef.x + 60, y: cityDef.y + 40 }));
+      setCam(clampCamRef.current({ x: cityDef.x + 50, y: cityDef.y + 20 }));
     } else if (typeof b.x === "number" && typeof b.y === "number") {
       setCam(clampCamRef.current({ x: b.x, y: b.y }));
     }
@@ -413,7 +415,7 @@ export function HanjuStage(props: HanjuStageProps) {
   const centerOnCity = useCallback((cityId: string) => {
     const def = HJ.HANJU_CITY_BY_ID[cityId];
     if (!def) return;
-    setCam(clampCamRef.current({ x: def.x + 60, y: def.y + 40 }));
+    setCam(clampCamRef.current({ x: def.x + 50, y: def.y + 20 }));
   }, []);
 
   /* ---------------- 小地图 ---------------- */
@@ -528,7 +530,7 @@ export function HanjuStage(props: HanjuStageProps) {
     setHoverCity(null);
     setMiniFocus(null);
     const def = HJ.HANJU_CITY_BY_ID[HJ.HANJU_START_CITY];
-    setCam(clampCamRef.current({ x: def.x + 60, y: def.y + 40 }));
+    setCam(clampCamRef.current({ x: def.x + 50, y: def.y + 20 }));
     dirtyRef.current = false;
     onPersistRef.current(fresh);
     showToast("重新开局：半熟军 起于 新野");
@@ -600,7 +602,9 @@ export function HanjuStage(props: HanjuStageProps) {
     width: WORLD_W,
     height: WORLD_H,
     transform: `translate(${Math.round(view.w / 2 - camView.x * scale)}px, ${Math.round(view.h / 2 - camView.y * scale)}px) scale(${scale})`,
-  };
+    ["--hs" as string]: scale,
+    ["--inv" as string]: invScale,
+  } as CSSProperties;
 
   const focusedCity = miniNear ? HJ.hanjuCity(st, miniNear) : null;
   const focusedDef = miniNear ? HJ.HANJU_CITY_BY_ID[miniNear] : null;
@@ -658,7 +662,7 @@ export function HanjuStage(props: HanjuStageProps) {
             />
           ))}
           <svg className={s.roads} width={WORLD_W} height={WORLD_H} viewBox={`0 0 ${WORLD_W} ${WORLD_H}`}>
-            <text className={s.worldLabel} x={WORLD_W / 2 - 210} y={WORLD_H - 56}>
+            <text className={s.worldLabel} x={WORLD_W / 2} y={WORLD_H - 56} textAnchor="middle">
               荆 襄 九 城
             </text>
             {previewPath && previewPath.length > 1 && (() => {
@@ -666,8 +670,12 @@ export function HanjuStage(props: HanjuStageProps) {
               const str = pts.map((p) => `${p.x},${p.y}`).join(" ");
               return (
                 <>
-                  <polyline className={s.routePreviewBase} points={str} />
-                  <polyline className={s.routePreview} points={str} />
+                  <polyline className={s.routePreviewBase} points={str} style={{ strokeWidth: 16 / scale }} />
+                  <polyline
+                    className={s.routePreview}
+                    points={str}
+                    style={{ strokeWidth: 9 / scale, strokeDasharray: `${22 / scale} ${16 / scale}` }}
+                  />
                 </>
               );
             })()}
@@ -703,41 +711,44 @@ export function HanjuStage(props: HanjuStageProps) {
                 <span className={s.cityArt}>
                   <img src={CITY_ART} alt="" draggable={false} />
                 </span>
-                <span className={s.cityFlag} />
-                <span className={s.cityPlate}>
-                  <span className={s.cityHead}>
-                    <span className={s.cityName}>{def.name}</span>
-                    <i className={s.cityLv}>Lv{c.defense}</i>
-                    <span className={s.cityPips}>
-                      {[1, 2, 3, 4, 5].map((n) => (
-                        <i key={n} data-on={n <= c.defense ? "1" : "0"} />
-                      ))}
+                <span className={s.cityUI}>
+                  <span className={s.cityFlag} />
+                  {isTarget && <span className={s.cityTargetBadge}>▶ 派往</span>}
+                  <span className={s.cityPlate}>
+                    <span className={s.cityHead}>
+                      <span className={s.cityName}>{def.name}</span>
+                      <i className={s.cityLv}>Lv{c.defense}</i>
+                      <span className={s.cityPips}>
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <i key={n} data-on={n <= c.defense ? "1" : "0"} />
+                        ))}
+                      </span>
+                    </span>
+                    <span className={s.cityFaces}>
+                      {garrison.length === 0 ? (
+                        <em className={s.cityEmpty}>空城</em>
+                      ) : (
+                        garrison.slice(0, HJ.HANJU_GARRISON_MAX).map((g) => {
+                          const look = buildLook(data, g.name);
+                          return (
+                            <span key={g.id} className={s.cityFace} data-mine={g.faction === HJ.HANJU_PLAYER ? "1" : "0"} title={`${g.name} 兵${g.hp}/${g.maxHp} 杂兵×${g.soldiers}`}>
+                              {look.face ? <img src={look.face} alt={g.name} loading="lazy" draggable={false} /> : <i style={{ ["--fc" as string]: color }}>{g.name.slice(0, 1)}</i>}
+                            </span>
+                          );
+                        })
+                      )}
+                    </span>
+                    <span className={s.cityFoot}>
+                      <em>{c.owner === HJ.HANJU_PLAYER ? "半熟军" : HJ.hanjuFactionName(c.owner)}</em>
+                      <em className={s.cityIncome}>
+                        +{income}
+                        {c.incomeMul !== 1 ? `×${c.incomeMul}` : ""}/月
+                      </em>
                     </span>
                   </span>
-                  <span className={s.cityFaces}>
-                    {garrison.length === 0 ? (
-                      <em className={s.cityEmpty}>空城</em>
-                    ) : (
-                      garrison.slice(0, HJ.HANJU_GARRISON_MAX).map((g) => {
-                        const look = buildLook(data, g.name);
-                        return (
-                          <span key={g.id} className={s.cityFace} data-mine={g.faction === HJ.HANJU_PLAYER ? "1" : "0"} title={`${g.name} 兵${g.hp}/${g.maxHp} 杂兵×${g.soldiers}`}>
-                            {look.face ? <img src={look.face} alt={g.name} loading="lazy" draggable={false} /> : <i style={{ ["--fc" as string]: color }}>{g.name.slice(0, 1)}</i>}
-                          </span>
-                        );
-                      })
-                    )}
-                  </span>
-                  <span className={s.cityFoot}>
-                    <em>{c.owner === HJ.HANJU_PLAYER ? "半熟军" : HJ.hanjuFactionName(c.owner)}</em>
-                    <em className={s.cityIncome}>
-                      +{income}
-                      {c.incomeMul !== 1 ? `×${c.incomeMul}` : ""}/月
-                    </em>
-                  </span>
+                  {c.lastEvent && <span className={s.cityEvent} data-kind={c.lastEvent}>{c.lastEvent}</span>}
+                  {isHere && <span className={s.cityHere}>◆ 出发地</span>}
                 </span>
-                {c.lastEvent && <span className={s.cityEvent} data-kind={c.lastEvent}>{c.lastEvent}</span>}
-                {isHere && <span className={s.cityHere}>◆ 出发地</span>}
               </button>
             );
           })}
@@ -915,9 +926,9 @@ export function HanjuStage(props: HanjuStageProps) {
               </p>
               {focusedCity.owner === HJ.HANJU_PLAYER && (
                 <p>
-                  <span>储备兵士</span>
+                  <span>预备兵士</span>
                   <b>
-                    {focusedCity.reserve ?? 0}/{HJ.HANJU_RESERVE_MAX}（出城前自动补满）
+                    {(focusedCity.reserve ?? 0)}/{HJ.HANJU_RESERVE_MAX}（出城前 / 守城战前自动补满）
                   </b>
                 </p>
               )}
@@ -1167,9 +1178,9 @@ function CityPanel({
               <dt>可征募</dt>
               <dd>
                 <b>城防 Lv{city.defense} × 8 = {HJ.hanjuRecruitCap(city.defense)} 名/月</b>
-                <span className={s.cpNoteLine}>内政时征募；多出的兵士先储备，出城前自动补满 4 个杂兵位</span>
+                <span className={s.cpNoteLine}>内政时可征募；多出的兵士存为预备兵士，出城前 / 守城战前自动补满 4 个杂兵位</span>
               </dd>
-              <dt>储备兵士</dt>
+              <dt>预备兵士</dt>
               <dd>
                 <b>{city.reserve ?? 0}/{HJ.HANJU_RESERVE_MAX}</b>
                 <span className={s.cpNoteLine}>本月剩余名额 {city.recruitLeft ?? 0} 名</span>
@@ -1343,14 +1354,41 @@ function battleResultText(b: HJ.HanjuBattleState, playerSide: HJ.HanjuBattleSide
     if (!won) return { win: false, title: "攻城失利", text: `${b.attackerName} 败于 ${b.defenderName} 麾下，下野。` };
     const wave = b.wave ?? 1;
     const total = Math.max(wave, b.wavesTotal ?? 1);
+    const cityName = HJ.hanjuCityName(b.cityId);
+    const foe = b.defenderGarrison ? `${cityName} 城防军` : `守将 ${b.defenderName}`;
     if (wave < total) {
-      return { win: true, title: `第 ${wave}/${total} 战 告捷`, text: `击破 ${HJ.hanjuCityName(b.cityId)} 守将 ${b.defenderName}！城中尚有守将，继续第 ${wave + 1} 战。` };
+      return {
+        win: true,
+        title: `第 ${wave}/${total} 战 告捷`,
+        text: `击破 ${foe}！城防 Lv${b.cityDefense} 需连续打满 ${total} 场，继续第 ${wave + 1} 战。`,
+      };
     }
-    return { win: true, title: "破 城", text: `击破 ${HJ.hanjuCityName(b.cityId)} 最后一员守将 ${b.defenderName}，${HJ.hanjuCityName(b.cityId)} 城破易主！` };
+    return {
+      win: true,
+      title: "破 城",
+      text: b.defenderGarrison
+        ? `击破 ${cityName} 城防军（第 ${total}/${total} 战），${cityName} 城破易主！`
+        : `击破 ${cityName} 最后一员守将 ${b.defenderName}，${cityName} 城破易主！`,
+    };
   }
-  return won
-    ? { win: true, title: "守 城 成 功", text: `击退 ${HJ.hanjuFactionName(b.attackerFaction)} ${b.attackerName}，守住了 ${HJ.hanjuCityName(b.cityId)}。` }
-    : { win: false, title: "守 将 败 退", text: `${b.defenderName} 不敌 ${b.attackerName}，${HJ.hanjuCityName(b.cityId)} 告急！` };
+  const dw = b.wave ?? 1;
+  const dt = Math.max(dw, b.wavesTotal ?? 1);
+  const dCity = HJ.hanjuCityName(b.cityId);
+  if (won) {
+    return {
+      win: true,
+      title: "守 城 成 功",
+      text: `击退 ${HJ.hanjuFactionName(b.attackerFaction)} ${b.attackerName}，守住了 ${dCity}${dt > 1 ? `（第 ${dw}/${dt} 战）` : ""}。`,
+    };
+  }
+  return {
+    win: false,
+    title: "守 将 败 退",
+    text:
+      dw < dt
+        ? `${b.defenderName} 不敌 ${b.attackerName}，${dCity} 告急！城防 Lv${b.cityDefense} 需连续守满 ${dt} 场，继续第 ${dw + 1} 战。`
+        : `${b.defenderName} 不敌 ${b.attackerName}，第 ${dw}/${dt} 战失守，${dCity} 城破！`,
+  };
 }
 
 function BattleOverlay({
@@ -1669,6 +1707,66 @@ function FestivalOverlay({
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
 
+  /* ---------------- 三选一：介绍 → 自动洗牌（立绘随卡一致移动）→ 停稳抽取 → 真实立绘揭晓 ---------------- */
+  type FestPhase = "intro" | "shuffling" | "picking" | "done";
+  const [phase, setPhase] = useState<FestPhase>("intro");
+  const [slots, setSlots] = useState<number[]>([0, 1, 2]);
+  const [moving, setMoving] = useState<number[]>([]);
+  const phaseRef = useRef<FestPhase>(phase);
+  phaseRef.current = phase;
+  const slotsRef = useRef<number[]>(slots);
+  slotsRef.current = slots;
+  const candKey = ev?.kind === "draw" && ev.candidates ? ev.candidates.map((c) => c.name).join("\u0001") : "";
+  const eventKey = `${f.stage}:${f.month}:${f.cursor}:${candKey}`;
+  const drawCount = ev?.kind === "draw" && ev.candidates ? ev.candidates.length : 0;
+  const resolvedFlag = Boolean(ev?.resolved);
+
+  useEffect(() => {
+    if (!ev || ev.kind !== "draw" || !ev.candidates || ev.resolved) {
+      setSlots(ev?.candidates ? ev.candidates.map((_, i) => i) : [0, 1, 2]);
+      setMoving([]);
+      setPhase(ev?.resolved ? "done" : "intro");
+      return;
+    }
+    const n = ev.candidates.length;
+    const initial = ev.candidates.map((_, i) => i);
+    setSlots(initial);
+    setMoving([]);
+    if (n < 2) {
+      setPhase("picking");
+      return;
+    }
+    const INTRO_MS = 1100;
+    const SWAP_MS = 400;
+    const steps = n === 3 ? [[0, 1], [1, 2], [0, 2], [0, 1], [1, 2]] : [[0, 1], [1, 0], [0, 1]];
+    const timers: number[] = [];
+    setPhase("intro");
+    timers.push(window.setTimeout(() => setPhase("shuffling"), INTRO_MS));
+    steps.forEach((pair, k) => {
+      timers.push(
+        window.setTimeout(() => {
+          const curSlots = slotsRef.current;
+          setMoving([curSlots[pair[0]], curSlots[pair[1]]]);
+          setSlots((prev) => {
+            const next = prev.slice();
+            [next[pair[0]], next[pair[1]]] = [next[pair[1]], next[pair[0]]];
+            return next;
+          });
+        }, INTRO_MS + k * SWAP_MS + 10),
+      );
+    });
+    timers.push(
+      window.setTimeout(() => {
+        setMoving([]);
+        setPhase("picking");
+      }, INTRO_MS + steps.length * SWAP_MS + 50),
+    );
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventKey, resolvedFlag, drawCount]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1687,12 +1785,14 @@ function FestivalOverlay({
         }
       } else if (fest.stage === "events" && (code === "Digit1" || code === "Digit2" || code === "Digit3" || code === "Numpad1" || code === "Numpad2" || code === "Numpad3")) {
         const curEv = fest.events[fest.cursor];
-        if (!curEv || curEv.kind !== "draw" || curEv.resolved) return;
-        const idx = Number(code.slice(-1)) - 1;
-        if (curEv.candidates && curEv.candidates[idx]) {
+        if (!curEv || curEv.kind !== "draw" || curEv.resolved || phaseRef.current !== "picking") return;
+        // 数字键按「停稳后的左 / 中 / 右位置」抽武将，而不是候选原序号
+        const slot = Number(code.slice(-1)) - 1;
+        const candIdx = slotsRef.current[slot];
+        if (curEv.candidates && typeof candIdx === "number" && curEv.candidates[candIdx]) {
           e.preventDefault();
           e.stopPropagation();
-          onPickRef.current(idx);
+          onPickRef.current(candIdx);
         }
       }
     };
@@ -1770,10 +1870,24 @@ function FestivalOverlay({
 
   const wantPick = ev.kind === "draw" && !ev.resolved;
   const evColor = ev.owner === HJ.HANJU_PLAYER ? "#5fe0c8" : factionColor(ev.owner);
+  const hasDraw = ev.kind === "draw" && !!ev.candidates && ev.candidates.length > 0;
+  const drawActive = hasDraw && !ev.resolved;
+  const drawPicking = drawActive && phase === "picking";
+  const chosen = hasDraw && ev.resolved && typeof ev.picked === "number" && ev.picked >= 0 ? ev.candidates![ev.picked] : null;
+  const chosenLook = chosen ? buildLook(data, chosen.name) : null;
+  const pickNote = !wantPick
+    ? f.cursor >= f.events.length - 1
+      ? "这是本月最后一条庆典事件，之后结算城收入。"
+      : "看完后进入下一条庆典事件。"
+    : phase === "picking"
+      ? "已停稳：请从左 / 中 / 右抽一位武将，或放弃。"
+      : phase === "shuffling"
+        ? "武将换位中，立绘随武将移动；停稳后再抽。"
+        : "三位武将介绍中，随后自动开始洗牌。";
 
   return (
     <div className={s.modalLayer}>
-      <div className={s.modalCard} data-hanju-festival="events">
+      <div className={s.modalCard} data-hanju-festival="events" data-fest-phase={drawActive ? phase : ev.resolved ? "resolved" : ev.kind}>
         <div className={s.modalHead}>
           <h3>月末庆典 · 第 {f.month} 月</h3>
           <span className={s.mSub}>
@@ -1792,22 +1906,35 @@ function FestivalOverlay({
           </h4>
           <p className={s.festText}>{ev.text}</p>
 
-          {ev.kind === "draw" && ev.candidates && (
-            <div className={s.festCands}>
-              {ev.candidates.map((c, i) => {
+          {drawActive && (
+            <p className={s.festPhaseHint} data-fest-phase={phase}>
+              {phase === "intro"
+                ? "三位武将已亮相，即将自动洗牌…"
+                : phase === "shuffling"
+                  ? "换位中…看清每位武将的立绘与名字！"
+                  : "已停稳：请从左 / 中 / 右抽一位武将"}
+            </p>
+          )}
+
+          {drawActive && (
+            <div className={s.festCands} data-phase={phase}>
+              {ev.candidates!.map((c, i) => {
                 const look = buildLook(data, c.name);
-                const picked = ev.picked === i;
+                const slot = Math.max(0, slots.indexOf(i));
                 return (
                   <button
                     key={c.name}
                     type="button"
                     className={s.festCand}
-                    data-picked={picked ? "1" : "0"}
                     data-cand={i}
-                    disabled={!!ev.resolved && !picked}
+                    data-slot={slot}
+                    data-moving={moving.includes(i) ? "1" : "0"}
+                    style={{ transform: `translateX(calc(${slot * 100}% + ${slot * 0.4}em))` } as CSSProperties}
+                    disabled={!drawPicking}
+                    aria-label={`${["左", "中", "右"][slot] ?? String(slot + 1)}位：${c.name}`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (ev.resolved) return;
+                      if (!drawPicking) return;
                       onPick(i);
                     }}
                   >
@@ -1822,11 +1949,35 @@ function FestivalOverlay({
                   </button>
                 );
               })}
+              {drawPicking && (
+                <div className={s.festSlotLabels} aria-hidden="true">
+                  <span>左</span>
+                  <span>中</span>
+                  <span>右</span>
+                </div>
+              )}
             </div>
           )}
-          {ev.kind === "draw" && ev.candidates && !ev.resolved && (
+
+          {chosen && chosenLook && (
+            <div className={s.festReveal} data-fest-reveal={chosen.name}>
+              <span className={s.festRevealFace}>
+                {chosenLook.face ? <img src={chosenLook.face} alt={chosen.name} draggable={false} /> : <i>{chosen.name.slice(0, 1)}</i>}
+              </span>
+              <div className={s.festRevealInfo}>
+                <b>{chosen.name}</b>
+                <span>
+                  武 {chosen.str} · 智 {chosen.ler} · 速 {chosen.spd} · 俸禄 {HJ.hanjuSalaryOf(chosen)}/月
+                </span>
+                <p>{chosen.name} 很荣幸加入</p>
+              </div>
+            </div>
+          )}
+          {hasDraw && ev.resolved && ev.picked === -1 && <p className={s.festRevealSkip}>放弃了这次招揽。</p>}
+
+          {drawActive && (
             <div className={s.festSkip}>
-              <button type="button" className={s.mBtn} onClick={() => onPick(-1)} data-cand="skip">
+              <button type="button" className={s.mBtn} onClick={() => onPick(-1)} data-cand="skip" disabled={!drawPicking}>
                 放弃这次招揽
               </button>
             </div>
@@ -1848,9 +1999,7 @@ function FestivalOverlay({
           )}
         </div>
         <div className={s.modalFoot}>
-          <span className={s.mNote}>
-            {wantPick ? "请从三位候选武将中择一加入，或放弃。" : f.cursor >= f.events.length - 1 ? "这是本月最后一条庆典事件，之后结算城收入。" : "看完后进入下一条庆典事件。"}
-          </span>
+          <span className={s.mNote}>{pickNote}</span>
           <button type="button" className={`${s.mBtn} ${s.mBtnMain}`} onClick={onNext} disabled={wantPick} data-fest-next>
             {f.cursor >= f.events.length - 1 ? "结算城收入" : "下一条"}
             <small>J</small>
@@ -1925,7 +2074,8 @@ function DomesticOverlay({
               const def = HJ.HANJU_CITY_BY_ID[c.id]!;
               const garrison = HJ.hanjuGarrison(state, c.id, HJ.HANJU_PLAYER);
               const income = HJ.hanjuCityMonthlyIncome(state, c.id);
-              const fortifyCost = HJ.HANJU_FORTIFY_BASE_COST * c.defense;
+              const fortify = HJ.hanjuFortifyQuote(state, c.id);
+              const fortifyCost = fortify.cost;
               const canFortify = c.defense < HJ.HANJU_MAX_DEFENSE && !c.fortified && state.coins >= fortifyCost;
               const recruitLeft = c.recruitLeft ?? 0;
               const recruitCap = HJ.hanjuRecruitCap(c.defense);
@@ -1954,13 +2104,20 @@ function DomesticOverlay({
                       本月可征募 <b>{recruitLeft}</b>/{recruitCap}（城防 Lv{c.defense}×8）
                     </span>
                     <span>
-                      储备 <b>{reserve}</b>/{HJ.HANJU_RESERVE_MAX}（出城前自动补兵）
+                      预备兵士 <b>{reserve}</b>/{HJ.HANJU_RESERVE_MAX}（出城前 / 守城战前自动补兵）
                     </span>
                     <span>
                       兵士 <b>{HJ.HANJU_SOLDIER_COST}</b>/名 · 每将 4 位
                     </span>
                     <span>
-                      修缮 <b>{fortifyCost}</b>{c.fortified ? "（本月已修）" : c.defense >= HJ.HANJU_MAX_DEFENSE ? "（已满级）" : ""}
+                      修缮 <b>{fortifyCost}</b>
+                      {c.defense >= HJ.HANJU_MAX_DEFENSE
+                        ? "（已满级）"
+                        : c.fortified
+                          ? "（本月已修）"
+                          : fortify.discountPct > 0
+                            ? `（最高智 ${fortify.intel} 减 ${fortify.discountPct}%，原价 ${fortify.base}）`
+                            : "（城中无待命武将减免）"}
                     </span>
                   </div>
                   <div className={s.domOps}>
