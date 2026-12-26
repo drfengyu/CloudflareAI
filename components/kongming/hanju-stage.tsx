@@ -89,15 +89,7 @@ function buildLook(data: GameData, name: string): Look {
   return { face, sprite, model, walkStrip, battleReady, deadSprite, palette };
 }
 
-/** 与常规剧情行走 `dirVectorBetween` + `frameForDir` 完全一致：横向优先，帧序 2/3 下、0/1 上、4/5 左、6/7 右。 */
-function walkFrameForAngle(angle: number, phase: number): number {
-  const dx = Math.cos(angle);
-  const dy = Math.sin(angle);
-  let base = 0;
-  if (Math.abs(dx) >= Math.abs(dy)) base = dx < 0 ? 4 : 6;
-  else base = dy > 0 ? 2 : 0;
-  return base + (((phase % 2) + 2) % 2);
-}
+/* 行走朝向与 8 帧条带切帧统一由 HJ.hanjuFacingForVector / HJ.hanjuWalkFrameForFacing 提供（与常规剧情 frameForDir 同序）。 */
 
 /** 战斗杂兵沿用原版「兵士」模型（52）：两帧待机 + 死亡帧。 */
 const SOLDIER_MODEL = "52";
@@ -762,9 +754,11 @@ export function HanjuStage(props: HanjuStageProps) {
             const look = buildLook(data, g.name);
             const color = factionColor(m.faction);
             const pct = Math.max(0, Math.min(100, (g.hp / Math.max(1, g.maxHp)) * 100));
-            // 常规剧情行走条带：按行进方向选帧（横向优先，与 dirVectorBetween/frameForDir 同序），两帧交替
-            const walkFrame = look.walkStrip ? walkFrameForAngle(pos.angle, Math.floor(performance.now() / 120)) : 0;
-            const flip = !look.walkStrip && Math.cos(pos.angle) < 0;
+            // 常规剧情行走条带：按当前路段行进朝向切帧（上 0/1、下 2/3、左 4/5、右 6/7），每 120ms 两帧交替
+            const facing = pos.facing;
+            const walkPhase = Math.floor(st.clock / 120);
+            const walkFrame = look.walkStrip ? HJ.hanjuWalkFrameForFacing(facing, walkPhase) : 0;
+            const flip = !look.walkStrip && facing === "left";
             const walkStyle = { ["--f" as string]: walkFrame } as CSSProperties;
             const style: CSSProperties = { left: pos.x, top: pos.y, ["--fc" as string]: color } as CSSProperties;
             const mine = m.faction === HJ.HANJU_PLAYER;
@@ -775,6 +769,7 @@ export function HanjuStage(props: HanjuStageProps) {
                 style={style}
                 data-march={m.id}
                 data-mine={mine ? "1" : "0"}
+                data-facing={facing}
                 data-frame={look.walkStrip ? walkFrame : undefined}
                 title={`${g.name} → ${def?.name ?? ""}`}
               >
@@ -1355,20 +1350,17 @@ function battleResultText(b: HJ.HanjuBattleState, playerSide: HJ.HanjuBattleSide
     const wave = b.wave ?? 1;
     const total = Math.max(wave, b.wavesTotal ?? 1);
     const cityName = HJ.hanjuCityName(b.cityId);
-    const foe = b.defenderGarrison ? `${cityName} 城防军` : `守将 ${b.defenderName}`;
     if (wave < total) {
       return {
         win: true,
         title: `第 ${wave}/${total} 战 告捷`,
-        text: `击破 ${foe}！城防 Lv${b.cityDefense} 需连续打满 ${total} 场，继续第 ${wave + 1} 战。`,
+        text: `击破 守将 ${b.defenderName}！${cityName} 仍有守将出战，继续第 ${wave + 1} 战。`,
       };
     }
     return {
       win: true,
       title: "破 城",
-      text: b.defenderGarrison
-        ? `击破 ${cityName} 城防军（第 ${total}/${total} 战），${cityName} 城破易主！`
-        : `击破 ${cityName} 最后一员守将 ${b.defenderName}，${cityName} 城破易主！`,
+      text: `击破 ${cityName} 最后一员守将 ${b.defenderName}${total > 1 ? `（第 ${total}/${total} 战）` : ""}，${cityName} 城破易主！`,
     };
   }
   const dw = b.wave ?? 1;
@@ -1386,8 +1378,8 @@ function battleResultText(b: HJ.HanjuBattleState, playerSide: HJ.HanjuBattleSide
     title: "守 将 败 退",
     text:
       dw < dt
-        ? `${b.defenderName} 不敌 ${b.attackerName}，${dCity} 告急！城防 Lv${b.cityDefense} 需连续守满 ${dt} 场，继续第 ${dw + 1} 战。`
-        : `${b.defenderName} 不敌 ${b.attackerName}，第 ${dw}/${dt} 战失守，${dCity} 城破！`,
+        ? `${b.defenderName} 不敌 ${b.attackerName}，${dCity} 告急！继续第 ${dw + 1} 战（共 ${dt} 场）。`
+        : `${b.defenderName} 不敌 ${b.attackerName}，${dCity} 城破！城中守将全部下野。`,
   };
 }
 
@@ -1407,6 +1399,8 @@ function BattleOverlay({
   const [animFrame, setAnimFrame] = useState(0);
   /** 攻击帧：演出轮到某单位出手时按原版攻击帧序 ~120ms 切帧（主将用角色模型，杂兵用兵士模型 52）。 */
   const [atkTick, setAtkTick] = useState(0);
+  /** 战斗指令子菜单：主菜单 / 计谋 / 阵形（仅智将显示）。 */
+  const [menuMode, setMenuMode] = useState<"main" | "skill" | "formation">("main");
   const actorEvent = anim && anim.idx >= 0 ? anim.events[anim.idx] : null;
   useEffect(() => {
     if (!actorEvent) return;
@@ -1422,6 +1416,8 @@ function BattleOverlay({
   onUpdateRef.current = onUpdate;
   const onFinishRef = useRef(onFinish);
   onFinishRef.current = onFinish;
+  const menuModeRef = useRef(menuMode);
+  menuModeRef.current = menuMode;
 
   useEffect(() => {
     if (battle.result) return;
@@ -1430,6 +1426,10 @@ function BattleOverlay({
   }, [battle.result]);
 
   // 逐条演出 lastEvents
+  useEffect(() => {
+    if (anim) setMenuMode("main");
+  }, [anim]);
+
   useEffect(() => {
     if (!anim) return;
     if (anim.idx >= anim.events.length - 1) {
@@ -1450,8 +1450,37 @@ function BattleOverlay({
       base[u.key] = u.hp;
     });
     const next = HJ.hanjuBattleRound(cur, order);
+    setMenuMode("main");
     onUpdateRef.current(next);
     setAnim({ events: next.lastEvents ?? [], idx: -1, base });
+  }, []);
+
+  /** 智将施放「5级内计谋」：消耗谋略点，施术主将不普攻，其余单位照常行动。 */
+  const doCast = useCallback((skillName: string) => {
+    const cur = battleRef.current;
+    if (cur.result || animRef.current) return;
+    if (!HJ.hanjuBattleCanCast(cur, skillName).ok) return;
+    const base: Record<string, number> = {};
+    cur.units.forEach((u) => {
+      base[u.key] = u.hp;
+    });
+    const next = HJ.hanjuBattleCast(cur, skillName);
+    setMenuMode("main");
+    onUpdateRef.current(next);
+    if (next.lastEvents && next.lastEvents.length > 0) {
+      setAnim({ events: next.lastEvents, idx: -1, base });
+    }
+  }, []);
+
+  /** 智将变阵：消耗谋略点，立即生效（不推进回合）。 */
+  const doFormation = useCallback((formationName: string) => {
+    const cur = battleRef.current;
+    if (cur.result || animRef.current) return;
+    if (!HJ.hanjuBattleCanSetFormation(cur, formationName).ok) return;
+    const next = HJ.hanjuBattleSetFormation(cur, formationName);
+    if (next === cur) return;
+    setMenuMode("main");
+    onUpdateRef.current(next);
   }, []);
 
   const doFlee = useCallback(() => {
@@ -1477,7 +1506,13 @@ function BattleOverlay({
         onFinishRef.current();
         return;
       }
-      if (code === "KeyJ") doOrder("attack");
+      if (code === "KeyJ") {
+        if (menuModeRef.current !== "main") {
+          setMenuMode("main");
+          return;
+        }
+        doOrder("attack");
+      }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -1515,7 +1550,7 @@ function BattleOverlay({
     const dead = hp <= 0;
     const isActor = !!curEv && curEv.actor === u.key;
     const isTarget = !!curEv && curEv.target === u.key;
-    const showNum = isTarget && curEv;
+    const showNum = isTarget && !!curEv && curEv.effect !== "debuff" && curEv.dmg > 0;
     const look = u.kind === "general" ? buildLook(data, u.name) : null;
     // 战斗 Sprite + 着色：主将用角色模型战斗帧（朝右，敌侧镜像）+ 角色调色板；杂兵用兵士模型 + 兵士调色板，黑色通道换成本方势力色
     const sideFlag = u.side === "att" ? battle.attackerFaction : battle.defenderFaction;
@@ -1572,8 +1607,8 @@ function BattleOverlay({
           </div>
         </div>
         {showNum && curEv && (
-          <span className={s.hitNum} data-crit={curEv.crit ? "1" : "0"}>
-            {curEv.crit ? "会心 " : ""}-{curEv.dmg}
+          <span className={s.hitNum} data-crit={curEv.crit ? "1" : "0"} data-effect={curEv.effect ?? "attack"}>
+            {curEv.effect === "heal" ? `+${curEv.dmg}` : `${curEv.crit ? "会心 " : ""}-${curEv.dmg}`}
             {curEv.killed ? " 倒" : ""}
           </span>
         )}
@@ -1585,14 +1620,28 @@ function BattleOverlay({
   const soldierSample = generalUnit
     ? battle.units.find((u) => u.side === playerSide && u.kind === "soldier" && u.maxHp > 0)
     : null;
+  const playerWise = HJ.hanjuBattleWise(battle, playerSide);
+  const foeSide: HJ.HanjuBattleSide = playerSide === "att" ? "def" : "att";
+  const foeWise = HJ.hanjuBattleWise(battle, foeSide);
+  const lastOrderLabel =
+    battle.lastOrder === "skill"
+      ? `计谋${battle.lastSkill ? `·${battle.lastSkill}` : ""}`
+      : battle.lastOrder === "assault"
+        ? "突击"
+        : battle.lastOrder === "guard"
+          ? "固守"
+          : battle.lastOrder === "attack"
+            ? "攻击"
+            : "";
 
   return (
     <div className={s.battleOverlay} data-hanju-battle={battle.kind}>
       <div className={s.battleBg} />
       <div className={s.battleHead}>
         <h3>{battle.title}</h3>
-        <span className={s.roundTag}>
-          第 {battle.round} 回合{battle.lastOrder ? ` · 上回合 ${battle.lastOrder === "attack" ? "攻击" : battle.lastOrder === "assault" ? "突击" : "固守"}` : ""}
+        <span className={s.roundTag} data-wise={playerWise.wise ? "1" : "0"} data-sp={playerWise.mp}>
+          第 {battle.round} 回合{lastOrderLabel ? ` · 上回合 ${lastOrderLabel}` : ""} · 阵形 {playerWise.formation}
+          {playerWise.wise ? ` · 谋略 ${playerWise.mp}/${playerWise.maxMp}` : ""}
         </span>
       </div>
 
@@ -1600,12 +1649,16 @@ function BattleOverlay({
         <div className={`${s.battleSide} ${s.sideMine}`}>
           <div className={s.battleSideTag}>
             半熟军 · {battle.kind === "defend" ? `守城（${HJ.hanjuCityName(battle.cityId)} 城防 Lv${battle.cityDefense}）` : battle.attackerName}
+            {playerWise.wise ? " · 智将" : ""}
+            {playerWise.formation !== "散开阵" ? ` · ${playerWise.formation}` : ""}
           </div>
           {mineUnits.map((u) => renderUnit(u, "mine"))}
         </div>
         <div className={`${s.battleSide} ${s.sideFoe}`}>
           <div className={s.battleSideTag}>
             {battle.kind === "defend" ? HJ.hanjuFactionName(battle.attackerFaction) : battle.defenderFaction === HJ.HANJU_PLAYER ? "半熟军" : HJ.hanjuFactionName(battle.defenderFaction)}
+            {foeWise.wise ? " · 智将" : ""}
+            {foeWise.formation !== "散开阵" ? ` · ${foeWise.formation}` : ""}
             {battle.cityDefense > 0 && battle.kind !== "defend" ? ` · ${HJ.hanjuCityName(battle.cityId)} 城防 Lv${battle.cityDefense}` : ""}
           </div>
           {foeUnits.map((u) => renderUnit(u, "foe"))}
@@ -1625,26 +1678,99 @@ function BattleOverlay({
       </div>
 
       {!battle.result && !anim && (
-        <div className={s.battleMenu}>
-          <button type="button" className={`${s.bCmd} ${s.bCmdMain}`} onClick={() => doOrder("attack")}>
-            攻击<small>J · 稳扎稳打</small>
-          </button>
-          <button type="button" className={s.bCmd} onClick={() => doOrder("assault")}>
-            突击<small>攻 ×1.2 防 ×0.85</small>
-          </button>
-          <button type="button" className={s.bCmd} onClick={() => doOrder("guard")}>
-            固守<small>攻 ×0.85 防 ×1.5</small>
-          </button>
-          {canFlee && (
-            <button type="button" className={`${s.bCmd} ${s.bCmdFlee}`} onClick={doFlee}>
-              撤退<small>退回出发城</small>
-            </button>
+        <div className={s.battleMenu} data-battle-menu={menuMode} data-wise={playerWise.wise ? "1" : "0"}>
+          {menuMode === "main" && (
+            <>
+              <button type="button" className={`${s.bCmd} ${s.bCmdMain}`} onClick={() => doOrder("attack")}>
+                攻击<small>J · 稳扎稳打</small>
+              </button>
+              <button type="button" className={s.bCmd} onClick={() => doOrder("assault")}>
+                突击<small>攻 ×1.2 防 ×0.85</small>
+              </button>
+              <button type="button" className={s.bCmd} onClick={() => doOrder("guard")}>
+                固守<small>攻 ×0.85 防 ×1.5</small>
+              </button>
+              {playerWise.wise && (
+                <button type="button" className={`${s.bCmd} ${s.bCmdWise}`} data-battle-menu="skill" onClick={() => setMenuMode("skill")}>
+                  计谋<small>谋略 {playerWise.mp}/{playerWise.maxMp}</small>
+                </button>
+              )}
+              {playerWise.wise && (
+                <button type="button" className={`${s.bCmd} ${s.bCmdWise}`} data-battle-menu="formation" onClick={() => setMenuMode("formation")}>
+                  阵形<small>当前 {playerWise.formation}</small>
+                </button>
+              )}
+              {canFlee && (
+                <button type="button" className={`${s.bCmd} ${s.bCmdFlee}`} onClick={doFlee}>
+                  撤退<small>退回出发城</small>
+                </button>
+              )}
+              <p className={s.battleTip}>
+                {playerWise.wise
+                  ? `智将（智 ${playerWise.ler ?? "?"} 高于武力）可施展 5 级内计谋（炼火/赤心/水途/落木/嘲骂）与变阵；谋略点每场重置。`
+                  : "武力高于或等于智力：仅可普攻 / 突击 / 固守；智将（智力高于武力）可用计谋与阵形。"}
+                {soldierSample
+                  ? ` 我方杂兵：兵 ${soldierSample.maxHp} · 攻 ${soldierSample.atk} · 防 ${soldierSample.def} · 速 ${soldierSample.spd}（随主将属性浮动）`
+                  : ""}
+              </p>
+            </>
           )}
-          <p className={s.battleTip}>
-            {soldierSample
-              ? `我方杂兵：兵 ${soldierSample.maxHp} · 攻 ${soldierSample.atk} · 防 ${soldierSample.def} · 速 ${soldierSample.spd}（随主将属性浮动）`
-              : "杂兵攻防随主将属性浮动；主将败退即分胜负。"}
-          </p>
+          {menuMode === "skill" && (
+            <div className={s.battleSub} data-battle-sub="skill">
+              {playerWise.skills.map((name) => {
+                const def = HJ.HANJU_WISE_SKILL_DEFS[name];
+                const chk = HJ.hanjuBattleCanCast(battle, name);
+                if (!def) return null;
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    className={`${s.bCmd} ${s.bCmdSkill}`}
+                    data-skill={name}
+                    disabled={!chk.ok}
+                    title={chk.ok ? def.desc : chk.reason}
+                    onClick={() => doCast(name)}
+                  >
+                    {name}
+                    <small>{chk.ok ? def.desc : chk.reason}</small>
+                  </button>
+                );
+              })}
+              <button type="button" className={s.bCmd} onClick={() => setMenuMode("main")}>
+                返回<small>不施计谋</small>
+              </button>
+              <p className={s.battleTip}>计谋消耗谋略点（当前 {playerWise.mp}/{playerWise.maxMp}）；施计主将本回合不普攻，其余单位照常行动。</p>
+            </div>
+          )}
+          {menuMode === "formation" && (
+            <div className={s.battleSub} data-battle-sub="formation">
+              {playerWise.formations.map((name) => {
+                const def = HJ.HANJU_FORMATIONS.find((f) => f.name === name);
+                const chk = HJ.hanjuBattleCanSetFormation(battle, name);
+                if (!def) return null;
+                const cur = playerWise.formation === name;
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    className={`${s.bCmd} ${s.bCmdForm}`}
+                    data-formation={name}
+                    data-current={cur ? "1" : "0"}
+                    disabled={cur || !chk.ok}
+                    title={cur ? `当前阵形：${def.note}` : chk.ok ? `${def.note}（谋略点 -${def.cost}）` : chk.reason}
+                    onClick={() => doFormation(name)}
+                  >
+                    {name}
+                    <small>{cur ? "当前阵形" : `${def.note} · 谋略 ${def.cost}`}</small>
+                  </button>
+                );
+              })}
+              <button type="button" className={s.bCmd} onClick={() => setMenuMode("main")}>
+                返回<small>不变阵</small>
+              </button>
+              <p className={s.battleTip}>变阵消耗谋略点并立即生效（不推进回合）；当前阵形在战斗标题栏与兵力标签显示。</p>
+            </div>
+          )}
         </div>
       )}
 
@@ -1737,6 +1863,8 @@ function FestivalOverlay({
       return;
     }
     const INTRO_MS = 1100;
+    // 介绍完毕先翻到背面（FLIP_MS），再在背面状态下交换位置；抽选阶段保持背面不可见，选中后才揭晓。
+    const FLIP_MS = 280;
     const SWAP_MS = 400;
     const steps = n === 3 ? [[0, 1], [1, 2], [0, 2], [0, 1], [1, 2]] : [[0, 1], [1, 0], [0, 1]];
     const timers: number[] = [];
@@ -1752,14 +1880,14 @@ function FestivalOverlay({
             [next[pair[0]], next[pair[1]]] = [next[pair[1]], next[pair[0]]];
             return next;
           });
-        }, INTRO_MS + k * SWAP_MS + 10),
+        }, INTRO_MS + FLIP_MS + k * SWAP_MS + 10),
       );
     });
     timers.push(
       window.setTimeout(() => {
         setMoving([]);
         setPhase("picking");
-      }, INTRO_MS + steps.length * SWAP_MS + 50),
+      }, INTRO_MS + FLIP_MS + steps.length * SWAP_MS + 50),
     );
     return () => {
       timers.forEach((t) => window.clearTimeout(t));
@@ -1873,6 +2001,8 @@ function FestivalOverlay({
   const hasDraw = ev.kind === "draw" && !!ev.candidates && ev.candidates.length > 0;
   const drawActive = hasDraw && !ev.resolved;
   const drawPicking = drawActive && phase === "picking";
+  // 洗牌开始即翻至背面：shuffling / picking 阶段 DOM 里不渲染候选姓名、立绘与数值，选中后才翻正揭晓。
+  const backed = drawActive && phase !== "intro";
   const chosen = hasDraw && ev.resolved && typeof ev.picked === "number" && ev.picked >= 0 ? ev.candidates![ev.picked] : null;
   const chosenLook = chosen ? buildLook(data, chosen.name) : null;
   const pickNote = !wantPick
@@ -1880,10 +2010,10 @@ function FestivalOverlay({
       ? "这是本月最后一条庆典事件，之后结算城收入。"
       : "看完后进入下一条庆典事件。"
     : phase === "picking"
-      ? "已停稳：请从左 / 中 / 右抽一位武将，或放弃。"
+      ? "已停稳：三张卡均为背面，请凭直觉从左 / 中 / 右抽一位，或放弃。"
       : phase === "shuffling"
-        ? "武将换位中，立绘随武将移动；停稳后再抽。"
-        : "三位武将介绍中，随后自动开始洗牌。";
+        ? "卡面已翻至背面，背后洗牌换位中；停稳后再抽。"
+        : "三位武将介绍中，随后翻至背面并自动洗牌。";
 
   return (
     <div className={s.modalLayer}>
@@ -1909,10 +2039,10 @@ function FestivalOverlay({
           {drawActive && (
             <p className={s.festPhaseHint} data-fest-phase={phase}>
               {phase === "intro"
-                ? "三位武将已亮相，即将自动洗牌…"
+                ? "三位武将已亮相，即将翻至背面并自动洗牌…"
                 : phase === "shuffling"
-                  ? "换位中…看清每位武将的立绘与名字！"
-                  : "已停稳：请从左 / 中 / 右抽一位武将"}
+                  ? "已翻至背面 · 洗牌换位中…"
+                  : "已停稳 · 背面朝上：请从左 / 中 / 右抽一位武将"}
             </p>
           )}
 
@@ -1921,31 +2051,42 @@ function FestivalOverlay({
               {ev.candidates!.map((c, i) => {
                 const look = buildLook(data, c.name);
                 const slot = Math.max(0, slots.indexOf(i));
+                const posName = ["左", "中", "右"][slot] ?? String(slot + 1);
                 return (
                   <button
-                    key={c.name}
+                    key={i}
                     type="button"
                     className={s.festCand}
                     data-cand={i}
                     data-slot={slot}
+                    data-backed={backed ? "1" : "0"}
                     data-moving={moving.includes(i) ? "1" : "0"}
                     style={{ transform: `translateX(calc(${slot * 100}% + ${slot * 0.4}em))` } as CSSProperties}
                     disabled={!drawPicking}
-                    aria-label={`${["左", "中", "右"][slot] ?? String(slot + 1)}位：${c.name}`}
+                    aria-label={backed ? `${posName}位：背面卡（不可见）` : `${posName}位：${c.name}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       if (!drawPicking) return;
                       onPick(i);
                     }}
                   >
-                    <span className={s.festCandFace}>
-                      {look.face ? <img src={look.face} alt={c.name} draggable={false} /> : <i>{c.name.slice(0, 1)}</i>}
-                    </span>
-                    <b>{c.name}</b>
-                    <span>
-                      武 {c.str} · 智 {c.ler} · 速 {c.spd}
-                    </span>
-                    <em>俸禄 {HJ.hanjuSalaryOf(c)}/月</em>
+                    {backed ? (
+                      <span className={s.festCandBack} aria-hidden="true">
+                        <i>半</i>
+                        <em>熟</em>
+                      </span>
+                    ) : (
+                      <>
+                        <span className={s.festCandFace}>
+                          {look.face ? <img src={look.face} alt={c.name} draggable={false} /> : <i>{c.name.slice(0, 1)}</i>}
+                        </span>
+                        <b>{c.name}</b>
+                        <span>
+                          武 {c.str} · 智 {c.ler} · 速 {c.spd}
+                        </span>
+                        <em>俸禄 {HJ.hanjuSalaryOf(c)}/月</em>
+                      </>
+                    )}
                   </button>
                 );
               })}
