@@ -130,10 +130,12 @@ import {
   type Rarity,
 } from "@/lib/kongming/progression";
 import {
-  SOUL_FRAGMENT_COST,
+  DEFAULT_SOUL_FRAGMENT_COST,
   addSoulFragment,
   normalizeSoulFragments,
   pickWildSoulFragment,
+  rebaseSoulFragments,
+  sanitizeSoulFragmentCost,
 } from "@/lib/kongming/soul-fragment";
 import styles from "./kongming-game.module.css";
 
@@ -2740,6 +2742,7 @@ export default function KongmingGame({
   userId = null,
   activity = null,
   gameActivities = DEFAULT_KONGMING_GAME_ACTIVITIES,
+  soulFragmentCost = DEFAULT_SOUL_FRAGMENT_COST,
   couponGoldOffers = [
     { tickets: 1, gold: 100 },
     { tickets: 5, gold: 500 },
@@ -2760,6 +2763,8 @@ export default function KongmingGame({
   activity?: ActivityCouponView | null;
   /** 游戏内限时活动（千层塔 / 黄巾起义 / 半熟英雄）各自的开停与起止时间。 */
   gameActivities?: KongmingGameActivities;
+  /** 野外遭遇战元神碎片集满多少枚自动合成 1 个对应元神（网页管理端设定，默认 10）。 */
+  soulFragmentCost?: number;
   couponGoldOffers?: KongmingCouponGoldOffer[];
   goldPerTcr?: number;
   goldTcrOffers?: KongmingGoldTcrOffer[];
@@ -2772,6 +2777,8 @@ export default function KongmingGame({
   const liveKey = `${savePrefix}live`;
   const gameActivitiesRef = useRef(gameActivities);
   gameActivitiesRef.current = gameActivities;
+  const soulFragmentCostRef = useRef(sanitizeSoulFragmentCost(soulFragmentCost));
+  soulFragmentCostRef.current = sanitizeSoulFragmentCost(soulFragmentCost);
   const activitySeasonNow = useCallback(
     (kind: keyof KongmingGameActivities = "tower", now = new Date()) => towerSeasonNow(now, gameActivitiesRef.current[kind]),
     [],
@@ -5220,13 +5227,14 @@ export default function KongmingGame({
         ? pickWildSoulFragment(enemies.map((e) => e.name), (name) => d.characters.has(name))
         : null;
       if (fragName) {
-        const res = addSoulFragment(soulFragmentsAfter, soulsAfter, fragName, 1);
+        const fragCost = soulFragmentCostRef.current;
+        const res = addSoulFragment(soulFragmentsAfter, soulsAfter, fragName, 1, fragCost);
         soulFragmentsAfter = res.fragments;
         if (res.gained > 0) {
           soulsAfter = res.souls;
           drops.push(`${fragName}元神碎片 ×1 → 合成「${fragName}」元神 ×${res.gained}`);
         } else {
-          drops.push(`${fragName}元神碎片 ×1（${res.after}/${SOUL_FRAGMENT_COST}）`);
+          drops.push(`${fragName}元神碎片 ×1（${res.after}/${fragCost}）`);
         }
       }
     }
@@ -5572,6 +5580,7 @@ export default function KongmingGame({
         towerBest: s.towerBest,
         souls: s.souls,
         soulFragments: s.soulFragments ?? {},
+        soulFragmentCost: soulFragmentCostRef.current,
         ytSeason: s.ytSeason,
         hanjuScene: s.hanjuScene,
         hanju: s.hanju ? {
@@ -6489,13 +6498,20 @@ export default function KongmingGame({
   slot: number;
   name: string;
   count: number;
+  /** 出售价（原价 × 30%，向下取整）。 */
   price: number;
+  /** 原价（金）。 */
+  origPrice: number;
+}
+
+/** 物品 / 装备的原价（金）。 */
+function shopBasePrice(d: GameData | null, name: string): number {
+  return Math.max(0, Math.floor(Number(d?.equipment.get(name)?.price ?? d?.items.get(name)?.price ?? 0) || 0));
 }
 
 /** 出售随身物品：按原价 × 30% 向下取整（不再沿用原版 75% 回收价）。 */
 function shopSellPrice(d: GameData, name: string): number {
-  const price = d.equipment.get(name)?.price ?? d.items.get(name)?.price ?? 0;
-  return Math.max(0, Math.floor(price * SHOP_SELL_RATIO));
+  return Math.max(0, Math.floor(shopBasePrice(d, name) * SHOP_SELL_RATIO));
 }
 
 /** 商店「出售随身物品」列表：按武将顺序展开每人的 8 格背包，同物品在该将背包里已合并。 */
@@ -6504,7 +6520,14 @@ function shopSellListOf(d: GameData | null, party: Member[]): ShopSellEntry[] {
   if (!d) return out;
   party.forEach((m, member) => {
     (m.bag ?? []).forEach((s, slot) => {
-      if (s.count > 0) out.push({ member, slot, name: s.name, count: s.count, price: shopSellPrice(d, s.name) });
+      if (s.count > 0) out.push({
+        member,
+        slot,
+        name: s.name,
+        count: s.count,
+        price: shopSellPrice(d, s.name),
+        origPrice: shopBasePrice(d, s.name),
+      });
     });
   });
   return out;
@@ -6965,6 +6988,9 @@ const openShop = useCallback(async () => {
       const n = Math.floor(Number(v));
       if (k && n > 0) loadSouls[k] = n;
     }
+    // 后台调低元神碎片合成数量后，读档时把超出新门槛的碎片折算成对应元神，避免显示 x/门槛 且长期不合成。
+    const loadSoulFragments = normalizeSoulFragments(save.soulFragments);
+    const rebasedLoad = rebaseSoulFragments(loadSoulFragments, loadSouls, soulFragmentCostRef.current);
     const loadStorage = normalizeBag(save.storage);
     const loadCheckinDates = Array.isArray(save.checkinDates)
       ? Array.from(new Set(save.checkinDates.filter((x): x is string => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x)))).slice(-120)
@@ -6992,9 +7018,9 @@ const openShop = useCallback(async () => {
       reserve: loadReserve,
       archived: loadArchived,
       shopTier: Math.max(1, Math.floor(Number(save.shopTier) || 1)),
-      souls: loadSouls,
+      souls: rebasedLoad.souls,
       soulShards: Math.max(0, Math.floor(Number(save.soulShards) || 0)),
-      soulFragments: normalizeSoulFragments(save.soulFragments),
+      soulFragments: rebasedLoad.fragments,
       mallDate: typeof save.mallDate === "string" ? save.mallDate : "",
       mallFreeUsed: Math.max(0, Math.floor(Number(save.mallFreeUsed) || 0)),
       mallPaidCount: Math.max(0, Math.floor(Number(save.mallPaidCount) || 0)),
@@ -11137,6 +11163,7 @@ const useSkillInfo = useCallback((name: string) => {
                 const entries = soulEntriesOf(s.party, s.reserve, s.souls);
                 const total = Object.values(s.souls).reduce((a, b) => a + Math.max(0, b), 0);
                 const shards = Math.max(0, Math.floor(Number(s.soulShards) || 0));
+                const fragCost = sanitizeSoulFragmentCost(soulFragmentCost);
                 const fragments = Object.entries(s.soulFragments ?? {})
                   .filter(([, n]) => n > 0)
                   .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "zh"));
@@ -11149,11 +11176,11 @@ const useSkillInfo = useCallback((name: string) => {
                       <span className={styles.formationHint}>1★ 合成 10 · 升星 1→2 需 20 / 2→3 需 50 / 3→4 需 120 / 4→5 需 250</span>
                     </div>
                     <div className={styles.soulFragLine} data-km-soul-fragments>
-                      <span>元神碎片（野外遭遇战概率掉落，集满 {SOUL_FRAGMENT_COST} 枚自动合成对应元神）：</span>
+                      <span>元神碎片（野外遭遇战概率掉落，集满 {fragCost} 枚自动合成对应元神）：</span>
                       {fragments.length === 0
                         ? <em>暂无</em>
                         : fragments.map(([name, n]) => (
-                          <b key={name} data-soul-frag={name}>{name} {n}/{SOUL_FRAGMENT_COST}</b>
+                          <b key={name} data-soul-frag={name}>{name} {n}/{fragCost}</b>
                         ))}
                     </div>
                     {entries.length === 0 && <p className={styles.emptyText}>尚无元神（常驻招募重复武将可转化，商城可用金 / 券兑换）</p>}
@@ -11544,7 +11571,7 @@ const useSkillInfo = useCallback((name: string) => {
                               fireKey("KeyJ");
                             }}
                           >
-                            <span>{it.name}</span><span>× {it.count}</span>
+                            <span>{it.name}{shopBasePrice(data, it.name) > 0 ? `（原价 ${shopBasePrice(data, it.name)} 金）` : ""}</span><span>× {it.count}</span>
                           </div>
                         ))}
                         {bag.length === 0 && <p className={styles.emptyText}>该武将囊中空空</p>}
@@ -11770,7 +11797,7 @@ const useSkillInfo = useCallback((name: string) => {
                         fireKey("KeyJ");
                       }}
                     >
-                      <span>{s.party[entry.member]?.name ?? ""} · {entry.name} × {entry.count}</span><span><Money amount={entry.price} /></span>
+                      <span>{s.party[entry.member]?.name ?? ""} · {entry.name} × {entry.count}</span><span>原价 {entry.origPrice} 金　售价 <Money amount={entry.price} /></span>
                     </div>
                   )) : <p className={styles.emptyText}>武将身上没有可出售的物品</p>}
                   {s.shop.note && <p className={styles.vendorNote}>{s.shop.note}</p>}

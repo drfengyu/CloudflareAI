@@ -1,4 +1,5 @@
 import { parseCnWallClock } from "@/lib/date";
+import { DEFAULT_SOUL_FRAGMENT_COST, sanitizeSoulFragmentCost } from "@/lib/kongming/soul-fragment";
 
 /**
  * 限时活动·诸葛孔明传的配置。
@@ -93,6 +94,8 @@ export interface KongmingActivityConfig {
   endAt: string;
   /** 游戏内限时活动（千层塔 / 黄巾起义 / 半熟英雄）各自的开启开关与起止时间。 */
   gameActivities: KongmingGameActivities;
+  /** 野外遭遇战掉落的同一武将元神碎片集满多少枚自动合成 1 个对应元神（默认 10，范围 1–999）。 */
+  soulFragmentCost: number;
   /** 1 张活动券 = 多少 cr（券面单价，也用于礼包折算）。 */
   couponUnitCredits: number;
   /** 1 张活动券可换多少游戏内「金」；旧配置与第三档基准。 */
@@ -119,6 +122,7 @@ export const DEFAULT_KONGMING_ACTIVITY_CONFIG: KongmingActivityConfig = {
   startAt: "2026-11-23 00:00",
   endAt: "2027-01-31 23:59",
   gameActivities: DEFAULT_KONGMING_GAME_ACTIVITIES,
+  soulFragmentCost: DEFAULT_SOUL_FRAGMENT_COST,
   couponUnitCredits: 2,
   goldPerCoupon: 100,
   maxCouponsPerExchange: 200,
@@ -184,6 +188,7 @@ export function sanitizeKongmingActivityConfig(raw: unknown): KongmingActivityCo
     startAt: typeof it.startAt === "string" ? it.startAt.trim() : "",
     endAt: typeof it.endAt === "string" ? it.endAt.trim() : "",
     gameActivities: sanitizeKongmingGameActivities(it.gameActivities),
+    soulFragmentCost: sanitizeSoulFragmentCost(it.soulFragmentCost),
     couponUnitCredits: Math.min(
       1_000_000,
       round2(positiveNumber(it.couponUnitCredits, d.couponUnitCredits)),

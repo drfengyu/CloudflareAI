@@ -55,6 +55,7 @@ export default async function KongmingPage() {
       userId={userId ?? null}
       activity={activity}
       gameActivities={config.gameActivities}
+      soulFragmentCost={config.soulFragmentCost}
       couponGoldOffers={config.couponGoldOffers}
       goldPerTcr={config.goldPerTcr}
       goldTcrOffers={config.goldTcrOffers}

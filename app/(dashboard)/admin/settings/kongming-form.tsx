@@ -32,6 +32,7 @@ export function KongmingForm({ initialConfig }: { initialConfig: KongmingActivit
   const setGameActivity = (key: KongmingGameActivityId, patch: Partial<{ enabled: boolean; startAt: string; endAt: string }>) => {
     setGameActivities((prev) => ({ ...prev, [key]: { ...prev[key], ...patch } }));
   };
+  const [soulFragmentCost, setSoulFragmentCost] = useState(String(initialConfig.soulFragmentCost));
   const [couponUnit, setCouponUnit] = useState(String(initialConfig.couponUnitCredits));
   const [goldPerCoupon, setGoldPerCoupon] = useState(String(initialConfig.goldPerCoupon));
   const [maxPerExchange, setMaxPerExchange] = useState(String(initialConfig.maxCouponsPerExchange));
@@ -57,6 +58,7 @@ export function KongmingForm({ initialConfig }: { initialConfig: KongmingActivit
           yellowTurban: { ...gameActivities.yellowTurban, startAt: toStored(gameActivities.yellowTurban.startAt), endAt: toStored(gameActivities.yellowTurban.endAt) },
           hanju: { ...gameActivities.hanju, startAt: toStored(gameActivities.hanju.startAt), endAt: toStored(gameActivities.hanju.endAt) },
         },
+        soulFragmentCost: Number(soulFragmentCost),
         couponUnitCredits: Number(couponUnit),
         goldPerCoupon: Number(goldPerCoupon),
         maxCouponsPerExchange: Number(maxPerExchange),
@@ -77,6 +79,7 @@ export function KongmingForm({ initialConfig }: { initialConfig: KongmingActivit
       startAt,
       endAt,
       gameActivities,
+      soulFragmentCost,
       couponUnit,
       goldPerCoupon,
       maxPerExchange,
@@ -101,6 +104,7 @@ export function KongmingForm({ initialConfig }: { initialConfig: KongmingActivit
           yellowTurban: { ...gameActivities.yellowTurban, startAt: toStored(gameActivities.yellowTurban.startAt), endAt: toStored(gameActivities.yellowTurban.endAt) },
           hanju: { ...gameActivities.hanju, startAt: toStored(gameActivities.hanju.startAt), endAt: toStored(gameActivities.hanju.endAt) },
         },
+        soulFragmentCost: Number(soulFragmentCost),
         couponUnitCredits: Number(couponUnit),
         goldPerCoupon: Number(goldPerCoupon),
         maxCouponsPerExchange: Number(maxPerExchange),
@@ -279,6 +283,29 @@ export function KongmingForm({ initialConfig }: { initialConfig: KongmingActivit
             </div>
           );
         })}
+      </div>
+
+      <div className="space-y-2 rounded-lg border border-border p-3">
+        <p className="text-sm font-medium">元神碎片合成元神所需数量</p>
+        <p className="text-xs text-muted-foreground">
+          野外遭遇战掉落的同一武将「元神碎片」集满该数量后自动合成 1 个该武将的元神，默认 10（可设 1–999）。保存后刷新游戏页面生效，下一次掉落按新数量结算。
+        </p>
+        <div className="max-w-xs">
+          <label className="mb-1 block text-xs text-muted-foreground" htmlFor="kongming-soul-fragment-cost">
+            每 1 个元神所需碎片数（枚）
+          </label>
+          <input
+            id="kongming-soul-fragment-cost"
+            type="number"
+            min="1"
+            max="999"
+            step="1"
+            value={soulFragmentCost}
+            onChange={(e) => setSoulFragmentCost(e.target.value)}
+            className={FIELD_CLASS}
+          />
+        </div>
+        <p className="text-xs text-muted-foreground tabular-nums">当前保存值：{preview.soulFragmentCost} 枚 / 元神</p>
       </div>
 
       <div className="space-y-2 rounded-lg border border-border p-3">

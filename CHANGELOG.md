@@ -1,3 +1,12 @@
+## [0.108.81] - 2026-12-27
+
+### 元神碎片合成数量后台可设（默认 10）；物品 / 出售列表补原价显示
+
+- **元神碎片合成数量改为网页管理端可配置**：`lib/kongming/soul-fragment.ts` 默认合成门槛由 5 调整为 **10**（`DEFAULT_SOUL_FRAGMENT_COST = 10`，`SOUL_FRAGMENT_COST` 保留为别名），新增 `MIN_SOUL_FRAGMENT_COST = 1` / `MAX_SOUL_FRAGMENT_COST = 999` 与 `sanitizeSoulFragmentCost`（缺省 10，越界钳制，非法回退 10）；`addSoulFragment` 新增第 5 参 `cost` 按动态门槛合成并保留余数；`normalizeSoulFragments` 改为保留任意正整数，不再按旧门槛 5 预先折算。
+- **后台设置表单与配置链路**：`lib/kongming/activity-config.ts` 的 `KongmingActivityConfig` 新增 `soulFragmentCost`（默认 10）；管理端「限时活动设置」新增「元神碎片合成元神所需数量」输入卡片（`#kongming-soul-fragment-cost`，1–999）与当前保存值预览，`updateKongmingSettings` 校验并保存；`kongming/page.tsx` 将配置传给 `KongmingGame`，游戏组件以 `soulFragmentCost` prop（默认 10）驱动野外掉落提示、元神页进度（`武将 n/门槛`）与提示文案「集满 N 枚自动合成对应元神」。读档时若旧档碎片数已达到或超过新门槛，自动把超出部分折算成对应元神并入元神库存，余数保留；后台调低门槛后刷新游戏页面即生效。
+- **物品显示原价**：商店「出售随身物品」列表每行在折后售价旁新增「原价 X 金」（`ShopSellEntry` 新增 `origPrice`，`shopBasePrice` 统一取装备 / 道具原价，折后仍为原价 × 30%）；部将 → 物品（随身物品）列表每行在名称后显示「（原价 X 金）」，无价道具不显示。
+- **实测**：`npx tsc --noEmit`、`npm run build` 通过；`npx tsx km_v10881_soulcostunit.ts` ALL PASS（默认 10、1–999 钳制与缺省、默认 10 第 10 枚合成与第 11 枚重新累计、自定义 3 / 5 / 10 合成、批量 25/10=2 余 5、读档门槛调低折算、活动配置读写与越界）；本地 3008 Playwright `km_v10881_soulcost.mjs` ALL PASS（默认门槛 10：兵士 8/10 + 野外掉 1 枚 → 战利品「兵士元神碎片 ×1（9/10）」、元神页「集满 10 枚」与「兵士 9/10」；兵士 9/10 + 第 10 枚 → 自动合成「兵士」元神 ×1 且碎片清空；旧档无字段不崩、手动存档 / 刷新读档保留碎片与门槛 10；部将物品行显示「赤心丹（原价 50 金）」「招魂丹（原价 100 金）」；商店出售页显示「刘备 · 赤心丹 × 2 原价 50 金 售价 15」「刘备 · 招魂丹 × 2 原价 100 金 售价 30」；仅预存的武器店老板头像 404 旧问题被单独记录，本版无新增 pageerror / console.error）。
+
 ## [0.108.80] - 2026-12-27
 
 ### 野外遭遇战概率掉落「元神碎片」（随机参战敌方，含杂兵）

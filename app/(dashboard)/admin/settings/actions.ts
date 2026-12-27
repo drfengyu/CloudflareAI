@@ -1140,6 +1140,8 @@ export async function updateKongmingSettings(formData: {
     yellowTurban: { enabled: boolean; startAt: string; endAt: string };
     hanju: { enabled: boolean; startAt: string; endAt: string };
   };
+  /** 野外遭遇战元神碎片合成 1 个元神所需数量（默认 10）。 */
+  soulFragmentCost?: number;
   /** 1 张孔明券兑换所需的 cr。 */
   couponUnitCredits: number;
   /** 1 张孔明券可换多少游戏内金（第三档基准）。 */
@@ -1193,6 +1195,9 @@ export async function updateKongmingSettings(formData: {
     startAt,
     endAt,
     gameActivities: formData.gameActivities,
+    soulFragmentCost: Math.trunc(
+      requireNumber(formData.soulFragmentCost ?? 10, "元神碎片合成所需数量", 1, 999),
+    ),
     couponUnitCredits: requireNumber(formData.couponUnitCredits, "孔明券单价", 0.01, 1_000_000),
     goldPerCoupon: Math.trunc(requireNumber(formData.goldPerCoupon, "每张券兑换金", 1, 1_000_000)),
     maxCouponsPerExchange: Math.trunc(
