@@ -178,5 +178,19 @@ export function patchMissingStoryEvents(scenes: Scene[]): Scene[] {
       room.events.push({ ...ev, pos: [...ev.pos] as [number, number], params: [...ev.params], battles: [...ev.battles], names: ev.names.map((n) => ({ ...n })) });
     }
   }
+  // 冀州东南村（第二章村庄，level22）的 5 名村民原版把可见条件写成 show="12008"。
+  // 12008 只有在文丑战结束、袁绍把主角送去宛城关羽居时才写入，正常第二章流程里
+  // 这些 NPC 一直被隐藏，底图上却保留着无法对话的蓝色/未着色静贴图。这里把 5 名
+  // 村民改为常显：由动态 NPC 绘制（原版行走图与配色），并按各自的 514xx.lua 播放原版对话。
+  const ch2Village = scenes.find((s) => s.level === 22);
+  if (ch2Village) {
+    const villageNpcs = new Set(["51401", "51402", "51404", "51405", "51406"]);
+    for (const ev of ch2Village.events) {
+      if (villageNpcs.has(String(ev.id))) {
+        ev.show = "";
+        ev.startHide = false;
+      }
+    }
+  }
   return scenes;
 }

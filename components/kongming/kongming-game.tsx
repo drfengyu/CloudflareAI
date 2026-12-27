@@ -1280,15 +1280,12 @@ interface GachaRoll {
   desc: string;
 }
 
-/** 券房右柜台：常驻武将招募 + 物品寄存/取出。 */
+/** 券房右柜台：只做物品寄存/取出；常驻武将招募统一在顶部「召唤」面板。 */
 interface RoomCounterState {
-  tab: "gacha" | "storage";
   storageMode: "deposit" | "withdraw";
   cursor: number;
   /** 存物时选中的武将下标。 */
   member: number;
-  rolls: GachaRoll[] | null;
-  reveal: number;
   note: string | null;
 }
 
@@ -5663,10 +5660,10 @@ export default function KongmingGame({
     if (!ev?.id) return false;
     if (isCouponEventId(ev.id)) {
       if (ev.id.endsWith("r")) {
-        await talk("掌柜", "券商", `寄存物品、取回物品，或是试试常驻武将招募，都可在右柜台办理。\n常驻招募：单抽 ${GACHA_SINGLE_COST} 金 · 十连 ${GACHA_TEN_COST} 金，累计 ${GACHA_SSR_PITY} 抽必出 SSR 以上武将。`);
+        await talk("掌柜", "券商", `寄存物品、取回物品，都可在右柜台办理。\n常驻武将招募已移至顶部「召唤」，单抽 ${GACHA_SINGLE_COST} 金 · 十连 ${GACHA_TEN_COST} 金。`);
         mutate((prev) => ({
           ...prev,
-          room: { tab: "gacha", storageMode: "deposit", cursor: 0, member: 0, rolls: null, reveal: 0, note: null },
+          room: { storageMode: "deposit", cursor: 0, member: 0, note: null },
         }));
         return true;
       }
@@ -7362,10 +7359,10 @@ const pullGacha = useCallback((count: 1 | 10) => {
   const d = currentData();
   const s = snapRef.current;
   const summonPanel = s.panel?.kind === "summon";
-  if (!summonPanel && !s.room) return;
+  if (!summonPanel) return;
   const cost = count === 10 ? GACHA_TEN_COST : GACHA_SINGLE_COST;
   if (s.money < cost) { toast(`金不足：${count === 10 ? "十连" : "单抽"}需要 ${cost} 金`); return; }
-  if (summonPanel ? s.panel?.rolls : s.room?.rolls) return;
+  if (s.panel?.rolls) return;
   const pool = gachaPoolOf(d);
   if (pool.length === 0) { toast("招募池为空"); return; }
   const ssrPool = pool.filter((n) => {
@@ -7443,23 +7440,20 @@ const pullGacha = useCallback((count: 1 | 10) => {
       reserve,
       souls,
       gachaPity: pity,
-      ...(summonPanel ? {} : {}),
     };
     if (prev.panel?.kind === "summon") return { ...prev, ...common, panel: { ...prev.panel, rolls, reveal: 0, note: gachaNote } };
-    return { ...prev, ...common, room: prev.room ? { ...prev.room, rolls, reveal: 0, note: gachaNote } : prev.room };
+    return prev;
   });
 }, [currentData, gachaImageOf, makeMember, mutate, recalcHp, toast]);
 
 /** 抽奖逐张揭晓动画：每 420ms 翻开一张。 */
 useEffect(() => {
-  const room = snap.room;
   const summon = snap.panel?.kind === "summon" ? snap.panel : null;
-  const reveal = room?.rolls ? room.reveal : summon?.rolls ? (summon.reveal ?? 0) : 0;
-  const total = room?.rolls?.length ?? summon?.rolls?.length ?? 0;
+  const reveal = summon?.rolls ? (summon.reveal ?? 0) : 0;
+  const total = summon?.rolls?.length ?? 0;
   if (total <= 0 || reveal >= total) return;
   const timer = window.setTimeout(() => {
     mutate((prev) => {
-      if (prev.room?.rolls) return { ...prev, room: { ...prev.room, reveal: Math.min(prev.room.rolls.length, prev.room.reveal + 1) } };
       if (prev.panel?.kind === "summon" && prev.panel.rolls) {
         return { ...prev, panel: { ...prev.panel, reveal: Math.min(prev.panel.rolls.length, (prev.panel.reveal ?? 0) + 1) } };
       }
@@ -7467,12 +7461,12 @@ useEffect(() => {
     });
   }, 420);
   return () => window.clearTimeout(timer);
-}, [snap.room, snap.panel, mutate]);
+}, [snap.panel, mutate]);
 
 const closeGachaRolls = useCallback(() => {
   mutate((prev) => {
     if (prev.panel?.kind === "summon") return { ...prev, panel: { ...prev.panel, rolls: null, reveal: 0 } };
-    return prev.room ? { ...prev, room: { ...prev.room, rolls: null, reveal: 0 } } : prev;
+    return prev;
   });
 }, [mutate]);
 
@@ -8585,33 +8579,18 @@ const useSkillInfo = useCallback((name: string) => {
 
     if (s.room) {
       const r = s.room;
-      // 抽奖结果展示中：J 先全部翻开，再按一次关闭。
-      if (r.rolls) {
-        if (key === "KeyJ" || key === "KeyK" || key === "Enter" || key === "Space") {
-          if (r.reveal < r.rolls.length) mutate((prev) => prev.room && prev.room.rolls ? { ...prev, room: { ...prev.room, reveal: prev.room.rolls.length } } : prev);
-          else closeGachaRolls();
-        }
-        return;
-      }
       if (key === "KeyK") { mutate((prev) => ({ ...prev, room: null })); return; }
       if (key === "KeyA" || key === "KeyD") {
-        // 页签循环：常驻招募 → 寄存 → 取出
-        mutate((prev) => {
-          if (!prev.room) return prev;
-          const order: RoomCounterState[] = [
-            { ...prev.room, tab: "gacha", cursor: 0 },
-            { ...prev.room, tab: "storage", storageMode: "deposit", cursor: 0 },
-            { ...prev.room, tab: "storage", storageMode: "withdraw", cursor: 0 },
-          ];
-          const cur = prev.room.tab === "gacha" ? 0 : prev.room.storageMode === "deposit" ? 1 : 2;
-          const next = order[(cur + (key === "KeyD" ? 1 : order.length - 1)) % order.length];
-          return { ...prev, room: { ...next, note: null } };
-        });
-        return;
-      }
-      if (r.tab === "gacha") {
-        if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, cursor: prev.room.cursor === 0 ? 1 : 0 } } : prev);
-        if (key === "KeyJ") pullGacha(r.cursor === 1 ? 10 : 1);
+        // 页签循环：寄存物品 → 取回物品（常驻招募已统一到顶部「召唤」入口）
+        mutate((prev) => prev.room ? {
+          ...prev,
+          room: {
+            ...prev.room,
+            storageMode: prev.room.storageMode === "deposit" ? "withdraw" : "deposit",
+            cursor: 0,
+            note: null,
+          },
+        } : prev);
         return;
       }
       if (r.storageMode === "deposit") {
@@ -9486,7 +9465,7 @@ const useSkillInfo = useCallback((name: string) => {
       );
     }
   }
-  if (!s.panel && s.room && s.room.tab === "storage" && s.room.storageMode === "deposit") {
+  if (!s.panel && s.room && s.room.storageMode === "deposit") {
     virtualExtras.push(
       { code: "KeyQ", label: "Q", sub: "上一位" },
       { code: "KeyE", label: "E", sub: "下一位" },
@@ -11458,7 +11437,7 @@ const useSkillInfo = useCallback((name: string) => {
                       </div>
                     ))
                   ) : (
-                    <p className={styles.emptyText}>{s.reserve.length === 0 ? "暂无待命武将（券房·常驻武将招募可获得）" : "按 Tab 进入待命列表，与出战位互换"}</p>
+                    <p className={styles.emptyText}>{s.reserve.length === 0 ? "暂无待命武将（顶部「召唤」常驻招募可获得）" : "按 Tab 进入待命列表，与出战位互换"}</p>
                   )}
                   <p className={styles.partyHint}>
                     {panel.stage === "item"
@@ -11901,158 +11880,74 @@ const useSkillInfo = useCallback((name: string) => {
           const r = s.room;
           const member = s.party[r.member] ?? s.party[0];
           const bag = normalizeBag(member?.bag);
-          const soulTotal = Object.values(s.souls).reduce((a, b) => a + b, 0);
           return (
             <div className={styles.panelLayer}>
               <div className={`${styles.shopBox} ${styles.couponBox}`}>
                 <div className={styles.panelHead}>
-                  <h2>券房 · 右柜台</h2>
-                  <span>所持 <Money amount={s.money} /> · 寄存 {s.storage.length} 件 · 元神 {soulTotal}</span>
+                  <h2>券房 · 寄存柜台</h2>
+                  <span>寄存 {s.storage.length} 件 · 常驻招募请从顶部「召唤」进入</span>
                 </div>
-                {r.rolls ? (
-                  <>
-                    <div className={styles.panelBody} data-km-scroll="1">
-                      <div className={styles.gachaGrid}>
-                        {r.rolls.map((roll, i) => {
-                          if (i >= r.reveal) {
-                            return <div key={i} className={`${styles.gachaCard} ${styles.gachaCardBack}`}>？</div>;
-                          }
-                          const rollPalette =
-                            data.palettes.get(roll.name)
-                            ?? data.palettes.get(data.characters.get(roll.name)?.profile ?? "")
-                            ?? null;
-                          return (
-                            <div key={i} className={styles.gachaCard} data-star={roll.star || undefined}>
-                              {roll.image
-                                ? <TintedSprite className={styles.gachaIcon} src={roll.image} palette={rollPalette} alt="" />
-                                : <span className={styles.gachaIconText}>{roll.name[0]}</span>}
-                              <b>{roll.star > 0 ? `${starText(roll.star)} ` : ""}{roll.name}</b>
-                              <i className={styles.rarityBadge} data-rarity={roll.rarity}>{roll.rarity}</i>
-                              <em>
-                                {roll.kind === "soul"
-                                  ? `元神 ×${roll.souls ?? 1}`
-                                  : roll.kind === "upgrade"
-                                    ? `升至 ${roll.star}★`
-                                    : roll.kind === "char"
-                                      ? "新武将 · 已入待命"
-                                      : `重复转化 · 元神 +${roll.souls ?? 0}`}
-                              </em>
-                              <small>{roll.desc}</small>
-                            </div>
-                          );
-                        })}
-                      </div>
-                      {r.note && <p className={styles.vendorNote}>{r.note}</p>}
-                    </div>
-                    <div className={styles.panelFoot}>
-                      {r.reveal < r.rolls.length ? `正在揭晓 ${r.reveal}/${r.rolls.length}　J 全部翻开` : "J / K 关闭"}
-                    </div>
-                  </>
-                ) : (
-                  <>
+                <div className={styles.memberTabs}>
+                  <span
+                    className={r.storageMode === "deposit" ? styles.tabOn : undefined}
+                    onClick={() => mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, storageMode: "deposit", cursor: 0, note: null } } : prev)}
+                  >寄存物品</span>
+                  <span
+                    className={r.storageMode === "withdraw" ? styles.tabOn : undefined}
+                    onClick={() => mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, storageMode: "withdraw", cursor: 0, note: null } } : prev)}
+                  >取回物品</span>
+                  <small>A/D 切换页签　K 离开</small>
+                </div>
+                {r.storageMode === "deposit" ? (
+                  <div className={styles.panelBody} data-km-scroll="1">
                     <div className={styles.memberTabs}>
-                      <span
-                        className={r.tab === "gacha" ? styles.tabOn : undefined}
-                        onClick={() => mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, tab: "gacha", cursor: 0, note: null } } : prev)}
-                      >常驻武将招募</span>
-                      <span
-                        className={r.tab === "storage" && r.storageMode === "deposit" ? styles.tabOn : undefined}
-                        onClick={() => mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, tab: "storage", storageMode: "deposit", cursor: 0, note: null } } : prev)}
-                      >寄存物品</span>
-                      <span
-                        className={r.tab === "storage" && r.storageMode === "withdraw" ? styles.tabOn : undefined}
-                        onClick={() => mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, tab: "storage", storageMode: "withdraw", cursor: 0, note: null } } : prev)}
-                      >取回物品</span>
-                      <small>A/D 切换页签　K 离开</small>
+                      {s.party.map((m, i) => (
+                        <span
+                          key={m.key}
+                          role="button"
+                          tabIndex={0}
+                          className={r.member === i ? styles.tabOn : undefined}
+                          onClick={() => mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, member: i, cursor: 0, note: null } } : prev)}
+                        >{m.name}</span>
+                      ))}
+                      <small>Q/E 切换武将</small>
                     </div>
-                    {r.tab === "gacha" ? (
-                      <div className={styles.panelBody} data-km-scroll="1">
-                        <div className={styles.moneyLine}>常驻武将招募　<b>所持 <Money amount={s.money} /></b>　SSR+ 保底进度 <b>{s.gachaPity}/{GACHA_SSR_PITY}</b></div>
-                        <p className={styles.partyHint}>
-                          单抽 <Money amount={GACHA_SINGLE_COST} /> · 十连 <Money amount={GACHA_TEN_COST} />。常驻池仅收录原版基础属性武/智 ≤ {GACHA_STAT_CAP}（255×80%）的常规敌我武将（含杂兵）。
-                          武将概率 {Math.round(GACHA_CHARACTER_RATE * 100)}%：
-                          {GACHA_STAR_RATES.map(([star, rate]) => `${star}★ ${Math.round(rate * 100)}%`).join(" / ")}；
-                          元神概率 {Math.round((1 - GACHA_CHARACTER_RATE) * 100)}%：稀有度权重递减（
-                          {GACHA_SOUL_RARITY_WEIGHTS.map(([tier, weight]) => `${tier} ${((1 - GACHA_CHARACTER_RATE) * weight).toFixed(2)}%`).join(" / ")}）。
-                          重复同星武将转化元神（1★→2、2★→5、3★→12、4★→25、5★→50），新武将进入待命；已有低星直接升星。
-                          累计 300 抽（300 券）必出 SSR 或 Ultra 武将，抽出后保底计数清零。
-                        </p>
-                        <div className={styles.couponColumns}>
-                          <button
-                            type="button"
-                            className={`${styles.couponOffer} ${r.cursor === 0 ? styles.couponOfferOn : ""}`}
-                            disabled={s.money < GACHA_SINGLE_COST}
-                            onClick={() => pullGacha(1)}
-                          >
-                            <span>单抽</span>
-                            <b><Money amount={GACHA_SINGLE_COST} /></b>
-                            <small>{s.money < GACHA_SINGLE_COST ? "金不足" : "点击招募"}</small>
-                          </button>
-                          <button
-                            type="button"
-                            className={`${styles.couponOffer} ${r.cursor === 1 ? styles.couponOfferOn : ""}`}
-                            disabled={s.money < GACHA_TEN_COST}
-                            onClick={() => pullGacha(10)}
-                          >
-                            <span>十连</span>
-                            <b><Money amount={GACHA_TEN_COST} /></b>
-                            <small>{s.money < GACHA_TEN_COST ? "金不足" : "点击招募（九折）"}</small>
-                          </button>
-                        </div>
-                        {r.note && <p className={styles.vendorNote}>{r.note}</p>}
+                    {!member ? <p className={styles.emptyText}>尚无武将</p> : bag.length === 0 ? (
+                      <p className={styles.emptyText}>{member.name} 的随身物品栏为空</p>
+                    ) : bag.map((it, i) => (
+                      <div
+                        key={it.name}
+                        data-km-cursor={r.cursor === i ? "1" : undefined}
+                        style={{ paddingRight: 72 }}
+                        className={`${styles.listRow} ${r.cursor === i ? styles.rowOn : ""}`}
+                        onClick={() => depositToStorage(r.member, i)}
+                      >
+                        <span>{it.name}{shopBasePrice(data, it.name) > 0 ? `（原价 ${shopBasePrice(data, it.name)} 金）` : ""}</span><span>× {it.count}　寄存 1 件</span>
                       </div>
-                    ) : r.storageMode === "deposit" ? (
-                      <div className={styles.panelBody} data-km-scroll="1">
-                        <div className={styles.memberTabs}>
-                          {s.party.map((m, i) => (
-                            <span
-                              key={m.key}
-                              role="button"
-                              tabIndex={0}
-                              className={r.member === i ? styles.tabOn : undefined}
-                              onClick={() => mutate((prev) => prev.room ? { ...prev, room: { ...prev.room, member: i, cursor: 0, note: null } } : prev)}
-                            >{m.name}</span>
-                          ))}
-                          <small>Q/E 切换武将</small>
-                        </div>
-                        {!member ? <p className={styles.emptyText}>尚无武将</p> : bag.length === 0 ? (
-                          <p className={styles.emptyText}>{member.name} 的随身物品栏为空</p>
-                        ) : bag.map((it, i) => (
-                          <div
-                            key={it.name}
-                            data-km-cursor={r.cursor === i ? "1" : undefined}
-                            className={`${styles.listRow} ${r.cursor === i ? styles.rowOn : ""}`}
-                            onClick={() => depositToStorage(r.member, i)}
-                          >
-                            <span>{it.name}{shopBasePrice(data, it.name) > 0 ? `（原价 ${shopBasePrice(data, it.name)} 金）` : ""}</span><span>× {it.count}　寄存 1 件</span>
-                          </div>
-                        ))}
-                        {r.note && <p className={styles.vendorNote}>{r.note}</p>}
+                    ))}
+                    {r.note && <p className={styles.vendorNote}>{r.note}</p>}
+                  </div>
+                ) : (
+                  <div className={styles.panelBody} data-km-scroll="1">
+                    {s.storage.length === 0 ? <p className={styles.emptyText}>寄存处空空如也</p> : s.storage.map((it, i) => (
+                      <div
+                        key={`${it.name}-${i}`}
+                        data-km-cursor={r.cursor === i ? "1" : undefined}
+                        style={{ paddingRight: 72 }}
+                        className={`${styles.listRow} ${r.cursor === i ? styles.rowOn : ""}`}
+                        onClick={() => withdrawFromStorage(i)}
+                      >
+                        <span>{it.name}{shopBasePrice(data, it.name) > 0 ? `（原价 ${shopBasePrice(data, it.name)} 金）` : ""}</span><span>× {it.count}　取回 1 件</span>
                       </div>
-                    ) : (
-                      <div className={styles.panelBody} data-km-scroll="1">
-                        {s.storage.length === 0 ? <p className={styles.emptyText}>寄存处空空如也</p> : s.storage.map((it, i) => (
-                          <div
-                            key={`${it.name}-${i}`}
-                            data-km-cursor={r.cursor === i ? "1" : undefined}
-                            className={`${styles.listRow} ${r.cursor === i ? styles.rowOn : ""}`}
-                            onClick={() => withdrawFromStorage(i)}
-                          >
-                            <span>{it.name}{shopBasePrice(data, it.name) > 0 ? `（原价 ${shopBasePrice(data, it.name)} 金）` : ""}</span><span>× {it.count}　取回 1 件</span>
-                          </div>
-                        ))}
-                        {r.note && <p className={styles.vendorNote}>{r.note}</p>}
-                      </div>
-                    )}
-                    <div className={styles.panelFoot}>
-                      {r.tab === "gacha"
-                        ? "W/S 选择　J 招募　A/D 切换页签　K 离开"
-                        : r.storageMode === "deposit"
-                          ? "Q/E 切换武将　W/S 选择物品　J 寄存 1 件　A/D 切换页签　K 离开"
-                          : "W/S 选择物品　J 取回 1 件　A/D 切换页签　K 离开"}
-                    </div>
-                  </>
+                    ))}
+                    {r.note && <p className={styles.vendorNote}>{r.note}</p>}
+                  </div>
                 )}
+                <div className={styles.panelFoot}>
+                  {r.storageMode === "deposit"
+                    ? "Q/E 切换武将　W/S 选择物品　J 寄存 1 件　A/D 切换页签　K 离开"
+                    : "W/S 选择物品　J 取回 1 件　A/D 切换页签　K 离开"}
+                </div>
               </div>
             </div>
           );

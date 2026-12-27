@@ -1,169 +1,99 @@
-"""Generate the shared 25×18 coupon-room map and its collision bitmap.
+"""Build the compact 16x15 coupon room (level172) from the original weapon shop.
 
-The old coupon room borrowed the 16×15 weapon-shop map, which had only one
-central counter and two narrow side aisles.  The coupon room is now a large
-hall (25×18 cells, 800×576 px) with two clearly separated staffed counters at
-the top.  Both clerks stand at the counter cells, so the counter front hides
-their legs and they read as being inside the counter.
+The coupon room now matches the other original shop interiors (512x480, 16x15):
+upper half = wooden wall + white-brick ledge with a front counter, lower half =
+five rows of purple floor and a bottom doorway.  We start from level5.png and
+only:
+  * widen the central 4-tile counter to 6 tiles (left/right ends shifted out),
+  * widen the row-7 opening to match the counter,
+  * clean the baked "武" corner sign and stamp a matching "券" sign in fg.
 
-Usage:
-    python make_coupon_room_map.py [--apply]
-
-Without --apply it writes a preview to D:\\tmp\\level172-preview.png.
+Run without --apply to write previews to D:\\tmp\\level172-preview.png and
+level172-fg-preview.png; with --apply overwrite the map assets.
 """
-from __future__ import annotations
-
-import base64
-import json
 import os
 import sys
-
-import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 MAPS = os.path.join(ROOT, "public", "game-assets", "kongming", "maps")
 SRC = os.path.join(MAPS, "level5.png")
+SRC_FG = os.path.join(MAPS, "level5-fg.png")
 OUT = os.path.join(MAPS, "level172.png")
-
-MAP_X, MAP_Y = -11, -9
-MAP_W, MAP_H = 25, 18
-SCALE = 32
-DOOR_COLS = (11, 12, 13)  # map x = 0, 1, 2 -> centre is x = 1
-LEFT_COUNTER = (4, 9)     # col range, inclusive -> x = -7..-2
-RIGHT_COUNTER = (15, 20)  # col range, inclusive -> x = 4..9
-COUNTER_ROW = 3           # y = 5
-LEFT_CLERK = (-5, 5)
-RIGHT_CLERK = (7, 5)
-
-# Rows/cols are 0-based from the top-left pixel of the map image.
-STONE_TILE = (160, 0, 192, 32)
-FLOOR_TILE = (64, 288, 96, 320)
-WOOD_TILE = (32, 112, 64, 144)
-WOOD_DARK_TILE = (32, 160, 64, 192)
-COUNTER_TILE = (200, 200, 232, 216)
+OUT_FG = os.path.join(MAPS, "level172-fg.png")
+COLS, ROWS, TILE = 16, 15, 32
 
 
-def tile(src: Image.Image, box: tuple[int, int, int, int], size=(SCALE, SCALE)) -> Image.Image:
-    return src.crop(box).resize(size, Image.Resampling.NEAREST).convert("RGBA")
+def make_sign_tile():
+    """Original shop sign frame (from level5-fg) with the 武 glyph replaced by 券."""
+    tile = Image.open(SRC_FG).convert("RGB").crop((0, 0, TILE, TILE))
+    draw = ImageDraw.Draw(tile)
+    # Clear the baked 武 glyph, keeping the original frame / shading intact.
+    draw.rectangle([3, 3, 25, 28], fill=(255, 255, 255))
+    # SimSun's 12px bitmap glyph upscaled 2x matches the original 2px-stroke look.
+    font = ImageFont.truetype(r"C:\Windows\Fonts\simsun.ttc", 12)
+    mask = Image.new("1", (16, 16), 0)
+    md = ImageDraw.Draw(mask)
+    bbox = md.textbbox((0, 0), "券", font=font)
+    gw, gh = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    md.text(((16 - gw) // 2 - bbox[0], (16 - gh) // 2 - bbox[1]), "券", font=font, fill=1)
+    glyph = mask.convert("L").resize((32, 32), Image.Resampling.NEAREST)
+    # Glyph bitmap is 2x; paste only dark pixels into the white interior.
+    gx = 4
+    gy = 2
+    for y in range(32):
+        for x in range(32):
+            if glyph.getpixel((x, y)) > 127 and 3 <= gx + x <= 26 and 3 <= gy + y <= 28:
+                tile.putpixel((gx + x, gy + y), (0, 0, 0))
+    # Keep the interior pure white where the glyph didn't land.
+    return tile
 
 
-def blocked_mask() -> bytes:
-    """Bit i = row-major from top-left (matching decode in blockedAt)."""
-    w, h = MAP_W, MAP_H
-    bits = [0] * (w * h)
-    for r in range(h):
-        for c in range(w):
-            blocked = False
-            if r in (0, 1, 2, h - 1):
-                blocked = True
-                if r == h - 1 and c in DOOR_COLS:
-                    blocked = False
-            if c in (0, w - 1):
-                blocked = True
-            if r == COUNTER_ROW and (
-                LEFT_COUNTER[0] <= c <= LEFT_COUNTER[1]
-                or RIGHT_COUNTER[0] <= c <= RIGHT_COUNTER[1]
-            ):
-                blocked = True
-            bits[r * w + c] = 1 if blocked else 0
-    raw = bytearray((len(bits) + 7) // 8)
-    for i, b in enumerate(bits):
-        if b:
-            raw[i >> 3] |= 1 << (i & 7)
-    return bytes(raw)
+def build_base():
+    src = Image.open(SRC).convert("RGB")
+    out = src.copy()
+    # 1) Clean the baked top-left "武" sign; the "券" sign goes into the fg layer.
+    out.paste(src.crop((32, 0, 64, 32)), (0, 0))
+
+    # 2) Counter at row 6 (y 192..224): old cols 6..9 = [left, mid, mid, right].
+    #    New cols 5..10 = [left, mid, mid, mid, mid, right].
+    left_end = src.crop((6 * TILE, 6 * TILE, 7 * TILE, 7 * TILE))
+    middle = src.crop((7 * TILE, 6 * TILE, 8 * TILE, 7 * TILE))
+    right_end = src.crop((9 * TILE, 6 * TILE, 10 * TILE, 7 * TILE))
+    out.paste(left_end, (5 * TILE, 6 * TILE))
+    for c in range(6, 10):
+        out.paste(middle, (c * TILE, 6 * TILE))
+    out.paste(right_end, (10 * TILE, 6 * TILE))
+
+    # 3) Row 7 opening: widen from cols 6..9 to cols 5..10 using row-8 floor tiles.
+    out.paste(src.crop((5 * TILE, 8 * TILE, 6 * TILE, 9 * TILE)), (5 * TILE, 7 * TILE))
+    out.paste(src.crop((10 * TILE, 8 * TILE, 11 * TILE, 9 * TILE)), (10 * TILE, 7 * TILE))
+    return out
 
 
-def build_map(src: Image.Image) -> Image.Image:
-    W, H = MAP_W * SCALE, MAP_H * SCALE
-    stone = tile(src, STONE_TILE)
-    floor = tile(src, FLOOR_TILE)
-    wood = tile(src, WOOD_TILE)
-    wood_dark = tile(src, WOOD_DARK_TILE)
-    counter_src = tile(src, COUNTER_TILE, (SCALE, SCALE))
-
-    img = Image.new("RGBA", (W, H), (16, 18, 22, 255))
-
-    # Stone shell + purple carpeted floor.
-    for r in range(MAP_H):
-        for c in range(MAP_W):
-            if r in (0, 1) or r == MAP_H - 1 or c in (0, MAP_W - 1):
-                img.paste(stone, (c * SCALE, r * SCALE))
-    for r in range(2, MAP_H - 1):
-        for c in range(1, MAP_W - 1):
-            if r == 2:
-                tile_img = wood
-            elif r == COUNTER_ROW:
-                tile_img = floor
-            else:
-                tile_img = floor
-            img.paste(tile_img, (c * SCALE, r * SCALE))
-
-    # Dark wood skirt under the top wall, deliberately without drop shadows.
-    for c in range(1, MAP_W - 1):
-        img.paste(wood_dark, (c * SCALE, 2 * SCALE + 20))
-        img.paste(wood, (c * SCALE, 2 * SCALE + 26))
-
-    # Two wooden signboards on the back wall with the room's title.
-    draw = ImageDraw.Draw(img)
-    board_y = 2 * SCALE + 1
-    for bx, bw in ((6, 4), (15, 4)):
-        x0, x1 = bx * SCALE, (bx + bw) * SCALE
-        draw.rectangle((x0, board_y, x1 - 1, board_y + 26), fill=(28, 18, 10, 255), outline=(16, 10, 6, 255), width=2)
-        draw.rectangle((x0 + 3, board_y + 3, x1 - 4, board_y + 23), fill=(194, 136, 56, 255), outline=(238, 196, 104, 255), width=1)
-    font_path = r"C:\Windows\Fonts\simsun.ttc"
-    font = ImageFont.truetype(font_path, 22) if os.path.exists(font_path) else ImageFont.load_default()
-    for bx, label in ((6, "券"), (15, "房")):
-        cx = bx * SCALE + 2 * SCALE
-        cy = board_y + 13
-        bbox = draw.textbbox((0, 0), label, font=font)
-        draw.text((cx - (bbox[2] - bbox[0]) / 2, cy - (bbox[3] - bbox[1]) / 2 - 1), label, font=font, fill=(74, 32, 8, 255))
-
-    # Bottom doorway: a clean gap in the stone wall with a carpet runner.
-    for c in DOOR_COLS:
-        img.paste(floor, (c * SCALE, (MAP_H - 1) * SCALE))
-        draw.rectangle((c * SCALE, (MAP_H - 1) * SCALE, (c + 1) * SCALE - 1, (MAP_H - 1) * SCALE + 9), fill=(44, 32, 52, 255))
-    draw.rectangle((DOOR_COLS[0] * SCALE - 2, (MAP_H - 1) * SCALE, DOOR_COLS[0] * SCALE - 1, H - 1), fill=(226, 226, 226, 255))
-    draw.rectangle(((DOOR_COLS[-1] + 1) * SCALE, (MAP_H - 1) * SCALE, (DOOR_COLS[-1] + 1) * SCALE + 1, H - 1), fill=(226, 226, 226, 255))
-
-    # Counters live on the Foreground layer so the front panel covers the
-    # clerks' legs and they visually stand inside the counter.
-    fg = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    fdraw = ImageDraw.Draw(fg)
-    for lo, hi in (LEFT_COUNTER, RIGHT_COUNTER):
-        x0, x1 = lo * SCALE, (hi + 1) * SCALE
-        y0 = COUNTER_ROW * SCALE
-        for c in range(lo, hi + 1):
-            fg.paste(counter_src, (c * SCALE, y0))
-        fdraw.rectangle((x0, y0 + 20, x1 - 1, y0 + SCALE - 1), fill=(146, 82, 24, 255))
-        fdraw.rectangle((x0, y0 + 20, x1 - 1, y0 + 23), fill=(242, 186, 78, 255))
-        fdraw.line((x0, y0 + 20, x1 - 1, y0 + 20), fill=(92, 44, 12, 255), width=1)
-        fdraw.line((x0, y0 + SCALE - 1, x1 - 1, y0 + SCALE - 1), fill=(74, 38, 12, 255), width=1)
-        for c in range(lo, hi + 1):
-            px = c * SCALE + 15
-            fdraw.line((px, y0 + 22, px, y0 + SCALE - 2), fill=(110, 56, 16, 255), width=1)
-
-    # No casts shadows anywhere; the foreground layer contains only counters.
-    return img, fg
+def build_fg():
+    fg = Image.new("RGBA", (COLS * TILE, ROWS * TILE), (0, 0, 0, 0))
+    fg.paste(make_sign_tile().convert("RGBA"), (0, 0))
+    return fg
 
 
-def main() -> None:
+def main():
     apply = "--apply" in sys.argv
-    if not os.path.exists(SRC):
-        raise SystemExit(f"missing source map: {SRC}")
-    src = Image.open(SRC).convert("RGBA")
-    out, fg = build_map(src)
-    target = OUT if apply else r"D:\tmp\level172-preview.png"
-    fg_target = os.path.join(MAPS, "level172-fg.png") if apply else r"D:\tmp\level172-fg-preview.png"
-    os.makedirs(os.path.dirname(target), exist_ok=True)
-    out.save(target, optimize=True)
-    fg.save(fg_target, optimize=True)
-    mask = base64.b64encode(blocked_mask()).decode()
-    print("wrote", target, out.size, "and", fg_target)
-    print("blockedMask", mask)
-    # Keep the scene constants in sync when applying.
+    base = build_base()
+    fg = build_fg()
     if apply:
-        print("left clerk", LEFT_CLERK, "right clerk", RIGHT_CLERK, "door", (1, -8.99))
+        base.save(OUT, optimize=True)
+        fg.save(OUT_FG, optimize=True)
+        print("written", OUT, OUT_FG)
+    else:
+        os.makedirs(r"D:\tmp", exist_ok=True)
+        base.save(r"D:\tmp\level172-preview.png")
+        fg.save(r"D:\tmp\level172-fg-preview.png")
+        # Composite preview for a quick visual check.
+        comp = base.convert("RGBA")
+        comp.alpha_composite(fg)
+        comp.convert("RGB").save(r"D:\tmp\level172-composite-preview.png")
+        print("preview written")
 
 
 if __name__ == "__main__":
