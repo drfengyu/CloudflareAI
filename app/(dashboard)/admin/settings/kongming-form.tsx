@@ -4,8 +4,10 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
+  KONGMING_GAME_ACTIVITY_META,
   sanitizeKongmingActivityConfig,
   type KongmingActivityConfig,
+  type KongmingGameActivityId,
 } from "@/lib/kongming/activity-config";
 import { updateKongmingSettings } from "./actions";
 
@@ -22,6 +24,14 @@ export function KongmingForm({ initialConfig }: { initialConfig: KongmingActivit
   const [enabled, setEnabled] = useState(initialConfig.enabled);
   const [startAt, setStartAt] = useState(toField(initialConfig.startAt));
   const [endAt, setEndAt] = useState(toField(initialConfig.endAt));
+  const [gameActivities, setGameActivities] = useState<Record<KongmingGameActivityId, { enabled: boolean; startAt: string; endAt: string }>>(() => ({
+    tower: { enabled: initialConfig.gameActivities.tower.enabled, startAt: toField(initialConfig.gameActivities.tower.startAt), endAt: toField(initialConfig.gameActivities.tower.endAt) },
+    yellowTurban: { enabled: initialConfig.gameActivities.yellowTurban.enabled, startAt: toField(initialConfig.gameActivities.yellowTurban.startAt), endAt: toField(initialConfig.gameActivities.yellowTurban.endAt) },
+    hanju: { enabled: initialConfig.gameActivities.hanju.enabled, startAt: toField(initialConfig.gameActivities.hanju.startAt), endAt: toField(initialConfig.gameActivities.hanju.endAt) },
+  }));
+  const setGameActivity = (key: KongmingGameActivityId, patch: Partial<{ enabled: boolean; startAt: string; endAt: string }>) => {
+    setGameActivities((prev) => ({ ...prev, [key]: { ...prev[key], ...patch } }));
+  };
   const [couponUnit, setCouponUnit] = useState(String(initialConfig.couponUnitCredits));
   const [goldPerCoupon, setGoldPerCoupon] = useState(String(initialConfig.goldPerCoupon));
   const [maxPerExchange, setMaxPerExchange] = useState(String(initialConfig.maxCouponsPerExchange));
@@ -42,6 +52,11 @@ export function KongmingForm({ initialConfig }: { initialConfig: KongmingActivit
         enabled,
         startAt: toStored(startAt),
         endAt: toStored(endAt),
+        gameActivities: {
+          tower: { ...gameActivities.tower, startAt: toStored(gameActivities.tower.startAt), endAt: toStored(gameActivities.tower.endAt) },
+          yellowTurban: { ...gameActivities.yellowTurban, startAt: toStored(gameActivities.yellowTurban.startAt), endAt: toStored(gameActivities.yellowTurban.endAt) },
+          hanju: { ...gameActivities.hanju, startAt: toStored(gameActivities.hanju.startAt), endAt: toStored(gameActivities.hanju.endAt) },
+        },
         couponUnitCredits: Number(couponUnit),
         goldPerCoupon: Number(goldPerCoupon),
         maxCouponsPerExchange: Number(maxPerExchange),
@@ -61,6 +76,7 @@ export function KongmingForm({ initialConfig }: { initialConfig: KongmingActivit
       enabled,
       startAt,
       endAt,
+      gameActivities,
       couponUnit,
       goldPerCoupon,
       maxPerExchange,
@@ -80,6 +96,11 @@ export function KongmingForm({ initialConfig }: { initialConfig: KongmingActivit
         enabled,
         startAt: toStored(startAt),
         endAt: toStored(endAt),
+        gameActivities: {
+          tower: { ...gameActivities.tower, startAt: toStored(gameActivities.tower.startAt), endAt: toStored(gameActivities.tower.endAt) },
+          yellowTurban: { ...gameActivities.yellowTurban, startAt: toStored(gameActivities.yellowTurban.startAt), endAt: toStored(gameActivities.yellowTurban.endAt) },
+          hanju: { ...gameActivities.hanju, startAt: toStored(gameActivities.hanju.startAt), endAt: toStored(gameActivities.hanju.endAt) },
+        },
         couponUnitCredits: Number(couponUnit),
         goldPerCoupon: Number(goldPerCoupon),
         maxCouponsPerExchange: Number(maxPerExchange),
@@ -207,6 +228,57 @@ export function KongmingForm({ initialConfig }: { initialConfig: KongmingActivit
             className={FIELD_CLASS}
           />
         </div>
+      </div>
+
+      <div className="space-y-3 rounded-lg border border-border p-3">
+        <div>
+          <p className="text-sm font-medium">游戏内限时活动（是否开启与活动时间，北京时间）</p>
+          <p className="text-xs text-muted-foreground">
+            分别控制千层塔、黄巾起义、半熟英雄三个游戏内活动。关停或不在活动时间内时，游戏内对应入口会提示未开启并禁止进入；已保存的活动存档仍保留，重新开启同一期可继续。
+          </p>
+        </div>
+        {KONGMING_GAME_ACTIVITY_META.map((meta) => {
+          const row = gameActivities[meta.key];
+          return (
+            <div key={meta.key} className="space-y-2 rounded-lg border border-dashed border-border p-3">
+              <div className="flex items-center gap-2">
+                <input
+                  id={`kongming-game-${meta.key}-enabled`}
+                  type="checkbox"
+                  checked={row.enabled}
+                  onChange={(e) => setGameActivity(meta.key, { enabled: e.target.checked })}
+                  className="h-4 w-4 rounded border-border"
+                />
+                <label htmlFor={`kongming-game-${meta.key}-enabled`} className="text-sm font-medium">
+                  开启「{meta.label}」
+                </label>
+              </div>
+              <p className="text-xs text-muted-foreground">{meta.hint}</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs text-muted-foreground" htmlFor={`kongming-game-${meta.key}-start`}>开始时间（北京时间）</label>
+                  <input
+                    id={`kongming-game-${meta.key}-start`}
+                    type="datetime-local"
+                    value={row.startAt}
+                    onChange={(e) => setGameActivity(meta.key, { startAt: e.target.value })}
+                    className={FIELD_CLASS}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-muted-foreground" htmlFor={`kongming-game-${meta.key}-end`}>结束时间（北京时间）</label>
+                  <input
+                    id={`kongming-game-${meta.key}-end`}
+                    type="datetime-local"
+                    value={row.endAt}
+                    onChange={(e) => setGameActivity(meta.key, { endAt: e.target.value })}
+                    className={FIELD_CLASS}
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       <div className="space-y-2 rounded-lg border border-border p-3">

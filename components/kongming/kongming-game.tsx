@@ -42,9 +42,14 @@ import {
 } from "@/lib/kongming/data";
 import { LuaRuntime } from "@/lib/kongming/lua";
 import { isCouponEventId } from "@/lib/kongming/coupon-room";
-import type {
-  KongmingCouponGoldOffer,
-  KongmingGoldTcrOffer,
+import {
+  DEFAULT_KONGMING_GAME_ACTIVITIES,
+  kongmingGameActivityClosedText,
+  kongmingGameActivityWindow,
+  type KongmingCouponGoldOffer,
+  type KongmingGameActivities,
+  type KongmingGameActivitySchedule,
+  type KongmingGoldTcrOffer,
 } from "@/lib/kongming/activity-config";
 import {
   buyKongmingMallOfferAction,
@@ -300,21 +305,31 @@ function clampTowerFloor(value: unknown) {
   const n = Math.floor(Number(value) || 1);
   return Math.min(TOWER_MAX_FLOOR, Math.max(1, n));
 }
-function towerSeasonNow(now = new Date()) {
-  const step = TOWER_SEASON_DAYS * TOWER_DAY_MS;
-  const elapsed = Math.max(0, now.getTime() - TOWER_SEASON_ANCHOR);
-  const idx = Math.floor(elapsed / step);
-  const start = new Date(TOWER_SEASON_ANCHOR + idx * step);
-  const end = new Date(start.getTime() + step);
-  const remainingMs = Math.max(0, end.getTime() - now.getTime());
+function towerSeasonNow(
+  now = new Date(),
+  schedule: KongmingGameActivitySchedule = DEFAULT_KONGMING_GAME_ACTIVITIES.tower,
+) {
+  const win = kongmingGameActivityWindow(schedule, now.getTime());
+  const startMs = win.startMs ?? now.getTime();
+  const endMs = win.endMs && win.endMs > startMs ? win.endMs : startMs;
+  const remainingMs = win.status === "active" ? Math.max(0, endMs - now.getTime()) : 0;
   const fm = (d: Date) => `${d.getMonth() + 1}/${d.getDate()}`;
+  // 期号按后台配置的开始日期（北京时间）划分，沿用旧版 14 天轮换的日期格式，默认期号与旧存档衔接。
+  const id = /^\d{4}-\d{2}-\d{2}/.test(schedule.startAt.trim())
+    ? schedule.startAt.trim().slice(0, 10)
+    : localDateKey(new Date(startMs));
   return {
-    id: localDateKey(start),
-    label: `${fm(start)} - ${fm(new Date(end.getTime() - 1))}`,
-    end,
+    id,
+    label: win.status === "active"
+      ? `${fm(new Date(startMs))} - ${fm(new Date(endMs - 1))}`
+      : `${schedule.startAt.slice(5, 10).replace("-", "/")} - ${schedule.endAt.slice(5, 10).replace("-", "/")}`,
+    start: new Date(startMs),
+    end: new Date(endMs),
     remainingMs,
     days: Math.floor(remainingMs / TOWER_DAY_MS),
     hours: Math.floor((remainingMs % TOWER_DAY_MS) / (60 * 60 * 1000)),
+    status: win.status,
+    closedText: kongmingGameActivityClosedText(win.status),
   };
 }
 function towerFloorInSeason(s: { towerSeason: string; towerFloor: number }, seasonId: string) {
@@ -327,11 +342,13 @@ function towerBestInSeason(s: { towerSeason: string; towerBest: number }, season
 const YELLOW_TURBAN_LEVEL = 900;
 const YELLOW_TURBAN_FLAGS = ["90001", "90002", "90003", "90004", "90005"] as const;
 const YELLOW_TURBAN_STAGES = [
-  { id: "90001", title: "第一幕 · 颍川前哨", desc: "程远志、邓茂率黄巾前哨拦路", enemies: ["程远志", "邓茂", "黄巾贼", "黄巾贼", "黄巾贼"], reward: "金 400 · 经验 50" },
-  { id: "90002", title: "第二幕 · 波才营寨", desc: "波才、彭脱据营死守", enemies: ["波才", "彭脱", "黄巾贼", "黄巾贼", "黄巾贼"], reward: "金 650 · 经验 90" },
-  { id: "90003", title: "第三幕 · 人公将军", desc: "张梁、张宝以妖术列阵", enemies: ["张梁", "张宝", "黄巾贼", "黄巾贼", "黄巾贼"], reward: "金 900 · 经验 130" },
-  { id: "90004", title: "第四幕 · 天公将军", desc: "张角亲率黄巾主力决战", enemies: ["张角", "张宝", "张梁", "马元义", "黄巾贼"], reward: "金 1800 · 经验 240" },
+  { id: "90001", title: "第一幕 · 颍川前哨", desc: "程远志、邓茂率黄巾前哨拦路", enemies: ["程远志", "邓茂", "黄巾贼", "黄巾贼", "黄巾贼"], reward: "金 200 · 经验 25" },
+  { id: "90002", title: "第二幕 · 波才营寨", desc: "波才、彭脱据营死守", enemies: ["波才", "彭脱", "黄巾贼", "黄巾贼", "黄巾贼"], reward: "金 325 · 经验 45" },
+  { id: "90003", title: "第三幕 · 人公将军", desc: "张梁、张宝以妖术列阵", enemies: ["张梁", "张宝", "黄巾贼", "黄巾贼", "黄巾贼"], reward: "金 450 · 经验 65" },
+  { id: "90004", title: "第四幕 · 天公将军", desc: "张角亲率黄巾主力决战", enemies: ["张角", "张宝", "张梁", "马元义", "黄巾贼"], reward: "金 900 · 经验 120" },
 ] as const;
+/** 黄巾起义全程通关奖励金（原 700，下调）。不设首通限制：每次四幕通关均可领取。 */
+const YELLOW_TURBAN_CLEAR_MONEY = 350;
 const TOWER_STORY_SOULS = ["刘备", "关羽", "张飞", "赵云", "诸葛亮", "庞统", "黄忠", "马超", "魏延", "姜维", "徐庶", "法正"];
 function towerStorySoulForFloor(d: GameData, floor: number): string | null {
   if (floor <= 0 || floor % 10 !== 0) return null;
@@ -773,14 +790,18 @@ function mallShelfInputOf(data: GameData, shopTier: number, seed: number): MallS
 
 /** 商城当日货架状态：跨过自然日自动重置免费刷新次数，并换回当天初始货架。 */
 function mallDayStateOf(
-  s: { mallDate?: string; mallFreeUsed?: number; mallPaidCount?: number; mallSeed?: number },
+  s: { mallDate?: string; mallFreeUsed?: number; mallPaidCount?: number; mallSeed?: number; mallBought?: string[] },
   today: string,
 ) {
   const sameDay = s.mallDate === today;
   const freeUsed = sameDay ? clamp(Math.floor(Number(s.mallFreeUsed) || 0), 0, MALL_FREE_REFRESH_PER_DAY) : 0;
   const paidCount = sameDay ? Math.max(0, Math.floor(Number(s.mallPaidCount) || 0)) : 0;
   const seed = sameDay && s.mallSeed ? (s.mallSeed >>> 0) : hashSeed(`km-mall:${today}`);
-  return { sameDay, freeUsed, paidCount, seed, freeLeft: MALL_FREE_REFRESH_PER_DAY - freeUsed };
+  /* 当前货架（日期 + seed 决定）已购商品：每次刷新换 seed 即清空，故每件商品每货架限购一次。 */
+  const bought = sameDay && Array.isArray(s.mallBought)
+    ? Array.from(new Set(s.mallBought.filter((x): x is string => typeof x === "string" && x.length > 0)))
+    : [];
+  return { sameDay, freeUsed, paidCount, seed, bought, soldOut: bought, freeLeft: MALL_FREE_REFRESH_PER_DAY - freeUsed };
 }
 
 /**
@@ -1307,6 +1328,7 @@ interface SavePayload {
   mallFreeUsed?: number;
   mallPaidCount?: number;
   mallSeed?: number;
+  mallBought?: string[];
   /** 野外已战胜过的敌将名（提高再次遭遇概率）。 */
   defeatedEnemies?: string[];
   /** 千层塔限时试炼：期号、当前层（下一层待挑战）、历史最高通过层。 */
@@ -1362,6 +1384,7 @@ interface Snap {
   mallFreeUsed: number;
   mallPaidCount: number;
   mallSeed: number;
+  mallBought: string[];
   defeatedEnemies: string[];
   towerSeason: string;
   towerFloor: number;
@@ -1577,6 +1600,7 @@ function makeSavePayload(
     mallFreeUsed: s.mallFreeUsed,
     mallPaidCount: s.mallPaidCount,
     mallSeed: s.mallSeed,
+    mallBought: s.mallBought,
     defeatedEnemies: s.defeatedEnemies,
     towerSeason: s.towerSeason,
     towerFloor: s.towerFloor,
@@ -2000,6 +2024,7 @@ const EMPTY_SNAP: Snap = {  ready: false,
   mallFreeUsed: 0,
   mallPaidCount: 0,
   mallSeed: 0,
+  mallBought: [],
   defeatedEnemies: [],
   towerSeason: "",
   towerFloor: 1,
@@ -2702,6 +2727,7 @@ function repairShowPrerequisiteFlags(flags: Record<string, true>): Record<string
 export default function KongmingGame({
   userId = null,
   activity = null,
+  gameActivities = DEFAULT_KONGMING_GAME_ACTIVITIES,
   couponGoldOffers = [
     { tickets: 1, gold: 100 },
     { tickets: 5, gold: 500 },
@@ -2720,6 +2746,8 @@ export default function KongmingGame({
   userId?: string | null;
   /** 已登录时的孔明券视图；未登录 / 活动关闭时为 null，不显示兑换面板。 */
   activity?: ActivityCouponView | null;
+  /** 游戏内限时活动（千层塔 / 黄巾起义 / 半熟英雄）各自的开停与起止时间。 */
+  gameActivities?: KongmingGameActivities;
   couponGoldOffers?: KongmingCouponGoldOffer[];
   goldPerTcr?: number;
   goldTcrOffers?: KongmingGoldTcrOffer[];
@@ -2730,6 +2758,12 @@ export default function KongmingGame({
   const savePrefix = `${LEGACY_SAVE_PREFIX}${userId ?? "guest"}.`;
   /** 当前标签页的游戏画面快照：移动端切后台被系统回收后重载，可回到切走前的探索画面。 */
   const liveKey = `${savePrefix}live`;
+  const gameActivitiesRef = useRef(gameActivities);
+  gameActivitiesRef.current = gameActivities;
+  const activitySeasonNow = useCallback(
+    (kind: keyof KongmingGameActivities = "tower", now = new Date()) => towerSeasonNow(now, gameActivitiesRef.current[kind]),
+    [],
+  );
   const [snap, setSnap] = useState<Snap>(EMPTY_SNAP);
   const frameWrapRef = useRef<HTMLDivElement | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
@@ -5173,7 +5207,7 @@ export default function KongmingGame({
     let towerFloorNext = snapRef.current.towerFloor;
     let towerBestNext = snapRef.current.towerBest;
     if (won && towerFloor > 0 && d) {
-      const season = towerSeasonNow();
+      const season = towerSeasonNow(new Date(), gameActivitiesRef.current.tower);
       towerSeasonId = season.id;
       towerFloorNext = Math.min(TOWER_MAX_FLOOR, towerFloor + 1);
       towerBestNext = Math.min(TOWER_MAX_FLOOR, Math.max(towerFloor, towerBestInSeason(snapRef.current, season.id)));
@@ -5519,9 +5553,10 @@ export default function KongmingGame({
           coins: s.hanju.coins,
           owners: hanjuCityCounts(s.hanju),
           cities: s.hanju.cities.map((c) => ({ id: c.id, owner: c.owner, defense: c.defense, incomeMul: c.incomeMul, recruitLeft: c.recruitLeft })),
-          generals: hanjuPlayerGenerals(s.hanju).map((g) => ({ id: g.id, name: g.name, city: g.cityId, status: g.status, hp: g.hp, maxHp: g.maxHp, soldiers: g.soldiers, salary: g.salary })),
+          generals: hanjuPlayerGenerals(s.hanju).map((g) => ({ id: g.id, name: g.name, city: g.cityId, status: g.status, hp: g.hp, maxHp: g.maxHp, level: g.level, exp: g.exp, soldiers: g.soldiers, salary: g.salary })),
           marches: s.hanju.marches.map((m) => ({ id: m.id, generalId: m.generalId, faction: m.faction, path: m.path, targetCityId: m.targetCityId })),
-          pendingBattle: s.hanju.pendingBattle ? { id: s.hanju.pendingBattle.id, kind: s.hanju.pendingBattle.kind, round: s.hanju.pendingBattle.round, result: s.hanju.pendingBattle.result } : null,
+          pendingBattle: s.hanju.pendingBattle ? { id: s.hanju.pendingBattle.id, kind: s.hanju.pendingBattle.kind, round: s.hanju.pendingBattle.round, result: s.hanju.pendingBattle.result, units: s.hanju.pendingBattle.units.map((u) => ({ key: u.key, side: u.side, kind: u.kind, name: u.name, level: u.level, hp: u.hp, maxHp: u.maxHp })) } : null,
+          lastBattleReward: s.hanju.lastBattleReward ?? null,
           festival: s.hanju.festival ? { month: s.hanju.festival.month, stage: s.hanju.festival.stage, cursor: s.hanju.festival.cursor, events: s.hanju.festival.events.length } : null,
           domestic: s.hanju.domestic ? { month: s.hanju.domestic.month, salaryTotal: s.hanju.domestic.salaryTotal } : null,
         } : null,
@@ -5828,7 +5863,7 @@ export default function KongmingGame({
             return undefined;
           }
           case "CompleteYellowTurban": {
-            // 黄巾起义全程奖励：本期首次通关发放一次；战败不触发。
+            // 黄巾起义全程奖励：每次四幕通关发放（不设首通/每期仅一次限制）；战败不触发。
             if (lastBattleResult === 0) return false;
             const cur = snapRef.current;
             if (cur.flags["90005"]) return true;
@@ -5847,11 +5882,11 @@ export default function KongmingGame({
               return {
                 ...prev,
                 party,
-                money: prev.money + 700,
+                money: prev.money + YELLOW_TURBAN_CLEAR_MONEY,
                 flags: { ...prev.flags, "90005": true },
               };
             });
-            toast(`黄巾起义通关奖励：金 700${gains.length > 0 ? ` · ${gains.join("、")}` : ""}${leftCount > 0 ? `（物品栏已满，${leftCount} 件未发放）` : ""}`);
+            toast(`黄巾起义通关奖励：金 ${YELLOW_TURBAN_CLEAR_MONEY}${gains.length > 0 ? ` · ${gains.join("、")}` : ""}${leftCount > 0 ? `（物品栏已满，${leftCount} 件未发放）` : ""}`);
             return true;
           }
           case "FinishEvents":
@@ -6932,6 +6967,9 @@ const openShop = useCallback(async () => {
       mallFreeUsed: Math.max(0, Math.floor(Number(save.mallFreeUsed) || 0)),
       mallPaidCount: Math.max(0, Math.floor(Number(save.mallPaidCount) || 0)),
       mallSeed: Math.max(0, Math.floor(Number(save.mallSeed) || 0)),
+      mallBought: Array.isArray(save.mallBought)
+        ? save.mallBought.filter((x): x is string => typeof x === "string" && x.length > 0).slice(0, 64)
+        : [],
       gachaPity: Math.max(0, Math.min(GACHA_SSR_PITY - 1, Math.floor(Number(save.gachaPity) || 0))),
       checkinDates: loadCheckinDates,
       defeatedEnemies: loadDefeatedEnemies,
@@ -7386,12 +7424,36 @@ const mallNotice = useCallback((message: string) => {
   toast(message);
 }, [mutate, toast]);
 
-/** 军帐 · 商城：金购走本地存档扣金，券购走服务端扣券；成功后发放奖励。 */
+/** 商城货架已购记录写入：同一货架每件商品只允许买一次，刷新（换 seed）后清空。 */
+function mallBoughtPatch(
+  prev: { mallDate?: string; mallSeed?: number; mallBought?: string[] },
+  offerId: string,
+  today: string,
+  seed: number,
+) {
+  const same = prev.mallDate === today;
+  const list = same && Array.isArray(prev.mallBought) ? prev.mallBought : [];
+  return {
+    mallDate: today,
+    mallSeed: same && prev.mallSeed ? (prev.mallSeed >>> 0) : seed,
+    mallBought: Array.from(new Set([...list, offerId])),
+  };
+}
+
+/** 军帐 · 商城：金购走本地存档扣金，券购走服务端扣券；每件商品每货架限购一次，成功后发放奖励。 */
+const mallBuyLockRef = useRef(false);
 const buyMallOffer = useCallback(async (offerId: string, currency: "gold" | "coupon") => {
+  if (mallBuyLockRef.current) return;
   const d = currentData();
   const s = snapRef.current;
+  const today = localDateKey(new Date());
+  const day = mallDayStateOf(s, today);
   const offer = mallOfferOf(d, s, offerId);
   if (!offer) { mallNotice("商品已刷新，请重新选择"); return; }
+  if (day.bought.includes(offer.id)) {
+    mallNotice(`「${offer.label}」本货架已购买（每件限购一次），刷新货架后可再次购买`);
+    return;
+  }
   const isGold = currency === "gold";
   if (isGold && offer.gold == null) {
     mallNotice(`「${offer.label}」高于当前城镇售卖等级一档，只能用工券购买`);
@@ -7406,19 +7468,26 @@ const buyMallOffer = useCallback(async (offerId: string, currency: "gold" | "cou
     const cost = offer.gold!;
     if (s.money < cost) { mallNotice(`金不足：需要 ${cost} 金，现有 ${s.money} 金`); return; }
     let note = "";
-    mutate((prev) => {
-      if (prev.money < cost) return prev;
-      const res = applyMallReward(d, prev, offer, giveItemToParty);
-      note = res.note;
-      return {
-        ...prev,
-        ...res.patch,
-        money: prev.money - cost,
-        activityConsumeGold: (prev.activityConsumeGold ?? 0) + cost,
-        panel: prev.panel ? { ...prev.panel, note: `${res.note} · 花费 ${cost} 金` } : prev.panel,
-      };
-    });
-    if (note) toast(note);
+    mallBuyLockRef.current = true;
+    try {
+      mutate((prev) => {
+        if (prev.money < cost) return prev;
+        if (mallDayStateOf(prev, today).bought.includes(offer.id)) return prev;
+        const res = applyMallReward(d, prev, offer, giveItemToParty);
+        note = res.note;
+        return {
+          ...prev,
+          ...res.patch,
+          ...mallBoughtPatch(prev, offer.id, today, day.seed),
+          money: prev.money - cost,
+          activityConsumeGold: (prev.activityConsumeGold ?? 0) + cost,
+          panel: prev.panel ? { ...prev.panel, note: `${res.note} · 花费 ${cost} 金（本货架已购买）` } : prev.panel,
+        };
+      });
+      if (note) toast(note);
+    } finally {
+      mallBuyLockRef.current = false;
+    }
     return;
   }
   if (!activity) { mallNotice("请先登录并在孔明传活动开启后兑换"); return; }
@@ -7427,6 +7496,7 @@ const buyMallOffer = useCallback(async (offerId: string, currency: "gold" | "cou
     mallNotice(`${activity.couponName}不足：需要 ${offer.tickets} 张，现有 ${couponTickets} 张`);
     return;
   }
+  mallBuyLockRef.current = true;
   mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note: `正在用 ${offer.tickets} 张${activity.couponName}购买 ${offer.label}…` } } : prev);
   try {
     const result = await buyKongmingMallOfferAction({ offerId: mallCouponOfferId(offer.tickets) });
@@ -7437,16 +7507,28 @@ const buyMallOffer = useCallback(async (offerId: string, currency: "gold" | "cou
     }
     setCouponTickets(result.remaining ?? Math.max(0, couponTickets - offer.tickets));
     let note = result.message;
+    let alreadyBought = false;
     mutate((prev) => {
+      if (mallDayStateOf(prev, today).bought.includes(offer.id)) {
+        alreadyBought = true;
+        return prev.panel ? { ...prev, panel: { ...prev.panel, note: "该商品本货架已购买，本次未重复发放" } } : prev;
+      }
       const res = applyMallReward(currentData(), prev, offer, giveItemToParty);
       note = res.note;
-      return { ...prev, ...res.patch, panel: prev.panel ? { ...prev.panel, note: res.note } : prev.panel };
+      return {
+        ...prev,
+        ...res.patch,
+        ...mallBoughtPatch(prev, offer.id, today, day.seed),
+        panel: prev.panel ? { ...prev.panel, note: `${res.note} · 本货架已购买` } : prev.panel,
+      };
     });
-    toast(note);
+    if (!alreadyBought) toast(note);
   } catch (error) {
     const message = error instanceof Error ? error.message : "兑换失败，请稍后重试";
     mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, note: message } } : prev);
     toast(message);
+  } finally {
+    mallBuyLockRef.current = false;
   }
 }, [activity, couponTickets, currentData, giveItemToParty, mallNotice, mutate, toast]);
 
@@ -7469,8 +7551,9 @@ const refreshMallShelf = useCallback(async () => {
       mallSeed: seed,
       mallFreeUsed: freeUsed,
       mallPaidCount: day.paidCount,
+      mallBought: [],
       panel: prev.panel?.kind === "mall"
-        ? { ...prev.panel, cursor: 0, note: `已刷新货架（今日免费刷新剩余 ${freeLeftAfter} 次）` }
+        ? { ...prev.panel, cursor: 0, note: `已刷新货架（本货架限购已重置，今日免费刷新剩余 ${freeLeftAfter} 次）` }
         : prev.panel,
     }));
     toast(`已刷新货架 · 今日剩余免费刷新 ${freeLeftAfter} 次`);
@@ -7501,8 +7584,9 @@ const refreshMallShelf = useCallback(async () => {
       mallSeed: seed,
       mallFreeUsed: day.freeUsed,
       mallPaidCount: paidCount,
+      mallBought: [],
       panel: prev.panel?.kind === "mall"
-        ? { ...prev.panel, cursor: 0, note: `已用 ${MALL_REFRESH_TICKET_COST} 张${activity.couponName}刷新货架` }
+        ? { ...prev.panel, cursor: 0, note: `已用 ${MALL_REFRESH_TICKET_COST} 张${activity.couponName}刷新货架（本货架限购已重置）` }
         : prev.panel,
     }));
     toast(`已用 ${MALL_REFRESH_TICKET_COST} 张${activity.couponName}刷新货架`);
@@ -7568,7 +7652,8 @@ const synthesizeSoulShard = useCallback(() => {
     const s = snapRef.current;
     if (!d) return;
     if (!s.party.some((m) => !m.dead)) { toast("没有可出战的武将"); return; }
-    const season = towerSeasonNow();
+    const season = towerSeasonNow(new Date(), gameActivitiesRef.current.tower);
+    if (season.status !== "active") { toast(`千层塔${season.closedText}`); return; }
     const floor = towerFloorInSeason(s, season.id);
     const lineup = towerLineupForFloor(d, floor);
     mutate((prev) => ({ ...prev, panel: null, toast: null }));
@@ -7584,7 +7669,8 @@ const synthesizeSoulShard = useCallback(() => {
     }
     if (panelTransitionRef.current) return;
     if (!s.party.some((m) => !m.dead)) { toast("没有可出战的武将"); return; }
-    const season = towerSeasonNow();
+    const season = towerSeasonNow(new Date(), gameActivitiesRef.current.yellowTurban);
+    if (season.status !== "active") { toast(`黄巾起义${season.closedText}`); return; }
     panelTransitionRef.current = true;
     ytReturnRef.current = s.scene ? { level: s.scene.level, x: s.x, y: s.y, dir: s.dir } : null;
     try {
@@ -7592,7 +7678,9 @@ const synthesizeSoulShard = useCallback(() => {
       // 这样即使底图加载慢或排队等上一段切场收尾，也不会停留在「面板没了但仍是大地图」的状态。
       mutate((prev) => {
         let flags = prev.flags;
-        if (prev.ytSeason !== season.id) {
+        // 换期或已通关后再次进入：清空上轮旗标，允许反复挑战（不设首通限制）。
+        const replayCleared = prev.ytSeason === season.id && !!prev.flags["90005"];
+        if (prev.ytSeason !== season.id || replayCleared) {
           flags = { ...prev.flags };
           for (const id of YELLOW_TURBAN_FLAGS) delete flags[id];
         }
@@ -7657,25 +7745,28 @@ const synthesizeSoulShard = useCallback(() => {
   /** 当前期仍有效的半熟英雄对局（跨期视为过期，可重新点将）。 */
   const hanjuActive = useCallback((): HanjuState | null => {
     const st = snapRef.current.hanju;
-    return st && st.season === towerSeasonNow().id ? st : null;
-  }, []);
+    const season = activitySeasonNow("hanju");
+    return st && season.status === "active" && st.season === season.id ? st : null;
+  }, [activitySeasonNow]);
 
-  /** 开新局（不直接写档）：半熟军随机 3 名 SSR+ 武将 + 8 预备兵士据新野，其余八城各成一独立势力；沿用本期已领通关奖励标记。 */
+  /** 开新局（不直接写档）：半熟军随机 3 名 SSR+ 武将 + 8 预备兵士据新野，其余八城各成一独立势力；不设首通限制，新局不继承已领标记。 */
   const buildHanjuGame = useCallback((): HanjuState | null => {
     const pool = hanjuPool();
     if (pool.length < 9) { toast("武将数据尚未就绪，请稍后再试"); return null; }
-    const season = towerSeasonNow();
+    const season = activitySeasonNow("hanju");
     const seed = (hanjuHashSeed(`${season.id}:${Date.now()}:${Math.random()}`) >>> 0) || 1;
-    const fresh = createHanjuGame(seed, pool, season.id);
-    const prevHanju = snapRef.current.hanju;
-    return prevHanju && prevHanju.season === season.id && prevHanju.rewardClaimed ? { ...fresh, rewardClaimed: true } : fresh;
-  }, [hanjuPool, toast]);
+    // 不设首通限制：每次重新开局都是全新对局，不继承上局通关奖励标记。
+    return createHanjuGame(seed, pool, season.id);
+  }, [activitySeasonNow, hanjuPool, toast]);
 
   /** 打开半熟英雄地图场景：本期已有对局则续玩，否则点将开新局。 */
   const openHanjuPanel = useCallback(() => {
     const prev = snapRef.current;
     if (prev.screen !== "field" || prev.battle || prev.dialogue || prev.shop || prev.panel) return;
-    let st = prev.hanju && prev.hanju.season === towerSeasonNow().id ? prev.hanju : null;
+    const season = activitySeasonNow("hanju");
+    if (season.status !== "active") { toast(`半熟英雄${season.closedText}`); return; }
+    // 中途离开：同一期已有对局直接续玩（保留月份、城池、武将等级与军情）。
+    let st = prev.hanju && prev.hanju.season === season.id ? prev.hanju : null;
     if (!st) {
       st = buildHanjuGame();
       if (!st) return;
@@ -7683,9 +7774,9 @@ const synthesizeSoulShard = useCallback(() => {
       toast(`半熟英雄开局：SSR+ 豪杰 ${names} 各带四名杂兵与 8 名预备兵士，抢占荆州九城！`);
     }
     mutate((p) => ({ ...p, hanju: st, hanjuScene: true, panel: null, toast: null }));
-  }, [buildHanjuGame, mutate, toast]);
+  }, [activitySeasonNow, buildHanjuGame, mutate, toast]);
 
-  /** 场景内「重新开局」：生成新对局并返回给场景（保留本期通关奖励已领标记）。 */
+  /** 场景内「重新开局」：生成全新对局并返回给场景（不设首通限制，可再次通关领奖）。 */
   const restartHanjuGame = useCallback((): HanjuState | null => {
     const fresh = buildHanjuGame();
     if (!fresh) return null;
@@ -7704,7 +7795,7 @@ const synthesizeSoulShard = useCallback(() => {
     mutate((prev) => ({ ...prev, hanju: st, hanjuScene: false, toast: null }));
   }, [mutate]);
 
-  /** 通关：发通关奖励（金 700 + 物品，每期首次）。场景在九城一统且未领奖时调用一次。 */
+  /** 通关：发通关奖励（金 350 + 物品；不设首通限制，每次统一九城均可领取）。场景在九城一统且未领奖时调用一次。 */
   const winHanju = useCallback((st: HanjuState) => {
     let party = snapRef.current.party;
     const gains: string[] = [];
@@ -7894,6 +7985,7 @@ const useSkillInfo = useCallback((name: string) => {
       mallFreeUsed: 0,
       mallPaidCount: 0,
       mallSeed: 0,
+      mallBought: [],
       defeatedEnemies: [],
       towerSeason: "",
       towerFloor: 1,
@@ -9463,7 +9555,9 @@ const useSkillInfo = useCallback((name: string) => {
   const panel = s.panel;
   const todayKey = localDateKey(new Date());
   const checkedInToday = s.checkinDates.includes(todayKey);
-  const towerSeason = towerSeasonNow();
+  const towerSeason = towerSeasonNow(new Date(), gameActivities.tower);
+  const ytSeason = towerSeasonNow(new Date(), gameActivities.yellowTurban);
+  const hanjuSeason = towerSeasonNow(new Date(), gameActivities.hanju);
   const towerFloor = towerFloorInSeason(s, towerSeason.id);
   const towerBestFloor = towerBestInSeason(s, towerSeason.id);
   const battle = s.battle;
@@ -9511,24 +9605,22 @@ const useSkillInfo = useCallback((name: string) => {
     }
     return [...totals.entries()].map(([name, count]) => ({ name, count }));
   })();
-  /** 探索底部快捷栏：商城 / 部将 / 背包 / 阵形 / 谋略 / 召唤 / 存档。 */
+  /** 探索底部快捷栏：商城 / 部将 / 背包 / 阵形 / 谋略 / 存档（召唤已移到上方游戏活动区）。 */
   const fieldNavItems: { kind: PanelKind; label: string; Icon: LucideIcon }[] = [
     { kind: "mall", label: "商城", Icon: ShoppingBag },
     { kind: "generals", label: "部将", Icon: Users },
     { kind: "inventory", label: "背包", Icon: Backpack },
     { kind: "formations", label: "阵形", Icon: Swords },
     { kind: "skills", label: "谋略", Icon: BookOpen },
-    { kind: "summon", label: "召唤", Icon: Sparkles },
     { kind: "save", label: "存档", Icon: Save },
   ];
-  /** 军帐内部底部快捷栏：商城 / 部将 / 背包 / 阵形 / 谋略 / 召唤。 */
+  /** 军帐内部底部快捷栏：商城 / 部将 / 背包 / 阵形 / 谋略（召唤已移到上方游戏活动区）。 */
   const hubNavItems: { kind: PanelKind; label: string; Icon: LucideIcon }[] = [
     { kind: "mall", label: "商城", Icon: ShoppingBag },
     { kind: "generals", label: "部将", Icon: Users },
     { kind: "inventory", label: "背包", Icon: Backpack },
     { kind: "formations", label: "阵形", Icon: Swords },
     { kind: "skills", label: "谋略", Icon: BookOpen },
-    { kind: "summon", label: "召唤", Icon: Sparkles },
   ];
 
   return (
@@ -9948,27 +10040,35 @@ const useSkillInfo = useCallback((name: string) => {
                         <button type="button" className={styles.fieldCheckinBtn} title={checkedInToday ? "今日已签到" : "每日签到"} onClick={() => openPanel("checkin")}>
                           <CalendarCheck size="1.8em" /><span>签到</span>{!checkedInToday && <i />}
                         </button>
-                        <button type="button" className={styles.fieldTowerBtn} title={`千层塔限时试炼 · 第 ${towerFloor} 层`} onClick={() => openPanel("tower")}>
-                          <Flame size="1.8em" /><span>千层塔 {towerFloor}</span>
+                        <button type="button" className={styles.fieldTowerBtn} title={`千层塔限时试炼 · ${towerSeason.status === "active" ? `第 ${towerFloor} 层` : towerSeason.closedText}`} onClick={() => openPanel("tower")}>
+                          <Flame size="1.8em" /><span>{towerSeason.status === "active" ? `千层塔 ${towerFloor}` : "千层塔"}</span>
                         </button>
-                        <button type="button" className={styles.fieldYtBtn} title={`黄巾起义限时活动 · 已推进 ${s.ytSeason === towerSeason.id ? YELLOW_TURBAN_STAGES.filter((st) => s.flags[st.id]).length : 0}/4`} onClick={() => openPanel("yellowturban")}>
+                        <button type="button" className={styles.fieldYtBtn} title={`黄巾起义限时活动 · ${ytSeason.status === "active" ? `已推进 ${s.ytSeason === ytSeason.id ? YELLOW_TURBAN_STAGES.filter((st) => s.flags[st.id]).length : 0}/4` : ytSeason.closedText}`} onClick={() => openPanel("yellowturban")}>
                           <Swords size="1.8em" /><span>黄巾起义</span>
                         </button>
                         <button
                           type="button"
                           className={styles.fieldHjBtn}
-                          title={`半熟英雄限时活动 · ${
-                            s.hanju && s.hanju.season === towerSeason.id
+                          title={`半熟英雄限时活动 · ${hanjuSeason.status !== "active" ? hanjuSeason.closedText : `${
+                            s.hanju && s.hanju.season === hanjuSeason.id
                               ? s.hanju.status === "won"
                                 ? "本期已九城一统"
                                 : s.hanju.status === "lost"
                                   ? "本期已败北，可重新开局"
                                   : `第 ${s.hanju.month} 月 · 半熟军 ${hanjuCityCounts(s.hanju).player}/9 城`
                               : "待点将开局"
-                          }`}
+                          }`}`}
                           onClick={openHanjuPanel}
                         >
                           <Castle size="1.8em" /><span>半熟英雄</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.fieldSummonBtn}
+                          title="武将召唤（常驻卡池）"
+                          onClick={() => openPanel("summon")}
+                        >
+                          <Sparkles size="1.8em" /><span>召唤</span>
                         </button>
                       </div>
                     </div>
@@ -10466,11 +10566,11 @@ const useSkillInfo = useCallback((name: string) => {
           </div>
         )}
 
-        {s.hanjuScene && s.hanju && s.hanju.season === towerSeason.id && (
+        {s.hanjuScene && s.hanju && hanjuSeason.status === "active" && s.hanju.season === hanjuSeason.id && (
           <HanjuStage
             initial={s.hanju}
             data={data}
-            seasonLabel={`${towerSeason.label} · 第 ${s.hanju.month} 月`}
+            seasonLabel={`${hanjuSeason.label} · 第 ${s.hanju.month} 月`}
             onPersist={persistHanju}
             onWin={winHanju}
             onRestart={restartHanjuGame}
@@ -10611,7 +10711,7 @@ const useSkillInfo = useCallback((name: string) => {
               })()}
 
               {panel.kind === "tower" && (() => {
-                const season = towerSeasonNow();
+                const season = towerSeasonNow(new Date(), gameActivities.tower);
                 const floor = towerFloorInSeason(s, season.id);
                 const best = towerBestInSeason(s, season.id);
                 const bonus = towerBonusForFloor(floor);
@@ -10627,8 +10727,12 @@ const useSkillInfo = useCallback((name: string) => {
                       <div className={styles.towerHeroIcon}><Flame size="1.9em" /></div>
                       <div>
                         <span className={styles.checkinKicker}>限时试炼 · 第 {season.id.replace(/-/g, "")} 期 · {season.label}</span>
-                        <h3>千层塔 <em>第 {floor} 层</em></h3>
-                        <p>本期剩余 <b>{season.days} 天 {season.hours} 小时</b>，赛季结束自动重置层数并开启下一期；本期最高已通关 <b>{best}</b> 层（上限 {TOWER_MAX_FLOOR} 层）。</p>
+                        <h3>千层塔 <em>{season.status === "active" ? `第 ${floor} 层` : season.closedText}</em></h3>
+                        <p>
+                          {season.status === "active"
+                            ? <>本期剩余 <b>{season.days} 天 {season.hours} 小时</b>，赛季结束自动重置层数并开启下一期；本期最高已通关 <b>{best}</b> 层（上限 {TOWER_MAX_FLOOR} 层）。</>
+                            : <>千层塔{season.closedText}，活动开启时间内才可挑战（北京时间 {gameActivities.tower.startAt} 至 {gameActivities.tower.endAt}）。</>}
+                        </p>
                       </div>
                       <div className={styles.towerFloorMark}>
                         <small>当前层</small>
@@ -10691,8 +10795,8 @@ const useSkillInfo = useCallback((name: string) => {
                       <p className={styles.checkinNote}>每 5 层额外掉落金仙丹 ×1；每 10 层额外掉落剧情武将元神 ×5，可直接用于升星或合成。</p>
                     </div>
                     <div className={styles.summonFoot}>
-                      <button type="button" className={styles.towerStartBtn} onClick={startTowerFloor}>
-                        <Swords size="1.05em" /> 挑战第 {floor} 层 <b>J</b>
+                      <button type="button" className={styles.towerStartBtn} onClick={startTowerFloor} disabled={season.status !== "active"}>
+                        <Swords size="1.05em" /> {season.status === "active" ? `挑战第 ${floor} 层` : `千层塔${season.closedText}`} <b>J</b>
                       </button>
                       <span className={styles.towerHint}>战斗失败将返回当前区域皇宫，层数不下降</span>
                     </div>
@@ -10701,10 +10805,11 @@ const useSkillInfo = useCallback((name: string) => {
               })()}
 
               {panel.kind === "yellowturban" && (() => {
-                const season = towerSeasonNow();
-                const active = s.ytSeason === season.id;
-                const cleared = active && !!s.flags["90005"];
-                const doneCount = active ? YELLOW_TURBAN_STAGES.filter((st) => s.flags[st.id]).length : 0;
+                const season = towerSeasonNow(new Date(), gameActivities.yellowTurban);
+                const active = season.status === "active";
+                const inSeason = s.ytSeason === season.id;
+                const cleared = active && inSeason && !!s.flags["90005"];
+                const doneCount = active && inSeason ? YELLOW_TURBAN_STAGES.filter((st) => s.flags[st.id]).length : 0;
                 const inYt = s.scene?.level === YELLOW_TURBAN_LEVEL;
                 return (
                   <div className={`${styles.panelBody} ${styles.towerBody} ${styles.ytBody}`} data-km-scroll="1">
@@ -10712,22 +10817,26 @@ const useSkillInfo = useCallback((name: string) => {
                       <div className={styles.towerHeroIcon}><Swords size="1.9em" /></div>
                       <div>
                         <span className={styles.checkinKicker}>限时活动 · 第 {season.id.replace(/-/g, "")} 期 · {season.label}</span>
-                        <h3>黄巾起义 <em>{cleared ? "已通关" : `已破 ${doneCount}/4 幕`}</em></h3>
-                        <p>中平元年，张角号令黄巾三十六方起事，颍川黄巾寨聚集贼众。本期剩余 <b>{season.days} 天 {season.hours} 小时</b>，活动结束后进度与奖励自动重置。</p>
+                        <h3>黄巾起义 <em>{!active ? season.closedText : cleared ? "已通关" : `已破 ${doneCount}/4 幕`}</em></h3>
+                        <p>
+                          {active
+                            ? <>中平元年，张角号令黄巾三十六方起事，颍川黄巾寨聚集贼众。本期剩余 <b>{season.days} 天 {season.hours} 小时</b>，活动结束后进度与奖励自动重置。</>
+                            : <>黄巾起义{season.closedText}，活动开启时间内才可进入（北京时间 {gameActivities.yellowTurban.startAt} 至 {gameActivities.yellowTurban.endAt}）。</>}
+                        </p>
                       </div>
                       <div className={styles.towerFloorMark}>
                         <small>活动进度</small>
                         <strong>{doneCount}/4</strong>
-                        <span>{cleared ? "本期已通关" : "限时进行中"}</span>
+                        <span>{cleared ? "本期已通关" : active ? "限时进行中" : season.closedText}</span>
                       </div>
                     </div>
                     <div className={styles.towerSection}>
                       <h4>活动剧情 <small>颍川黄巾寨 · 四段战斗推进 · 不限当前章节</small></h4>
                       <div className={styles.ytStages}>
                         {YELLOW_TURBAN_STAGES.map((st, idx) => {
-                          const done = active && !!s.flags[st.id];
+                          const done = active && inSeason && !!s.flags[st.id];
                           const isCurrent = active && !cleared && !done && idx === doneCount;
-                          const stateText = done ? "已平定" : isCurrent ? "当前目标" : active ? "未解锁" : "待开启";
+                          const stateText = !active ? season.closedText : done ? "已平定" : isCurrent ? "当前目标" : "未解锁";
                           return (
                             <div key={st.id} className={`${styles.ytStage} ${done ? styles.ytStageDone : ""} ${isCurrent ? styles.ytStageCurrent : ""}`}>
                               <div className={styles.ytStageHead}>
@@ -10744,21 +10853,21 @@ const useSkillInfo = useCallback((name: string) => {
                                     : <span key={`${name}-${i}`} title={name}>{name[0]}</span>;
                                 })}
                               </div>
-                              <small>首通奖励：{st.reward}</small>
+                              <small>通关奖励：{st.reward}</small>
                             </div>
                           );
                         })}
                       </div>
                     </div>
                     <div className={styles.towerSection}>
-                      <h4>全程通关奖励 <small>四幕全部平定后自动发放，本期仅一次</small></h4>
+                      <h4>全程通关奖励 <small>四幕全部平定后自动发放，不设首通限制（每次通关均可领取）</small></h4>
                       <div className={styles.towerRewards}>
-                        <span><Coins size="1em" /> 金 <b>+700</b></span>
+                        <span><Coins size="1em" /> 金 <b>+{YELLOW_TURBAN_CLEAR_MONEY}</b></span>
                         <span><Shield size="1em" /> 金仙丹 <b>×2</b></span>
                         <span><Sparkles size="1em" /> 招魂丹 <b>×3</b></span>
                         <span><Gem size="1em" /> 银仙丹 <b>×2</b></span>
                       </div>
-                      <p className={styles.checkinNote}>四幕战斗各自结算金与经验；战败会退回进入活动前的场景休整，已平定的幕次保留，可从活动面板重新进入继续挑战。活动地图内可随时从本面板离开并返回原入口。</p>
+                      <p className={styles.checkinNote}>四幕战斗各自结算金与经验（胜利货币与经验已下调）；战败会退回进入活动前的场景休整，已平定的幕次保留，可从活动面板重新进入继续挑战。再次进入已通关活动将重置四幕，可反复挑战领奖。</p>
                     </div>
                     <div className={styles.summonFoot}>
                       {inYt ? (
@@ -10771,12 +10880,12 @@ const useSkillInfo = useCallback((name: string) => {
                           </button>
                         </>
                       ) : (
-                        <button type="button" className={`${styles.towerStartBtn} ${styles.ytStartBtn}`} onClick={() => void startYellowTurban()}>
-                          <Swords size="1.05em" /> {cleared ? "再次进入颍川黄巾寨" : doneCount > 0 ? "继续黄巾起义" : "进入黄巾起义"} <b>J</b>
+                        <button type="button" className={`${styles.towerStartBtn} ${styles.ytStartBtn}`} onClick={() => void startYellowTurban()} disabled={!active}>
+                          <Swords size="1.05em" /> {!active ? `黄巾起义${season.closedText}` : cleared ? "再次进入颍川黄巾寨（重置四幕）" : doneCount > 0 ? "继续黄巾起义" : "进入黄巾起义"} <b>J</b>
                         </button>
                       )}
                       <span className={styles.towerHint}>
-                        {inYt ? "靠近场景中的黄巾武将即可触发下一幕战斗" : cleared ? "本期已通关，可再次进入活动地图游览" : "进入后从第一幕开始推进，四幕全部平定即可领取通关奖励"}
+                        {!active && !inYt ? `活动开启时间：${gameActivities.yellowTurban.startAt} 至 ${gameActivities.yellowTurban.endAt}` : inYt ? "靠近场景中的黄巾武将即可触发下一幕战斗" : cleared ? "不设首通限制：再次进入将重置四幕，可重新挑战并领取奖励" : "进入后从第一幕开始推进，四幕全部平定即可领取通关奖励"}
                       </span>
                     </div>
                   </div>
@@ -11164,6 +11273,7 @@ const useSkillInfo = useCallback((name: string) => {
                       <div className={styles.mallGrid}>
                         {offers.map((offer, i) => {
                           const selected = panel.cursor === i;
+                          const bought = mallDay.bought.includes(offer.id);
                           const goldShort = offer.gold != null && s.money < offer.gold;
                           const couponShort = couponTickets < offer.tickets;
                           return (
@@ -11171,42 +11281,48 @@ const useSkillInfo = useCallback((name: string) => {
                               key={offer.id}
                               data-km-cursor={selected ? "1" : undefined}
                               data-km-offer={offer.id}
-                              className={`${styles.mallCard} ${selected ? styles.mallCardOn : ""} ${offer.gold == null ? styles.mallCardCouponOnly : ""}`}
+                              data-km-bought={bought ? "1" : undefined}
+                              className={`${styles.mallCard} ${selected ? styles.mallCardOn : ""} ${offer.gold == null ? styles.mallCardCouponOnly : ""} ${bought ? styles.mallCardSold : ""}`}
                               onClick={() => selectOffer(i)}
                             >
                               <div className={styles.mallArt}>
                                 {artOf(offer)}
                                 {offer.tier > 0 && <span className={styles.mallTier}>{offer.tier} 档</span>}
+                                {bought && <span className={styles.mallSoldBadge}>已购买</span>}
                               </div>
                               <div className={styles.mallName}>{offer.label}</div>
                               <div className={styles.mallDesc}>{offer.desc}</div>
-                              <div className={styles.mallPrices}>
-                                {offer.gold != null ? (
+                              {bought ? (
+                                <div className={styles.mallBought}>已购买 · 本货架限购一次</div>
+                              ) : (
+                                <div className={styles.mallPrices}>
+                                  {offer.gold != null ? (
+                                    <button
+                                      type="button"
+                                      className={`${styles.mallBuy} ${styles.mallBuyGold} ${goldShort ? styles.mallBuyShort : ""}`}
+                                      onClick={(e) => { e.stopPropagation(); selectOffer(i); void buyMallOffer(offer.id, "gold"); }}
+                                    >
+                                      <Money kind="gold" amount={offer.gold} /><small>J</small>
+                                    </button>
+                                  ) : (
+                                    <span className={styles.mallNoGold}>高于城镇等级 · 仅券购</span>
+                                  )}
                                   <button
                                     type="button"
-                                    className={`${styles.mallBuy} ${styles.mallBuyGold} ${goldShort ? styles.mallBuyShort : ""}`}
-                                    onClick={(e) => { e.stopPropagation(); selectOffer(i); void buyMallOffer(offer.id, "gold"); }}
+                                    className={`${styles.mallBuy} ${styles.mallBuyCoupon} ${couponShort ? styles.mallBuyShort : ""}`}
+                                    onClick={(e) => { e.stopPropagation(); selectOffer(i); void buyMallOffer(offer.id, "coupon"); }}
                                   >
-                                    <Money kind="gold" amount={offer.gold} /><small>J</small>
+                                    <Money kind="coupon" amount={offer.tickets} /><small>L</small>
                                   </button>
-                                ) : (
-                                  <span className={styles.mallNoGold}>高于城镇等级 · 仅券购</span>
-                                )}
-                                <button
-                                  type="button"
-                                  className={`${styles.mallBuy} ${styles.mallBuyCoupon} ${couponShort ? styles.mallBuyShort : ""}`}
-                                  onClick={(e) => { e.stopPropagation(); selectOffer(i); void buyMallOffer(offer.id, "coupon"); }}
-                                >
-                                  <Money kind="coupon" amount={offer.tickets} /><small>L</small>
-                                </button>
-                              </div>
+                                </div>
+                              )}
                             </div>
                           );
                         })}
                       </div>
                     )}
                     {panel.note && <div className={styles.mallNote}>提示：<b>{panel.note}</b></div>}
-                    <p className={styles.partyHint}>Q/E 切换分区　W/S/A/D 选商品　J 金购买　L 券购买　R 刷新货架　K 返回</p>
+                    <p className={styles.partyHint}>每件商品每货架限购一次，刷新货架后重置　Q/E 切换分区　W/S/A/D 选商品　J 金购买　L 券购买　R 刷新货架　K 返回</p>
                   </div>
                 );
               })()}

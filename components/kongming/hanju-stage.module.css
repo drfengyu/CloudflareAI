@@ -206,6 +206,7 @@
 .marchFace img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .marchFlag { position: absolute; top: -12px; left: 50%; transform: translateX(-50%); width: 0; height: 0; border-left: 7px solid transparent; border-right: 7px solid transparent; border-top: 11px solid var(--fc, #888); filter: drop-shadow(0 1px 1px #000); }
 .marchName { margin-top: 1px; font-size: 10.5px; line-height: 1.1; padding: 0 0.34em; border-radius: 3px; background: rgba(4, 8, 8, 0.86); border: 1px solid var(--fc, #666); color: #f6efd9; white-space: nowrap; }
+.marchLv { font-style: normal; font-size: 0.88em; color: #ffe08a; letter-spacing: 0.02em; }
 .marchHp { width: 40px; height: 4px; margin-top: 1px; border-radius: 999px; background: rgba(0, 0, 0, 0.75); overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.16); }
 .marchHp i { display: block; height: 100%; background: #5fe0c8; }
 .march[data-mine="0"] .marchHp i { background: #ff8b6b; }
@@ -318,6 +319,26 @@
   background: rgba(28, 36, 34, 0.9); color: #f2e8cf;
 }
 .hintBar em { font-style: normal; color: #8eead6; }
+
+/* 最近一次战斗结算战报（城收入 / 经验 / 升级 / 下野降级） */
+.rewardBanner {
+  position: absolute; left: 50%; top: 0.55em; transform: translateX(-50%);
+  z-index: 12; max-width: min(74%, 720px);
+  display: flex; flex-direction: column; align-items: center; gap: 0.12em;
+  padding: 0.34em 0.9em 0.4em;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 210, 120, 0.62);
+  background: linear-gradient(180deg, rgba(26, 34, 26, 0.95), rgba(8, 14, 12, 0.94));
+  box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.55);
+  font-size: clamp(10px, 0.95cqw, 12.5px);
+  line-height: 1.35;
+  color: #f3ead2;
+  text-align: center;
+  pointer-events: none;
+}
+.rewardBanner b { color: #ffe08a; font-size: 1.08em; letter-spacing: 0.05em; }
+.rewardBanner span { color: #d9d0b8; }
+.rewardBanner em { font-style: normal; color: #ffd166; font-weight: 600; }
 
 .toastMsg {
   position: absolute; left: 50%; bottom: 14%;
@@ -439,22 +460,31 @@
 .battleBg {
   position: absolute; inset: 0;
   background:
-    radial-gradient(62% 50% at 50% 36%, rgba(84, 128, 110, 0.34), transparent 72%),
-    radial-gradient(90% 46% at 50% 62%, rgba(120, 92, 52, 0.2), transparent 70%),
-    linear-gradient(180deg, #0a1418 0%, #0d1a18 44%, #17261f 56%, #0c1411 100%);
+    radial-gradient(62% 40% at 50% 34%, rgba(112, 158, 128, 0.42), transparent 72%),
+    radial-gradient(90% 46% at 50% 58%, rgba(120, 92, 52, 0.24), transparent 70%),
+    linear-gradient(180deg, #0a1418 0%, #10201c 44%, #1b2a20 52%, #0c1411 100%);
   pointer-events: none;
+}
+/* 原版城战/野战地形条带：地平线处横向平铺，像素化放大（328×24 → 高度约 120px） */
+.battleTerrain {
+  position: absolute; left: 0; right: 0; top: 49%;
+  height: clamp(84px, 19%, 132px);
+  background-repeat: repeat-x;
+  background-position: center top;
+  background-size: auto 100%;
+  image-rendering: pixelated;
+  opacity: 0.94;
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.55));
 }
 .battleBg::before {
   content: "";
-  position: absolute; left: 0; right: 0; top: 56%; height: 1px;
+  position: absolute; left: 0; right: 0; top: 49%; height: 1px;
   background: linear-gradient(90deg, transparent, rgba(214, 184, 112, 0.42), transparent);
 }
 .battleBg::after {
   content: "";
-  position: absolute; left: 0; right: 0; top: 56%; bottom: 0;
-  background:
-    repeating-linear-gradient(90deg, rgba(214, 184, 112, 0.05) 0 1px, transparent 1px 64px),
-    linear-gradient(180deg, rgba(0, 0, 0, 0.0), rgba(0, 0, 0, 0.38));
+  position: absolute; left: 0; right: 0; top: 49%; bottom: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.46) 100%);
   pointer-events: none;
 }
 .battleHead {
@@ -473,35 +503,36 @@
 .battleSide.sideFoe .battleSideTag { text-align: right; }
 .battleUnit {
   position: relative;
-  display: flex; align-items: center; gap: 0.45em;
-  width: 100%; max-width: 330px;
-  padding: 0.24em 0.45em;
+  display: flex; flex-direction: column; align-items: center; gap: 0.12em;
+  width: 100%; max-width: 240px;
+  padding: 0.16em 0.4em 0.2em;
   border-radius: 6px;
-  border: 1px solid rgba(190, 161, 101, 0.32);
+  border: 1px solid rgba(190, 161, 101, 0.36);
   background: rgba(10, 18, 17, 0.82);
   transition: border-color 0.15s, opacity 0.3s, transform 0.18s;
 }
-.sideFoe .battleUnit { flex-direction: row-reverse; }
-.battleUnit.unitGeneral { border-color: rgba(255, 214, 130, 0.62); background: linear-gradient(180deg, rgba(34, 40, 28, 0.9), rgba(10, 16, 14, 0.88)); }
-.battleUnit.unitSoldier { max-width: 240px; opacity: 0.94; }
+.sideFoe .battleUnit { flex-direction: column; align-items: center; }
+.battleUnit.unitGeneral { border-color: rgba(255, 214, 130, 0.66); background: linear-gradient(180deg, rgba(34, 40, 28, 0.9), rgba(10, 16, 14, 0.88)); }
+.battleUnit.unitSoldier { max-width: 205px; opacity: 0.94; }
 .battleUnit.unitDead { opacity: 0.55; }
 .battleUnit.unitActor { transform: translateX(14px); border-color: #ffe08a; box-shadow: 0 0 0.9em rgba(255, 214, 120, 0.45); }
 .sideFoe .battleUnit.unitActor { transform: translateX(-14px); }
 .battleUnit.unitHit { animation: unitHit 0.34s ease-out; border-color: #ff8e70; }
 @keyframes unitHit { 0% { transform: translateX(0); background: rgba(140, 40, 30, 0.85); } 30% { transform: translateX(-7px); } 60% { transform: translateX(6px); } 100% { transform: translateX(0); } }
-.unitFace { width: clamp(30px, 3.2cqw, 44px); height: clamp(30px, 3.2cqw, 44px); border-radius: 5px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.24); flex: 0 0 auto; background: radial-gradient(circle at 50% 62%, #2b3933 0%, #101817 80%); display: grid; place-items: center; }
+.unitFace { width: clamp(34px, 3.4cqw, 48px); height: clamp(34px, 3.4cqw, 48px); border-radius: 5px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.24); flex: 0 0 auto; background: radial-gradient(circle at 50% 62%, #2b3933 0%, #101817 80%); display: grid; place-items: center; }
 .unitFace img { width: 100%; height: 100%; object-fit: cover; display: block; }
 /* 原版战斗 Sprite（32×32 战斗帧 / 64×64 阵亡帧），着色后像素放大，敌侧镜像 */
 .unitFace .unitSpriteImg { width: 100%; height: 100%; object-fit: contain; display: block; image-rendering: pixelated; pointer-events: none; transform-origin: center; }
 .unitFace .unitSpriteFlip { transform: scaleX(-1); }
-.unitFace.unitFaceSoldier { background: radial-gradient(circle at 50% 62%, #33413c 0%, #16201d 82%); color: #ffe9b4; font-size: clamp(12px, 1.2cqw, 16px); }
+.unitFace.unitFaceSoldier { width: clamp(24px, 2.4cqw, 34px); height: clamp(24px, 2.4cqw, 34px); background: radial-gradient(circle at 50% 62%, #33413c 0%, #16201d 82%); color: #ffe9b4; font-size: clamp(12px, 1.2cqw, 16px); }
 /* 攻击帧：出手时切原版攻击序列，并加暖色辉光强调 */
 .unitFace[data-sprite="attack"] { border-color: #ffe08a; background: radial-gradient(circle at 50% 62%, #5a4222 0%, #1c1610 82%); box-shadow: 0 0 0.7em rgba(255, 218, 120, 0.55); }
-.unitInfo { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.1em; }
-.sideFoe .unitInfo { align-items: flex-end; }
-.unitName { display: flex; align-items: baseline; gap: 0.35em; font-size: clamp(11px, 1.02cqw, 13.5px); color: #fff2d2; white-space: nowrap; }
+.unitInfo { width: 100%; flex: 0 0 auto; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 0.05em; }
+.sideFoe .unitInfo { align-items: center; }
+.unitName { display: flex; align-items: baseline; justify-content: center; gap: 0.3em; font-size: clamp(10.5px, 0.98cqw, 13px); color: #fff2d2; white-space: nowrap; }
 .unitName b { font-weight: 600; }
 .unitName span { font-size: 0.86em; color: #bdb49a; font-variant-numeric: tabular-nums; }
+.unitLv { font-style: normal; font-size: 0.84em; font-weight: 700; letter-spacing: 0.02em; color: #ffe08a; padding: 0 0.28em; border: 1px solid rgba(255, 214, 120, 0.5); border-radius: 3px; background: rgba(40, 32, 12, 0.72); }
 .unitBar { width: 100%; height: 6px; border-radius: 999px; background: rgba(0, 0, 0, 0.65); overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.12); }
 .unitBar i { display: block; height: 100%; background: linear-gradient(90deg, #2f9c8a, #9ff3df); transition: width 0.25s ease-out; }
 .sideFoe .unitBar i { background: linear-gradient(90deg, #ff9a7a, #e2563c); }
@@ -550,6 +581,7 @@
 .bCmd.bCmdWise { border-color: rgba(190, 150, 255, 0.72); background: linear-gradient(180deg, rgba(64, 44, 104, 0.95), rgba(22, 14, 40, 0.96)); color: #f0e4ff; }
 .bCmd.bCmdWise small { color: #cdb6ff; }
 .bCmd:disabled { opacity: 0.45; cursor: not-allowed; }
+.bCmd.bCmdLock { opacity: 0.52; border-style: dashed; border-color: rgba(190, 161, 101, 0.42); cursor: not-allowed; }
 .bCmd.bCmdSkill { border-color: rgba(255, 190, 110, 0.68); background: linear-gradient(180deg, rgba(74, 46, 24, 0.95), rgba(28, 16, 8, 0.96)); color: #ffe9cf; }
 .bCmd.bCmdSkill small { color: #f0c091; }
 .bCmd.bCmdForm { border-color: rgba(120, 200, 255, 0.62); background: linear-gradient(180deg, rgba(24, 54, 78, 0.95), rgba(8, 20, 30, 0.96)); color: #dff1ff; }
@@ -759,6 +791,7 @@
 .domGenInfo { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.06em; }
 .domGenName { display: flex; align-items: baseline; gap: 0.35em; font-size: 0.98em; color: #fff2d2; white-space: nowrap; }
 .domGenName small { color: #9a9582; font-size: 0.84em; }
+.domGenLv { font-style: normal; color: #ffe08a; font-size: 0.88em; padding: 0 0.26em; border: 1px solid rgba(255, 214, 120, 0.42); border-radius: 3px; background: rgba(40, 32, 12, 0.62); }
 .domGenMeta { display: flex; align-items: center; gap: 0.3em; font-size: 0.84em; color: #bdb49a; white-space: nowrap; }
 .domMarching { font-size: 0.88em; color: #ffd166; }
 .domEmpty { font-size: 0.9em; color: #8a8778; padding: 0.15em 0; }
@@ -835,15 +868,19 @@
   .domOps .mBtn { padding: 0.32em 0.7em; font-size: 0.98em; }
   .domGenMeta { font-size: 0.82em; flex-wrap: wrap; }
 
+  .rewardBanner { top: 3.5em; max-width: 94%; font-size: 10px; padding: 0.28em 0.55em 0.32em; }
+
   .battleHead h3 { font-size: 13px; }
   .battleHead .roundTag { font-size: 10px; }
   .battleArena { padding: 0.45em 0.45em 0.15em; gap: 0.3em; }
-  .battleSide { width: 49%; gap: 0.26em; }
+  .battleSide { width: 49%; gap: 0.2em; }
   .battleSideTag { font-size: 10px; }
-  .battleUnit { padding: 0.2em 0.3em; gap: 0.3em; }
+  .battleUnit { padding: 0.16em 0.24em 0.18em; gap: 0.1em; }
   .battleUnit.unitSoldier { max-width: none; }
-  .unitFace { width: 30px; height: 30px; }
-  .unitName { font-size: 11px; gap: 0.2em; }
+  .unitFace { width: 32px; height: 32px; }
+  .unitFace.unitFaceSoldier { width: 23px; height: 23px; }
+  .unitName { font-size: 10.5px; gap: 0.2em; }
+  .unitLv { font-size: 0.8em; padding: 0 0.2em; }
   .unitBar { height: 5px; }
   .battleLog { margin: 0.15em 0.45em 0.25em; font-size: 11px; min-height: 2.7em; padding: 0.25em 0.5em; }
   .battleMenu { padding: 0.1em 0.45em 0.45em; gap: 0.35em; }

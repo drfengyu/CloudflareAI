@@ -1134,6 +1134,12 @@ export async function updateKongmingSettings(formData: {
   enabled: boolean;
   startAt: string;
   endAt: string;
+  /** 游戏内限时活动（千层塔 / 黄巾起义 / 半熟英雄）各自的开停与起止时间。 */
+  gameActivities?: {
+    tower: { enabled: boolean; startAt: string; endAt: string };
+    yellowTurban: { enabled: boolean; startAt: string; endAt: string };
+    hanju: { enabled: boolean; startAt: string; endAt: string };
+  };
   /** 1 张孔明券兑换所需的 cr。 */
   couponUnitCredits: number;
   /** 1 张孔明券可换多少游戏内金（第三档基准）。 */
@@ -1166,10 +1172,27 @@ export async function updateKongmingSettings(formData: {
     if (endMs <= startMs) throw new Error("结束时间必须晚于开始时间");
   }
 
+  if (formData.gameActivities) {
+    const labels: Record<string, string> = { tower: "千层塔", yellowTurban: "黄巾起义", hanju: "半熟英雄" };
+    for (const key of ["tower", "yellowTurban", "hanju"] as const) {
+      const item = formData.gameActivities[key];
+      if (!item) continue;
+      if (!item.enabled) continue;
+      const gStart = item.startAt.trim();
+      const gEnd = item.endAt.trim();
+      const gStartMs = parseCnWallClock(gStart);
+      const gEndMs = parseCnWallClock(gEnd);
+      if (gStartMs === null) throw new Error(`「${labels[key]}」开始时间格式应为 YYYY-MM-DD HH:mm（北京时间）`);
+      if (gEndMs === null) throw new Error(`「${labels[key]}」结束时间格式应为 YYYY-MM-DD HH:mm（北京时间）`);
+      if (gEndMs <= gStartMs) throw new Error(`「${labels[key]}」结束时间必须晚于开始时间`);
+    }
+  }
+
   const config = sanitizeKongmingActivityConfig({
     enabled: formData.enabled === true,
     startAt,
     endAt,
+    gameActivities: formData.gameActivities,
     couponUnitCredits: requireNumber(formData.couponUnitCredits, "孔明券单价", 0.01, 1_000_000),
     goldPerCoupon: Math.trunc(requireNumber(formData.goldPerCoupon, "每张券兑换金", 1, 1_000_000)),
     maxCouponsPerExchange: Math.trunc(

@@ -1,3 +1,17 @@
+## [0.108.78] - 2026-12-27
+
+### 限时活动开关/时间后台可设、商城每货架限购、召唤移入活动区；半熟英雄 Lv1–12、城战地形、野外遭遇与结算，黄巾起义奖励下调
+
+- **后台限时活动开关与起止时间**：`lib/kongming/activity-config.ts` 新增 `KongmingGameActivityId = "tower" | "yellowTurban" | "hanju"`、`KongmingGameActivitySchedule { enabled, startAt, endAt }`、`KONGMING_GAME_ACTIVITY_META`、`DEFAULT_KONGMING_GAME_ACTIVITIES`（默认全开，北京时间 `2026-12-15 00:00`～`2027-01-31 23:59`）、`sanitizeKongmingGameActivities`、`kongmingGameActivityWindow`（disabled / pending / active / ended）与 `kongmingGameActivityClosedText`。管理端设置页 `kongming-form.tsx` 为三活动各加开关与 `datetime-local` 起止时间，`updateKongmingSettings` 校验格式与「结束晚于开始」，`kongming/page.tsx` 把配置传入游戏。`kongming-game.tsx` 的千层塔 / 黄巾起义 / 半熟英雄入口按活动窗口计算期号与状态，非 active 时 toast「活动未开启 / 尚未开始 / 已结束」并禁止进入；半熟场景只在 active 且期号匹配时渲染；面板显示关闭状态并禁用开始按钮。
+- **商城每货架每件商品限购一次**：`SaveData.mallBought: string[]` 按北京自然日记已购商品；金购 / 券购成功后写入该货架已购列表并显示「已购买」角标、「已购买 · 本货架限购一次」与隐藏购买按钮；`buyMallOffer` 增加并发锁防连点重复扣款，重复购买提示已购买；免费 / 用券刷新货架都清空 `mallBought` 重置限购。跨日或刷新后恢复可购。
+- **召唤入口移到游戏活动区**：探索顶栏 `.fieldHudActivities` 在「半熟英雄」后新增 `.fieldSummonBtn`「召唤」按钮（点击打开常驻武将召唤面板）；底部功能栏 `fieldNavItems` / 军帐 `hubNavItems` 移除 summon，保留商城 / 部将 / 背包 / 阵形 / 谋略 / 存档。
+- **半熟英雄武将 Lv1–12 与经验体系**：`lib/kongming/hanju.ts` 新增 `HANJU_LEVEL_MAX=12`、`HANJU_LEVEL_EXP=100`、`HANJU_VICTORY_EXP_FIELD=10`、`HANJU_VICTORY_EXP_CITY=15`，每级成长兵力 +8% / 攻 +6% / 防 +6%；`HanjuGeneral` 增 `level/exp`，旧档读入补齐；`hanjuGainGeneralExp` 每 100 exp 升 1 级、封顶 Lv12 exp 归 0；`hanjuDemoteGeneral` 战败下野降 1 级并清空 exp（内政主动解雇不降级）；野战胜利 +10 exp、城战每场胜 +15 exp；全城守军战败下野均降级。智将计谋按等级解锁（炼火 1 / 赤心 2 / 水途 3 / 落木 4 / 嘲骂 5），阵形按等级解锁（散开 1、鹤翼 1、冲方 2、白马 4、鱼鳞 5、锋箭 6、一字 8、背水 10、静寂 11、八卦 12）；主将与杂兵战斗等级随主将。
+- **半熟 UI 与战斗表现**：顶栏标「武将 Lv1–12」；战斗层按原版 328×24 地形条带横向平铺——城战 `/game-assets/kongming/hanju/terrain/city.png`、野战 `forest.png`；战斗单位改纵向列卡，武将立绘 / 头像在血条上方、名字前显「LV n」徽标，双方副标题标「主将 Lv n」；计谋 / 阵形子菜单按等级显示锁定与「需武将 LvX 解锁」；主菜单提示智将等级解锁与杂兵 LV；战后舆图顶部新增战报横幅（城收入、主将经验、升级 / 降级 / 下野名单）；城池面板、小地图悬浮、内政每城防块均显示当前剩余半熟币；武将铭牌与城池面板显示 Lv / 经验 / 兵 hp/max/hp。
+- **半熟规则：野外遭遇、城收入结算与地图迭代**：不同敌方势力行军中在野外相遇自动 `hanjuAutoBattle` 结算，败者降级下野并写军情，不弹玩家战斗；攻城破城与守城胜利把该城月收入结算进半熟币；战败下野保留降级处理；本段继续沿用此前城战按 min(城防, 城内待命守将) 场次、10px/s 行军、三选一背面洗牌等规则。`components/kongming/hanju-stage.tsx` 新增战报 / 等级展示 / 地形条带，`hanju-stage.module.css` 调整战斗布局并补移动端适配。
+- **黄巾起义奖励下调与不设首通限制**：`content.json` battles 9101–9104 改金 / 经验 200/25、325/45、450/65、900/120，通关金 `YELLOW_TURBAN_CLEAR_MONEY=350`（原 700）物品不变；已通关再进入时清空 90001–90005 旗标重置四幕，可重复挑战领奖；面板文案同步「不设首通限制（每次通关均可领取）」。
+- **半熟不设首通限制与续玩**：新开局不继承 `rewardClaimed`，每次通关九城均可领金 350 + 物品；中途返回大地图或刷新页面（探索实时快照）后再次进入半熟英雄仍续玩原期对局（月份 / 城池 / 半熟币 / 武将等级经验 / 军情保留）。
+- **实测**：`npx tsx km_v10878_hanjuunit.ts` 与 `km_v10878_activityunit.ts` 全过（Lv/EXP、解锁、降级、野外遭遇、城收入、活动开关与时间窗口）；`npx tsc --noEmit`、`npm run build` 通过；本地 3008 Playwright 实机：`km_v10878_hanju.mjs` 桌面 1366×800 + 移动 390×844 全过（城战地形条带 `/game-assets/kongming/hanju/terrain/city.png` 平铺、10 单位立绘在血条上方且显 LV、Lv1 智将锁定 4 计与 9 阵、战后升级 / 南阳城收入 +75 / 战报横幅 / 各城防显示半熟币 / 移动端无溢出无报错）；`km_v10878_game.mjs` 全过（游戏活动区含召唤、底部栏不含召唤、点召唤开名将集结面板、商城购买后显示已购买且按钮消失、刷新货架后限购重置且可再次购买）；`km_v10878_yt.mjs` 全过（四幕奖励下调、已通关面板金+350、点「再次进入颍川黄巾寨（重置四幕）」清空 90001–90005 并切入 level 900、开场剧情后触发第一幕战斗）；`km_v10878_resume.mjs` 全过（第3月/币777/主将Lv4经验40 离开再进续玩，刷新页面后探索快照仍在并可续玩）；`km_v10878_activityunit.ts` 全过（默认全开、开关/起止时间校验、disabled/pending/active/ended 窗口与文案）。全程无 pageerror / console.error。
+
 ## [0.108.77] - 2026-12-27
 
 ### 调整「半熟英雄」：城战场次按 min(城防,守将)、1 级城一战定城、行军 10px/s 与四向朝向修正、三选一背面洗牌盲抽、智将 5 级内计谋与阵形

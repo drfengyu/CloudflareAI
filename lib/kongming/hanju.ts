@@ -69,8 +69,19 @@ export const HANJU_WANDER_JOIN_CHANCE = 0.5;
 /** 每将每月俸禄：8 + (武 + 智 + 速) / 90（约 14–19 半熟币）。 */
 export const HANJU_SALARY_BASE = 8;
 
-/** 通关奖励（本期首次占满全部城池发放一次，同黄巾起义口径）。 */
-export const HANJU_CLEAR_MONEY = 700;
+/** 通关奖励：占满全部九城发放（不设首通限制，每次一统均可领取；金币由 700 下调为 350）。 */
+export const HANJU_CLEAR_MONEY = 350;
+/** 武将等级体系：所有武将开局 Lv1，每级 100 exp，最高 Lv12；升级提升兵力、攻击、防御。 */
+export const HANJU_LEVEL_MAX = 12;
+export const HANJU_LEVEL_EXP = 100;
+/** 每场胜利给参战主将的半熟经验（下调后的口径；野战较少、城战较多）。 */
+export const HANJU_VICTORY_EXP_FIELD = 10;
+export const HANJU_VICTORY_EXP_CITY = 15;
+/** 每升 1 级成长：兵力 +8% 基础、攻击 +6%、防御 +6%（按基础值线性叠加，Lv12 约 +88% / +66% / +66%）。 */
+export const HANJU_LEVEL_HP_GROWTH = 0.08;
+export const HANJU_LEVEL_ATK_GROWTH = 0.06;
+export const HANJU_LEVEL_DEF_GROWTH = 0.06;
+
 export const HANJU_CLEAR_ITEMS: { name: string; count: number }[] = [
   { name: "金仙丹", count: 1 },
   { name: "招魂丹", count: 2 },
@@ -412,6 +423,10 @@ export interface HanjuGeneral {
   /** 每月俸禄（半熟币）。 */
   salary: number;
   status: "idle" | "march" | "wander";
+  /** 武将等级：开局 1，最高 12；升级提升兵力攻防，战败下野降 1 级。 */
+  level: number;
+  /** 当前等级内已积累的半熟经验（满 100 升 1 级）。 */
+  exp: number;
   /** 最近一次战败 / 解雇的月份（月末庆典战败武将概率加入其他城）。 */
   defeatedMonth?: number;
   /** 战败 / 被解雇前效力的势力（「加入其他城」要避开原势力）。 */
@@ -465,6 +480,8 @@ export const HANJU_WISE_SKILLS = ["炼火计", "赤心计", "水途计", "落木
 
 export interface HanjuSkillDef {
   name: string;
+  /** 智将武将等级达到该等级才可使用本计谋。 */
+  level: number;
   cost: number;
   kind: "attack" | "heal" | "debuff";
   coef: number;
@@ -473,16 +490,18 @@ export interface HanjuSkillDef {
 }
 
 export const HANJU_WISE_SKILL_DEFS: Record<string, HanjuSkillDef> = {
-  炼火计: { name: "炼火计", cost: 2, kind: "attack", coef: 100, property: "火", desc: "火攻敌全体（谋略点 2）" },
-  赤心计: { name: "赤心计", cost: 3, kind: "heal", coef: 200, property: "回复", desc: "回复我方全体兵力（谋略点 3）" },
-  水途计: { name: "水途计", cost: 3, kind: "attack", coef: 100, property: "水", desc: "水攻敌全体（谋略点 3）" },
-  落木计: { name: "落木计", cost: 2, kind: "attack", coef: 120, property: "木", desc: "木攻敌全体（谋略点 2）" },
-  嘲骂计: { name: "嘲骂计", cost: 4, kind: "debuff", coef: 0, property: "挑衅", desc: "挑衅敌主将，使其攻击与防御下降两成（每场一次，谋略点 4）" },
+  炼火计: { name: "炼火计", level: 1, cost: 2, kind: "attack", coef: 100, property: "火", desc: "火攻敌全体（谋略点 2）" },
+  赤心计: { name: "赤心计", level: 2, cost: 3, kind: "heal", coef: 200, property: "回复", desc: "回复我方全体兵力（谋略点 3）" },
+  水途计: { name: "水途计", level: 3, cost: 3, kind: "attack", coef: 100, property: "水", desc: "水攻敌全体（谋略点 3）" },
+  落木计: { name: "落木计", level: 4, cost: 2, kind: "attack", coef: 120, property: "木", desc: "木攻敌全体（谋略点 2）" },
+  嘲骂计: { name: "嘲骂计", level: 5, cost: 4, kind: "debuff", coef: 0, property: "挑衅", desc: "挑衅敌主将，使其攻击与防御下降两成（每场一次，谋略点 4）" },
 };
 
 /** 原版阵形加成：按 5 个站位给「攻击倍率 / 受到伤害倍率」；站位 0 = 主将（取其最擅攻击的站位），1–4 = 杂兵。 */
 export interface HanjuFormationDef {
   name: string;
+  /** 智将武将等级达到该等级才可使用本阵形（散开阵 Lv1 恒定可用）。 */
+  level: number;
   cost: number;
   attack: number[];
   getHurt: number[];
@@ -490,17 +509,25 @@ export interface HanjuFormationDef {
 }
 
 export const HANJU_FORMATIONS: HanjuFormationDef[] = [
-  { name: "散开阵", cost: 0, attack: [1, 1, 1, 1, 1], getHurt: [1, 1, 1, 1, 1], note: "基础阵形，无消耗" },
-  { name: "鹤翼阵", cost: 8, attack: [1.5, 1.2, 1.2, 1.2, 1.2], getHurt: [1.3, 1.1, 1.1, 1.1, 1.1], note: "主将攻击 ×1.5，全员攻升受伤害也稍增" },
-  { name: "冲方阵", cost: 12, attack: [1.6, 1.6, 1.2, 1.6, 1.6], getHurt: [0.8, 0.8, 0.6, 0.8, 0.8], note: "主将攻击 ×1.6、减伤，杂兵亦受强化" },
-  { name: "白马阵", cost: 8, attack: [1, 1, 1, 1, 1], getHurt: [1, 1, 1, 1, 1], note: "轻骑游阵（本作维持攻防基准）" },
-  { name: "鱼鳞阵", cost: 8, attack: [1.5, 1.5, 1.5, 0.1, 0.1], getHurt: [0.6, 0.6, 0.6, 0.5, 0.5], note: "主将与前列攻击 ×1.5，后列杂兵攻击极低但耐打" },
-  { name: "锋箭阵", cost: 16, attack: [1.8, 0.05, 0.5, 0.5, 0.05], getHurt: [1, 0.1, 0.7, 0.7, 0.1], note: "主将攻击 ×1.8，两侧杂兵殿后" },
-  { name: "一字阵", cost: 16, attack: [1.5, 1.5, 1.5, 1.5, 1.5], getHurt: [1.4, 1.4, 1.4, 1.4, 1.4], note: "全员攻击 ×1.5，但受到伤害 ×1.4" },
-  { name: "背水阵", cost: 24, attack: [2, 2, 2, 2, 2], getHurt: [1.8, 1.8, 1.8, 1.8, 1.8], note: "全员攻击 ×2，受到伤害 ×1.8" },
-  { name: "静寂阵", cost: 32, attack: [1, 1, 1, 1, 1], getHurt: [0.5, 0.5, 0.5, 0.5, 0.5], note: "全员受到伤害减半" },
-  { name: "八卦阵", cost: 45, attack: [1, 1, 1, 1, 1], getHurt: [0.8, 0.8, 0.8, 0.8, 0.8], note: "全员受到伤害 ×0.8" },
+  { name: "散开阵", level: 1, cost: 0, attack: [1, 1, 1, 1, 1], getHurt: [1, 1, 1, 1, 1], note: "基础阵形，无消耗" },
+  { name: "鹤翼阵", level: 1, cost: 8, attack: [1.5, 1.2, 1.2, 1.2, 1.2], getHurt: [1.3, 1.1, 1.1, 1.1, 1.1], note: "主将攻击 ×1.5，全员攻升受伤害也稍增" },
+  { name: "冲方阵", level: 2, cost: 12, attack: [1.6, 1.6, 1.2, 1.6, 1.6], getHurt: [0.8, 0.8, 0.6, 0.8, 0.8], note: "主将攻击 ×1.6、减伤，杂兵亦受强化" },
+  { name: "白马阵", level: 4, cost: 8, attack: [1, 1, 1, 1, 1], getHurt: [1, 1, 1, 1, 1], note: "轻骑游阵（本作维持攻防基准）" },
+  { name: "鱼鳞阵", level: 5, cost: 8, attack: [1.5, 1.5, 1.5, 0.1, 0.1], getHurt: [0.6, 0.6, 0.6, 0.5, 0.5], note: "主将与前列攻击 ×1.5，后列杂兵攻击极低但耐打" },
+  { name: "锋箭阵", level: 6, cost: 16, attack: [1.8, 0.05, 0.5, 0.5, 0.05], getHurt: [1, 0.1, 0.7, 0.7, 0.1], note: "主将攻击 ×1.8，两侧杂兵殿后" },
+  { name: "一字阵", level: 8, cost: 16, attack: [1.5, 1.5, 1.5, 1.5, 1.5], getHurt: [1.4, 1.4, 1.4, 1.4, 1.4], note: "全员攻击 ×1.5，但受到伤害 ×1.4" },
+  { name: "背水阵", level: 10, cost: 24, attack: [2, 2, 2, 2, 2], getHurt: [1.8, 1.8, 1.8, 1.8, 1.8], note: "全员攻击 ×2，受到伤害 ×1.8" },
+  { name: "静寂阵", level: 11, cost: 32, attack: [1, 1, 1, 1, 1], getHurt: [0.5, 0.5, 0.5, 0.5, 0.5], note: "全员受到伤害减半" },
+  { name: "八卦阵", level: 12, cost: 45, attack: [1, 1, 1, 1, 1], getHurt: [0.8, 0.8, 0.8, 0.8, 0.8], note: "全员受到伤害 ×0.8" },
 ];
+
+export function hanjuWiseSkillUnlockLevel(name: string): number {
+  return HANJU_WISE_SKILL_DEFS[name]?.level ?? 1;
+}
+
+export function hanjuFormationUnlockLevel(name: string): number {
+  return hanjuFormationDef(name).level ?? 1;
+}
 
 export function hanjuFormationDef(name: string | null | undefined): HanjuFormationDef {
   return HANJU_FORMATIONS.find((f) => f.name === name) ?? HANJU_FORMATIONS[0];
@@ -520,6 +547,8 @@ export function hanjuWiseMaxMp(ler: number): number {
 
 export interface HanjuWiseState {
   wise: boolean;
+  /** 智将等级（对应计谋 / 阵形解锁；缺省按 1 级）。 */
+  level?: number;
   mp: number;
   maxMp: number;
   /** 主将智力（计谋伤害 / 回复按它折算）。 */
@@ -532,11 +561,13 @@ export interface HanjuWiseState {
 }
 
 /** 构造一方智将战斗状态（非智将无计谋、无谋略点，只能维持散开阵）。 */
-export function hanjuMakeWise(g: { str?: number; ler?: number }): HanjuWiseState {
+export function hanjuMakeWise(g: { str?: number; ler?: number; level?: number }): HanjuWiseState {
   const wise = hanjuIsWise(g);
+  const level = clampNum(Math.round(Number(g.level) || 1), 1, HANJU_LEVEL_MAX);
   const maxMp = wise ? hanjuWiseMaxMp(Number(g.ler) || 0) : 0;
   return {
     wise,
+    level,
     mp: maxMp,
     maxMp,
     ler: Math.round(Number(g.ler) || 0),
@@ -547,14 +578,16 @@ export function hanjuMakeWise(g: { str?: number; ler?: number }): HanjuWiseState
   };
 }
 
-/** 读取某方智将状态；旧存档中缺失时按非智将兜底。 */
+/** 读取某方智将状态；旧存档中缺失时按非智将兜底，等级从该方主将单位兜底。 */
 export function hanjuBattleWise(battle: HanjuBattleState, side: HanjuBattleSide): HanjuWiseState {
   const saved = side === "att" ? battle.attWise : battle.defWise;
+  const unitLevel = Math.max(1, Math.min(HANJU_LEVEL_MAX, Math.round(Number(battle.units.find((u) => u.side === side && u.kind === "general")?.level) || 1)));
   if (saved && typeof saved === "object") {
     const formations = Array.isArray(saved.formations) && saved.formations.length ? saved.formations : [HANJU_FORMATIONS[0].name];
     const formation = saved.formation && formations.includes(saved.formation) ? saved.formation : formations[0];
     return {
       ...saved,
+      level: Math.max(1, Math.min(HANJU_LEVEL_MAX, Math.round(Number(saved.level) || unitLevel))),
       skills: Array.isArray(saved.skills) ? saved.skills : [],
       formations,
       formation,
@@ -564,7 +597,7 @@ export function hanjuBattleWise(battle: HanjuBattleState, side: HanjuBattleSide)
       taunted: Boolean(saved.taunted),
     };
   }
-  return { wise: false, mp: 0, maxMp: 0, ler: 100, skills: [], formations: [HANJU_FORMATIONS[0].name], formation: HANJU_FORMATIONS[0].name, taunted: false };
+  return { wise: false, level: unitLevel, mp: 0, maxMp: 0, ler: 100, skills: [], formations: [HANJU_FORMATIONS[0].name], formation: HANJU_FORMATIONS[0].name, taunted: false };
 }
 
 export interface HanjuBattleUnit {
@@ -577,6 +610,8 @@ export interface HanjuBattleUnit {
   atk: number;
   def: number;
   spd: number;
+  /** 小兵等级跟随主将（主将与杂兵均带等级，战斗 UI 显示 LV）。 */
+  level?: number;
 }
 
 export interface HanjuBattleEvent {
@@ -672,6 +707,18 @@ export interface HanjuDomestic {
   forced?: boolean;
 }
 
+export interface HanjuBattleReward {
+  battleId: string;
+  title: string;
+  /** 攻城 / 守城胜利结算的城收入（半熟币；野战为 0 或按战场未结算）。 */
+  cityIncome: number;
+  /** 野战 / 城战胜利经验（下调口径）。 */
+  exp: number;
+  levelUps: { name: string; from: number; to: number }[];
+  demotions: { name: string; from: number; to: number }[];
+  coinsTotal: number;
+}
+
 export interface HanjuState {
   v: 2;
   season: string;
@@ -701,6 +748,8 @@ export interface HanjuState {
   /** 可抽取的武将池（开局传入，随存档保存以便庆典三选一与新将入城）。 */
   pool: HanjuChar[];
   stat?: { won: number; lost: number; captured: number; months: number };
+  /** 最近一次玩家参战胜利的结算摘要（城收入 / 经验 / 升级 / 降级），用于地图战报横幅。 */
+  lastBattleReward?: HanjuBattleReward | null;
 }
 
 /* ------------------------------ 随机数 ------------------------------ */
@@ -760,18 +809,85 @@ export interface HanjuStatBlock {
   def: number;
 }
 
+/** 等级成长倍率：Lv1 为 1，每升 1 级兵力 +8%、攻击 +6%、防御 +6%（最高 Lv12）。 */
+export function hanjuLevelMuls(level: number): { hp: number; atk: number; def: number } {
+  const n = clampNum(Math.round(Number(level) || 1), 1, HANJU_LEVEL_MAX) - 1;
+  return {
+    hp: 1 + n * HANJU_LEVEL_HP_GROWTH,
+    atk: 1 + n * HANJU_LEVEL_ATK_GROWTH,
+    def: 1 + n * HANJU_LEVEL_DEF_GROWTH,
+  };
+}
+
 /**
- * 武将基础属性按常规剧情原版数值：武力 / 智力 / 速度直接用 30–255 原值（不再压缩）；
- * 兵力仍沿用半熟英雄旧口径（300 + 武 × 2.2），攻防按原值折算。
+ * 武将属性按常规剧情原版数值：武力 / 智力 / 速度直接用 30–255 原值（不再压缩）；
+ * 兵力基准仍沿用半熟英雄旧口径（300 + 武 × 2.2），攻防按原值折算，再按武将等级放大攻防兵力。
  */
-export function hanjuGeneralStats(c: HanjuChar): HanjuStatBlock {
+export function hanjuGeneralStats(c: { name?: string; str: number; ler: number; spd?: number; level?: number }): HanjuStatBlock {
   const str = Math.round(clampNum(Number(c.str) || 0, 20, 270));
   const ler = Math.round(clampNum(Number(c.ler) || 0, 20, 270));
   const spd = Math.round(clampNum(Number(c.spd) || 0, 10, 270));
-  const maxHp = Math.round(300 + str * 2.2);
-  const atk = Math.round(40 + str * 0.62);
-  const def = Math.round(24 + ler * 0.55);
+  const mul = hanjuLevelMuls(Number(c.level) || 1);
+  const maxHp = Math.round((300 + str * 2.2) * mul.hp);
+  const atk = Math.round((40 + str * 0.62) * mul.atk);
+  const def = Math.round((24 + ler * 0.55) * mul.def);
   return { str, ler, spd, hp: maxHp, atk, def };
+}
+
+/** 把武将等级设为 nextLevel 并同步重算兵力 / 攻击 / 防御（升级加兵量，降级压缩上限）。 */
+export function hanjuSetGeneralLevel(g: HanjuGeneral, nextLevel: number): void {
+  const oldLevel = clampNum(Math.round(Number(g.level) || 1), 1, HANJU_LEVEL_MAX);
+  const target = clampNum(Math.round(Number(nextLevel) || 1), 1, HANJU_LEVEL_MAX);
+  const oldMax = Math.max(1, Math.round(Number(g.maxHp) || 1));
+  const st = hanjuGeneralStats({ str: g.str, ler: g.ler, spd: g.spd, level: target });
+  g.level = target;
+  g.maxHp = st.hp;
+  g.atk = st.atk;
+  g.def = st.def;
+  if (target > oldLevel) {
+    // 升级：提升的上限直接补给当前兵力（满血收益）。
+    g.hp = Math.min(st.hp, Math.max(1, Math.round(Number(g.hp) || 1) + Math.max(0, st.hp - oldMax)));
+  } else if (target < oldLevel) {
+    g.hp = Math.min(st.hp, Math.max(1, Math.round(Number(g.hp) || 1)));
+  } else {
+    g.hp = Math.min(st.hp, Math.max(1, Math.round(Number(g.hp) || 1)));
+  }
+  g.exp = Math.max(0, Math.floor(Number(g.exp) || 0));
+  if (target >= HANJU_LEVEL_MAX) g.exp = 0;
+}
+
+/** 获得半熟经验并自动升级（每级 100 exp，最高 Lv12）；返回升级前后等级。 */
+export function hanjuGainGeneralExp(g: HanjuGeneral, amount: number): { from: number; to: number; exp: number } {
+  const from = clampNum(Math.round(Number(g.level) || 1), 1, HANJU_LEVEL_MAX);
+  g.level = from;
+  g.exp = Math.max(0, Math.floor(Number(g.exp) || 0));
+  if (from >= HANJU_LEVEL_MAX) {
+    g.level = HANJU_LEVEL_MAX;
+    g.exp = 0;
+    return { from, to: g.level, exp: 0 };
+  }
+  g.exp += Math.max(0, Math.floor(Number(amount) || 0));
+  while (g.level < HANJU_LEVEL_MAX && g.exp >= HANJU_LEVEL_EXP) {
+    g.exp -= HANJU_LEVEL_EXP;
+    hanjuSetGeneralLevel(g, g.level + 1);
+  }
+  if (g.level >= HANJU_LEVEL_MAX) g.exp = 0;
+  return { from, to: g.level, exp: g.exp };
+}
+
+/** 战败下野：等级降 1 级（最低 Lv1），并按新等级重算兵力攻防上限；返回降级前后等级。 */
+export function hanjuDemoteGeneral(g: HanjuGeneral): { from: number; to: number } {
+  const from = clampNum(Math.round(Number(g.level) || 1), 1, HANJU_LEVEL_MAX);
+  g.level = from;
+  if (from <= 1) {
+    g.level = 1;
+    g.exp = 0;
+    return { from: 1, to: 1 };
+  }
+  const target = from - 1;
+  g.exp = 0;
+  hanjuSetGeneralLevel(g, target);
+  return { from, to: g.level };
 }
 
 /** 杂兵数值：攻防受主将影响（主将越强，带的杂兵越能打、越耐打）。 */
@@ -805,6 +921,8 @@ function makeGeneral(s: { nextId: number }, c: HanjuChar, faction: string, cityI
     soldiers: clampNum(Math.round(soldiers), 0, HANJU_SQUAD_MAX),
     salary: hanjuSalaryOf(st),
     status: "idle",
+    level: 1,
+    exp: 0,
   };
 }
 
@@ -983,6 +1101,13 @@ function cloneState(state: HanjuState): HanjuState {
       ? { ...state.domestic, dismissed: state.domestic.dismissed.map((d) => ({ ...d })) }
       : null,
     stat: state.stat ? { ...state.stat } : { won: 0, lost: 0, captured: 0, months: 0 },
+    lastBattleReward: state.lastBattleReward
+      ? {
+        ...state.lastBattleReward,
+        levelUps: state.lastBattleReward.levelUps.map((x) => ({ ...x })),
+        demotions: state.lastBattleReward.demotions.map((x) => ({ ...x })),
+      }
+      : null,
     pool: state.pool,
   };
 }
@@ -997,6 +1122,7 @@ export function hanjuBattleOrderMod(order: HanjuBattleOrder): { atk: number; def
 
 function buildBattleSide(prefix: HanjuBattleSide, g: HanjuGeneral, hpMul: number, atkMul: number): HanjuBattleUnit[] {
   const units: HanjuBattleUnit[] = [];
+  const lv = Math.max(1, Math.min(HANJU_LEVEL_MAX, Math.round(Number(g.level) || 1)));
   units.push({
     key: `${prefix}:gen`,
     side: prefix,
@@ -1007,6 +1133,7 @@ function buildBattleSide(prefix: HanjuBattleSide, g: HanjuGeneral, hpMul: number
     atk: Math.max(1, Math.round(g.atk * atkMul)),
     def: g.def,
     spd: g.spd,
+    level: lv,
   });
   const st = hanjuSoldierStats(g);
   const n = clampNum(g.soldiers, 0, HANJU_SQUAD_MAX);
@@ -1022,6 +1149,7 @@ function buildBattleSide(prefix: HanjuBattleSide, g: HanjuGeneral, hpMul: number
       atk: Math.max(1, Math.round(st.atk * atkMul)),
       def: st.def,
       spd: st.spd,
+      level: lv,
     });
   }
   return units;
@@ -1080,6 +1208,7 @@ export function hanjuMakeBattle(
     title,
     attWise: hanjuMakeWise(att),
     defWise: hanjuMakeWise(def),
+    // 智将计谋 / 阵形按武将等级解锁（见 hanjuBattleCanCast / hanjuBattleCanSetFormation）。
     x: at?.x,
     y: at?.y,
   };
@@ -1220,6 +1349,8 @@ export function hanjuBattleCanCast(battle: HanjuBattleState, skillName: string):
   const gen = battle.units.find((u) => u.key === `${side}:gen`);
   if (!def) return { ok: false, reason: "没有这个计谋", cost: 0 };
   if (!ws.wise || !ws.skills.includes(skillName)) return { ok: false, reason: "仅智将（智力高于武力）可用计谋", cost: def.cost };
+  const wiseLevel = Math.max(1, Math.min(HANJU_LEVEL_MAX, Math.round(Number(ws.level) || Number(gen?.level) || 1)));
+  if (wiseLevel < def.level) return { ok: false, reason: `武将 Lv${def.level} 解锁（当前 Lv${wiseLevel}）`, cost: def.cost };
   if (battle.result) return { ok: false, reason: "战斗已结束", cost: def.cost };
   if (!gen || gen.hp <= 0) return { ok: false, reason: "主将已败退", cost: def.cost };
   if (ws.mp < def.cost) return { ok: false, reason: `谋略点不足（需 ${def.cost}）`, cost: def.cost };
@@ -1250,6 +1381,8 @@ function runHanjuBattleCast(
   const caster = b.units.find((u) => u.key === `${casterSide}:gen`)!;
   const foeGen = b.units.find((u) => u.key === `${foeSide}:gen`)!;
   if (!casterWise?.wise || !casterWise.skills.includes(skillName) || caster.hp <= 0) return battle;
+  const casterLevel = Math.max(1, Math.min(HANJU_LEVEL_MAX, Math.round(Number(casterWise.level) || Number(caster.level) || 1)));
+  if (casterLevel < def.level) return battle;
   if (casterWise.mp < def.cost) return battle;
   if (def.kind === "debuff" && foeWise?.taunted) return battle;
   if (def.kind === "heal" && !b.units.some((u) => u.side === casterSide && u.hp > 0 && u.hp < u.maxHp)) return battle;
@@ -1366,6 +1499,8 @@ export function hanjuBattleCanSetFormation(battle: HanjuBattleState, formationNa
   if (!def) return { ok: false, reason: "没有这个阵形", cost: 0 };
   if (!ws.wise) return { ok: false, reason: "仅智将（智力高于武力）可变阵", cost: def.cost };
   if (battle.result) return { ok: false, reason: "战斗已结束", cost: def.cost };
+  const wiseLevel = Math.max(1, Math.min(HANJU_LEVEL_MAX, Math.round(Number(ws.level) || 1)));
+  if (wiseLevel < def.level) return { ok: false, reason: `武将 Lv${def.level} 解锁（当前 Lv${wiseLevel}）`, cost: def.cost };
   if (!ws.formations.includes(formationName)) return { ok: false, reason: "尚未习得此阵", cost: def.cost };
   if (ws.formation === formationName) return { ok: false, reason: "已在此阵", cost: def.cost };
   if (ws.mp < def.cost) return { ok: false, reason: `谋略点不足（需 ${def.cost}）`, cost: def.cost };
@@ -1380,6 +1515,8 @@ function runHanjuSetFormation(battle: HanjuBattleState, side: HanjuBattleSide, f
   const ws = side === "att" ? b.attWise : b.defWise;
   const gen = b.units.find((u) => u.key === `${side}:gen`);
   if (!ws?.wise || !gen || gen.hp <= 0 || ws.formation === formationName || ws.mp < def.cost) return battle;
+  const wiseLevel = Math.max(1, Math.min(HANJU_LEVEL_MAX, Math.round(Number(ws.level) || Number(gen.level) || 1)));
+  if (wiseLevel < def.level) return battle;
   ws.mp = Math.max(0, ws.mp - def.cost);
   ws.formation = formationName;
   b.lastFormation = formationName;
@@ -1414,7 +1551,8 @@ function pickAutoWiseSkill(battle: HanjuBattleState, side: HanjuBattleSide, rng:
   const injured = battle.units.some((u) => u.side === side && u.hp > 0 && u.hp < u.maxHp);
   const can = (n: string) => {
     const d = HANJU_WISE_SKILL_DEFS[n];
-    return Boolean(d) && ws.skills.includes(n) && ws.mp >= d.cost;
+    const lv = Math.max(1, Math.min(HANJU_LEVEL_MAX, Math.round(Number(ws.level) || Number(gen.level) || 1)));
+    return Boolean(d) && ws.skills.includes(n) && d.level <= lv && ws.mp >= d.cost;
   };
   if (injured && can("赤心计") && rng() < 0.55) return "赤心计";
   const foeSide: HanjuBattleSide = side === "att" ? "def" : "att";
@@ -1471,7 +1609,7 @@ export function hanjuAutoBattle(attacker: HanjuGeneral, defender: HanjuGeneral, 
   for (const side of ["att", "def"] as HanjuBattleSide[]) {
     const ws = hanjuBattleWise(battle, side);
     if (!ws.wise || ws.mp < 8) continue;
-    const choices = HANJU_FORMATIONS.filter((f) => f.cost > 0 && f.cost <= ws.mp && ws.formations.includes(f.name));
+    const choices = HANJU_FORMATIONS.filter((f) => f.cost > 0 && f.cost <= ws.mp && f.level <= (ws.level ?? 1) && ws.formations.includes(f.name));
     if (choices.length && rng() < 0.7) {
       const pick = choices[Math.floor(rng() * choices.length)];
       battle = runHanjuSetFormation(battle, side, pick.name);
@@ -1510,10 +1648,15 @@ export function hanjuAutoBattle(attacker: HanjuGeneral, defender: HanjuGeneral, 
 
 /* ------------------------------ 下野 / 城池易主 ------------------------------ */
 
-/** 武将战败（或解雇）：成为在野，月末庆典可能加入其他城。 */
-function defeatGeneral(s: HanjuState, g: HanjuGeneral) {
+/** 武将战败（或解雇）：成为在野，月末庆典可能加入其他城；战败下野等级降 1 级（最低 Lv1）。 */
+function defeatGeneral(s: HanjuState, g: HanjuGeneral, demote = true) {
   const prev = g.faction;
   if (prev !== "wander") g.lastFaction = prev;
+  if (demote) {
+    const before = clampNum(Math.round(Number(g.level) || 1), 1, HANJU_LEVEL_MAX);
+    hanjuDemoteGeneral(g);
+    if (g.level < before) pushLog(s, `${g.name} 战败下野，等级 Lv${before}→Lv${g.level}（兵力/攻防下调）`, "bad");
+  }
   g.faction = "wander";
   g.status = "wander";
   g.defeatedMonth = s.month;
@@ -1850,11 +1993,14 @@ function aiAttackCity(s: HanjuState, march: HanjuMarch, city: HanjuCityState, at
   checkEnd(s);
 }
 
-/** 野外遭遇：我方行军中武将与敌方行军武将距离 < HANJU_ENCOUNTER_DIST → 野战。 */
+/**
+ * 野外遭遇：
+ *  - 我方行军中武将与敌方行军武将距离 < HANJU_ENCOUNTER_DIST → 交给玩家操作的野战（优先拦截）；
+ *  - 敌方与敌方不同势力的行军武将互相遭遇 → 自动触发野战（无人值守结算，败者下野、胜者继续行军）。
+ */
 function checkEncounters(s: HanjuState): boolean {
   if (s.pendingBattle) return true;
   const mine = s.marches.filter((m) => m.faction === "player");
-  if (!mine.length) return false;
   for (const pm of mine) {
     const pg = hanjuGeneral(s, pm.generalId);
     if (!pg || pg.status !== "march") continue;
@@ -1870,6 +2016,37 @@ function checkEncounters(s: HanjuState): boolean {
         pushLog(s, `野外遭遇：${pg.name} 撞上 ${hanjuFactionName(eg.faction)} ${eg.name}！`, "info");
         return true;
       }
+    }
+  }
+  // 野外敌方互相遭遇：战场按行军路径两两检查不同势力，自动结算野战。
+  for (let i = 0; i < s.marches.length; i++) {
+    const am = s.marches[i];
+    if (!am || am.faction === "player") continue;
+    const ag = hanjuGeneral(s, am.generalId);
+    if (!ag || ag.status !== "march") continue;
+    const ap = hanjuMarchPosition(am.path, am.departAt, s.clock);
+    for (let j = i + 1; j < s.marches.length; j++) {
+      const bm = s.marches[j];
+      if (!bm || bm.faction === "player" || bm.faction === am.faction) continue;
+      const bg = hanjuGeneral(s, bm.generalId);
+      if (!bg || bg.status !== "march") continue;
+      const bp = hanjuMarchPosition(bm.path, bm.departAt, s.clock);
+      const dd = Math.hypot(ap.x - bp.x, ap.y - bp.y);
+      if (dd >= HANJU_ENCOUNTER_DIST) continue;
+      const rng = () => nextRand(s);
+      const res = hanjuAutoBattle(ag, bg, 0, rng);
+      const winner = res === "att" ? ag : bg;
+      const loser = res === "att" ? bg : ag;
+      const loserMarch = res === "att" ? bm : am;
+      removeMarch(s, loserMarch.id);
+      defeatGeneral(s, loser);
+      pushLog(
+        s,
+        `野外遭遇（敌方互战）：${hanjuFactionName(winner.faction)} ${winner.name} 击败 ${hanjuFactionName(loser.faction)} ${loser.name}`,
+        "info",
+      );
+      // 本步已处理一桩敌方互战，避免继续使用可能失效的 march 引用；下个 50ms 步再检查其余。
+      return s.status !== "playing";
     }
   }
   return false;
@@ -1941,19 +2118,51 @@ export function hanjuAfterBattle(state: HanjuState): HanjuState {
   const city = b.cityId ? hanjuCity(s, b.cityId) : undefined;
   const marchOfAtt = s.marches.find((m) => m.generalId === att.id);
   const marchOfDef = s.marches.find((m) => m.generalId === def.id);
+  const reward: HanjuBattleReward = {
+    battleId: b.id,
+    title: b.title,
+    cityIncome: 0,
+    exp: 0,
+    levelUps: [],
+    demotions: [],
+    coinsTotal: 0,
+  };
+  const awardExp = (g: HanjuGeneral, amount: number) => {
+    if (amount <= 0) return;
+    const r = hanjuGainGeneralExp(g, amount);
+    reward.exp += amount;
+    if (r.to > r.from) {
+      reward.levelUps.push({ name: g.name, from: r.from, to: r.to });
+      pushLog(s, `${g.name} 获得 ${amount} 经验，升至 Lv${r.to}（兵力/攻防提升）`, "good");
+    }
+  };
+  const demoteTracked = (g: HanjuGeneral) => {
+    const from = clampNum(Math.round(Number(g.level) || 1), 1, HANJU_LEVEL_MAX);
+    defeatGeneral(s, g);
+    if (g.level < from) reward.demotions.push({ name: g.name, from, to: g.level });
+  };
+  /** 攻城 / 守城胜利：立即结算该城本月城收入（半熟币）入账。 */
+  const settleCityIncome = (target: HanjuCityState) => {
+    const income = hanjuCityMonthlyIncome(s, target.id);
+    s.coins += income;
+    reward.cityIncome += income;
+    reward.coinsTotal += income;
+    pushLog(s, `${hanjuCityName(target.id)} 胜利结算城收入 +${income} 半熟币（现有 ${s.coins}）`, "good");
+  };
 
   if (b.kind === "field") {
     // 我方（att）在野外撞上敌方（def）
     if (result === "att") {
       s.stat.won += 1;
+      awardExp(att, HANJU_VICTORY_EXP_FIELD);
       if (marchOfDef) removeMarch(s, marchOfDef.id);
       pushLog(s, `野战：${att.name} 击败 ${hanjuFactionName(def.faction)} ${def.name}` + (att.hp > 0 ? "，继续行军" : ""), "good");
-      defeatGeneral(s, def);
+      demoteTracked(def);
     } else if (result === "def") {
       s.stat.lost += 1;
       if (marchOfAtt) removeMarch(s, marchOfAtt.id);
       pushLog(s, `野战：${att.name} 不敌 ${hanjuFactionName(def.faction)} ${def.name}，败退下野`, "bad");
-      defeatGeneral(s, att);
+      demoteTracked(att);
     } else {
       if (marchOfAtt) {
         removeMarch(s, marchOfAtt.id);
@@ -1963,6 +2172,7 @@ export function hanjuAfterBattle(state: HanjuState): HanjuState {
       pushLog(s, `${att.name} 摆脱 ${def.name}，退回 ${hanjuCityName(att.cityId)}`, "info");
     }
     s.pendingBattle = null;
+    s.lastBattleReward = reward;
     checkEnd(s);
     return s;
   }
@@ -1976,21 +2186,29 @@ export function hanjuAfterBattle(state: HanjuState): HanjuState {
   if (b.kind === "siege") {
     if (result === "att") {
       s.stat.won += 1;
-      defeatGeneral(s, def);
+      awardExp(att, HANJU_VICTORY_EXP_CITY);
+      demoteTracked(def);
       pushLog(s, `${att.name} 击破 ${hanjuCityName(city.id)} 守将 ${def.name}` + (waves > 1 ? `（第 ${wave}/${waves} 战）` : ""), "good");
       const nextDef = s.generals.find((g) => g.faction === city.owner && g.status === "idle" && g.cityId === city.id && g.id !== def.id);
       // 场次 = min(城防等级, 守将数)：还有守将且未打满场次才继续叫阵；否则城破（captureCity 会把剩余守将全部下野）
       if (nextDef && att.hp > 0 && wave < waves) {
+        s.lastBattleReward = reward;
         s.pendingBattle = buildCityBattle(s, "siege", att, city, wave + 1, waves, nextDef);
         return s;
       }
+      const income = hanjuCityMonthlyIncome(s, city.id);
       const march = s.marches.find((m) => m.generalId === att.id) ?? null;
       captureCity(s, city, att, march);
+      // 城破胜利：结算该城收入（按城破前城防计算），并记入战报。
+      s.coins += income;
+      reward.cityIncome += income;
+      reward.coinsTotal += income;
+      pushLog(s, `${hanjuCityName(city.id)} 攻城胜利，结算城收入 +${income} 半熟币（现有 ${s.coins}）`, "good");
     } else if (result === "def") {
       s.stat.lost += 1;
       if (marchOfAtt) removeMarch(s, marchOfAtt.id);
       pushLog(s, `${att.name} 攻城失利，败于 ${def.name} 麾下，下野`, "bad");
-      defeatGeneral(s, att);
+      demoteTracked(att);
     } else {
       if (marchOfAtt) {
         removeMarch(s, marchOfAtt.id);
@@ -2000,6 +2218,7 @@ export function hanjuAfterBattle(state: HanjuState): HanjuState {
       pushLog(s, `${att.name} 自 ${hanjuCityName(city.id)} 城下撤兵，退回 ${hanjuCityName(att.cityId)}`, "info");
     }
     s.pendingBattle = null;
+    s.lastBattleReward = reward;
     checkEnd(s);
     return s;
   }
@@ -2007,17 +2226,20 @@ export function hanjuAfterBattle(state: HanjuState): HanjuState {
   // defend：AI（att）攻打玩家城池，玩家（def）守城
   if (result === "def") {
     s.stat.won += 1;
+    awardExp(def, HANJU_VICTORY_EXP_CITY);
     if (marchOfAtt) removeMarch(s, marchOfAtt.id);
-    defeatGeneral(s, att);
+    demoteTracked(att);
     pushLog(s, `守城：${def.name} 击退 ${hanjuFactionName(att.faction)} ${att.name}，守住 ${hanjuCityName(city.id)}`, "good");
+    settleCityIncome(city);
     s.pendingBattle = null;
   } else {
     s.stat.lost += 1;
-    defeatGeneral(s, def);
+    demoteTracked(def);
     pushLog(s, `守城：${def.name} 不敌 ${hanjuFactionName(att.faction)} ${att.name}，${hanjuCityName(city.id)} 告急`, "bad");
     const nextDef = s.generals.find((g) => g.faction === "player" && g.status === "idle" && g.cityId === city.id && g.id !== def.id);
     // 场次 = min(城防等级, 守将数)：1 级城即使多将也只打 1 场，败则城陷、全城守将下野
     if (nextDef && att.hp > 0 && wave < waves) {
+      s.lastBattleReward = reward;
       s.pendingBattle = buildCityBattle(s, "defend", att, city, wave + 1, waves, nextDef);
       return s;
     }
@@ -2026,6 +2248,7 @@ export function hanjuAfterBattle(state: HanjuState): HanjuState {
     captureCity(s, city, att, march);
     s.pendingBattle = null;
   }
+  s.lastBattleReward = reward;
   checkEnd(s);
   return s;
 }
@@ -2296,7 +2519,7 @@ export function hanjuDomesticDismiss(state: HanjuState, generalId: string): Hanj
   const s = cloneState(state);
   const g = hanjuGeneral(s, generalId);
   if (!g || g.faction !== "player" || g.status !== "idle") return { ok: false, state, message: "只能解雇驻城中待命的武将" };
-  defeatGeneral(s, g);
+  defeatGeneral(s, g, false);
   g.hp = g.maxHp;
   s.coins += HANJU_DISMISS_COINS;
   s.domestic!.dismissed.push({ id: g.id, name: g.name, coins: HANJU_DISMISS_COINS });
@@ -2458,7 +2681,10 @@ export function normalizeHanjuState(raw: unknown): HanjuState | null {
     const str = Number.isFinite(Number(g.str)) ? Number(g.str) : st.str;
     const ler = Number.isFinite(Number(g.ler)) ? Number(g.ler) : st.ler;
     const spd = Number.isFinite(Number(g.spd)) ? Number(g.spd) : st.spd;
-    const maxHp = Math.max(1, Math.round(Number(g.maxHp) || 300 + str * 2.2));
+    const level = total(g.level || 1, 1, HANJU_LEVEL_MAX);
+    const stats = hanjuGeneralStats({ name: g.name, str, ler, spd, level });
+    const exp = level >= HANJU_LEVEL_MAX ? 0 : total(g.exp, 0, HANJU_LEVEL_EXP - 1);
+    const maxHp = stats.hp;
     let id = typeof g.id === "string" && g.id ? g.id : `g${generals.length + 1}`;
     while (seenIds.has(id)) id = `${id}x`;
     seenIds.add(id);
@@ -2474,11 +2700,13 @@ export function normalizeHanjuState(raw: unknown): HanjuState | null {
       str,
       ler,
       spd,
-      atk: Math.max(1, Math.round(Number(g.atk) || 40 + str * 0.62)),
-      def: Math.max(0, Math.round(Number(g.def) || 24 + ler * 0.55)),
+      atk: stats.atk,
+      def: stats.def,
       soldiers: total(g.soldiers, 0, HANJU_SQUAD_MAX),
       salary: Math.max(1, Math.round(Number(g.salary) || hanjuSalaryOf({ str, ler, spd }))),
       status,
+      level,
+      exp,
       defeatedMonth: Number.isFinite(Number(g.defeatedMonth)) ? Number(g.defeatedMonth) : undefined,
       lastFaction: typeof g.lastFaction === "string" ? g.lastFaction : undefined,
     });
@@ -2535,9 +2763,34 @@ export function normalizeHanjuState(raw: unknown): HanjuState | null {
     log,
     nextId,
     rewardClaimed: Boolean(r.rewardClaimed),
-    pendingBattle: r.pendingBattle && typeof r.pendingBattle === "object" && Array.isArray((r.pendingBattle as HanjuBattleState).units)
-      ? r.pendingBattle as HanjuBattleState
-      : null,
+    pendingBattle: (() => {
+      if (!(r.pendingBattle && typeof r.pendingBattle === "object" && Array.isArray((r.pendingBattle as HanjuBattleState).units))) return null;
+      const pb = r.pendingBattle as HanjuBattleState;
+      const attLv = generals.find((g) => g.id === pb.attackerId)?.level ?? 1;
+      const defLv = generals.find((g) => g.id === pb.defenderId)?.level ?? 1;
+      return {
+        ...pb,
+        units: pb.units.map((u) => ({
+          ...u,
+          level: clampNum(Math.round(Number(u.level) || (u.side === "att" ? attLv : defLv)), 1, HANJU_LEVEL_MAX),
+        })),
+        attWise: pb.attWise ? { ...pb.attWise, level: clampNum(Math.round(Number(pb.attWise.level) || attLv), 1, HANJU_LEVEL_MAX) } : pb.attWise,
+        defWise: pb.defWise ? { ...pb.defWise, level: clampNum(Math.round(Number(pb.defWise.level) || defLv), 1, HANJU_LEVEL_MAX) } : pb.defWise,
+      };
+    })(),
+    lastBattleReward: (() => {
+      const lr = r.lastBattleReward as Partial<HanjuBattleReward> | null | undefined;
+      if (!lr || typeof lr !== "object" || typeof lr.title !== "string") return null;
+      return {
+        battleId: String(lr.battleId ?? ""),
+        title: lr.title,
+        cityIncome: Math.max(0, Math.round(Number(lr.cityIncome) || 0)),
+        exp: Math.max(0, Math.round(Number(lr.exp) || 0)),
+        coinsTotal: Math.max(0, Math.round(Number(lr.coinsTotal) || 0)),
+        levelUps: Array.isArray(lr.levelUps) ? lr.levelUps.slice(0, 8) : [],
+        demotions: Array.isArray(lr.demotions) ? lr.demotions.slice(0, 8) : [],
+      };
+    })(),
     festival: r.festival && typeof r.festival === "object" && Array.isArray((r.festival as HanjuFestival).events)
       ? {
         ...(r.festival as HanjuFestival),

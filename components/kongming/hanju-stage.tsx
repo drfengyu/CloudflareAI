@@ -35,9 +35,9 @@ export interface HanjuStageProps {
   seasonLabel?: string;
   /** 节流持久化（写回存档）。 */
   onPersist: (st: HJ.HanjuState) => void;
-  /** 首次达成「九城一统」时由父组件发放通关奖励（金 700 + 物品）。 */
+  /** 达成「九城一统」时由父组件发放通关奖励（金 350 + 物品；不设首通限制）。 */
   onWin: (st: HJ.HanjuState) => void;
-  /** 重新开局：父组件用本期期号开新档（已领奖则返回 null）。 */
+  /** 重新开局：父组件用本期期号开全新对局（数据未就绪返回 null）。 */
   onRestart: () => HJ.HanjuState | null;
   /** 返回大地图（退出活动场景）。 */
   onClose: (st: HJ.HanjuState) => void;
@@ -271,7 +271,7 @@ export function HanjuStage(props: HanjuStageProps) {
     [],
   );
 
-  /* ---------------- 胜利：发通关奖励（每期一次） ---------------- */
+  /* ---------------- 胜利：发通关奖励（不设首通限制，每次通关均可领取） ---------------- */
   useEffect(() => {
     if (st.status === "won" && !st.rewardClaimed) {
       const claimed: HJ.HanjuState = { ...stRef.current, rewardClaimed: true };
@@ -513,7 +513,7 @@ export function HanjuStage(props: HanjuStageProps) {
     const fresh = onRestartRef.current();
     setConfirmRestart(false);
     if (!fresh) {
-      showToast("本期已领取通关奖励，下一期活动再开新局");
+      showToast("武将数据尚未就绪，请稍后再试");
       return;
     }
     setSt(fresh);
@@ -607,7 +607,7 @@ export function HanjuStage(props: HanjuStageProps) {
       <div className={s.topbar} data-hanju-topbar>
         <h3 className={s.topTitle}>
           半熟英雄
-          <small>{seasonLabel ? `限时活动 · ${seasonLabel}` : "限时活动"}</small>
+          <small>{seasonLabel ? `限时活动 · ${seasonLabel}` : "限时活动"} · 武将 Lv1–12</small>
         </h3>
         <div className={s.topStats}>
           <span className={`${s.coinChip}${st.coins < 0 ? ` ${s.neg}` : ""}`}>
@@ -723,7 +723,7 @@ export function HanjuStage(props: HanjuStageProps) {
                         garrison.slice(0, HJ.HANJU_GARRISON_MAX).map((g) => {
                           const look = buildLook(data, g.name);
                           return (
-                            <span key={g.id} className={s.cityFace} data-mine={g.faction === HJ.HANJU_PLAYER ? "1" : "0"} title={`${g.name} 兵${g.hp}/${g.maxHp} 杂兵×${g.soldiers}`}>
+                            <span key={g.id} className={s.cityFace} data-mine={g.faction === HJ.HANJU_PLAYER ? "1" : "0"} title={`${g.name} Lv${g.level}（经验 ${g.exp}/${HJ.HANJU_LEVEL_EXP}）兵${g.hp}/${g.maxHp} 杂兵×${g.soldiers}`}>
                               {look.face ? <img src={look.face} alt={g.name} loading="lazy" draggable={false} /> : <i style={{ ["--fc" as string]: color }}>{g.name.slice(0, 1)}</i>}
                             </span>
                           );
@@ -788,7 +788,7 @@ export function HanjuStage(props: HanjuStageProps) {
                   ) : null}
                 </div>
                 <span className={s.marchName}>
-                  {g.name}
+                  {g.name} <em className={s.marchLv}>Lv{g.level}</em>
                   {mine && <span className={s.marchTag}>{def?.name ?? ""}</span>}
                 </span>
                 <span className={s.marchHp}>
@@ -798,6 +798,20 @@ export function HanjuStage(props: HanjuStageProps) {
             );
           })}
         </div>
+
+        {/* 最近一次战斗结算战报（城收入 / 经验 / 升级 / 战败降级） */}
+        {st.lastBattleReward && !overlayActive && (
+          <div className={s.rewardBanner} data-battle-reward>
+            <b>战报 · {st.lastBattleReward.title}</b>
+            <span>
+              {st.lastBattleReward.cityIncome > 0 && <>城收入 <em>+{st.lastBattleReward.cityIncome}</em> 半熟币　</>}
+              {st.lastBattleReward.exp > 0 && <>主将经验 <em>+{st.lastBattleReward.exp}</em>（每级 {HJ.HANJU_LEVEL_EXP} 升级）</>}
+              {st.lastBattleReward.levelUps.map((x) => `　${x.name} 升至 Lv${x.to}！`).join("")}
+              {st.lastBattleReward.demotions.map((x) => `　${x.name} 战败下野，Lv${x.from}→Lv${x.to}`).join("")}
+              {st.lastBattleReward.cityIncome === 0 && st.lastBattleReward.exp === 0 && st.lastBattleReward.demotions.length === 0 ? "未获战利" : ""}
+            </span>
+          </div>
+        )}
 
         {/* 派遣提示条 */}
         {dispatchGenObj && !overlayActive && (
@@ -897,7 +911,7 @@ export function HanjuStage(props: HanjuStageProps) {
               <p>
                 <span>城防</span>
                 <b>
-                  Lv{focusedCity.defense}（最高 5）
+                  Lv{focusedCity.defense}（最高 5）· 当前半熟币 <em>{st.coins}</em>
                 </b>
               </p>
               <p className={s.miniIncome}>
@@ -1044,7 +1058,7 @@ export function HanjuStage(props: HanjuStageProps) {
               </h2>
               {st.status === "won" ? (
                 <>
-                  <p className={s.endText}>荆州九城尽入半熟军麾下。通关奖励已发放至存档（每期首次通关可得）：</p>
+                  <p className={s.endText}>荆州九城尽入半熟军麾下。通关奖励已发放至存档（不设首通限制，每次通关均可领取）：</p>
                   <div className={s.endRewards}>
                     <span>
                       <em>金</em>
@@ -1154,6 +1168,11 @@ function CityPanel({
             </span>
             <span className={s.cpNoteLine}>（最高 5）</span>
           </dd>
+          <dt>当前半熟币</dt>
+          <dd data-city-coins={cityId}>
+            <b className="gold">{state.coins}</b>
+            <span className={s.cpNoteLine}>半熟军当前剩余（各城防共用；城战胜利结算城收入）</span>
+          </dd>
           <dt>城收入</dt>
           <dd>
             <b className="gold">+{income}</b>
@@ -1201,10 +1220,10 @@ function CityPanel({
                     <div className={s.cpGenInfo}>
                       <div className={s.cpGenName}>
                         {g.name}
-                        <small>武 {g.str} 智 {g.ler} 速 {g.spd}</small>
+                        <small>Lv{g.level} · 经验 {g.exp}/{HJ.HANJU_LEVEL_EXP} · 武 {g.str} 智 {g.ler} 速 {g.spd}</small>
                       </div>
                       <div className={s.cpGenMeta}>
-                        <span>兵 {g.hp}</span>
+                        <span>兵 {g.hp}/{g.maxHp}</span>
                         <span className={s.cpHpBar}>
                           <i style={{ width: `${hpPct}%` }} />
                         </span>
@@ -1249,7 +1268,7 @@ function CityPanel({
                         <div className={s.cpGenInfo}>
                           <div className={s.cpGenName}>
                             {g.name}
-                            <small>行军中</small>
+                            <small>Lv{g.level} · 行军中</small>
                           </div>
                           <div className={s.cpGenMeta}>
                             <span>
@@ -1280,10 +1299,10 @@ function CityPanel({
                     <div className={s.cpGenInfo}>
                       <div className={s.cpGenName}>
                         {g.name}
-                        <small>武 {g.str} 智 {g.ler} 速 {g.spd}</small>
+                        <small>Lv{g.level} · 经验 {g.exp}/{HJ.HANJU_LEVEL_EXP} · 武 {g.str} 智 {g.ler} 速 {g.spd}</small>
                       </div>
                       <div className={s.cpGenMeta}>
-                        <span>兵 {g.hp}</span>
+                        <span>兵 {g.hp}/{g.maxHp}</span>
                         <span className={s.cpHpBar}>
                           <i style={{ width: `${hpPct}%` }} />
                         </span>
@@ -1311,7 +1330,7 @@ function CityPanel({
                         <div className={s.cpGenInfo}>
                           <div className={s.cpGenName}>
                             {g.name}
-                            <small>{HJ.hanjuFactionName(m.faction)}</small>
+                            <small>Lv{g.level} · {HJ.hanjuFactionName(m.faction)}</small>
                           </div>
                           <div className={s.cpGenMeta}>
                             <span>约 {secs} 秒后抵达</span>
@@ -1543,6 +1562,9 @@ function BattleOverlay({
   const resetResult = battle.result;
   const resultInfo = resetResult ? battleResultText(battle, playerSide) : null;
   const canFlee = battle.kind !== "defend";
+  /** 城战（攻城/守城）显示原版城战地形立绘；野战使用林地地形立绘（放在 game-assets 下，避免登录中间件拦截静态图）。 */
+  const terrainArt = battle.kind === "field" ? "/game-assets/kongming/hanju/terrain/forest.png" : "/game-assets/kongming/hanju/terrain/city.png";
+  const terrainKey = battle.kind === "field" ? "forest" : "city";
 
   const renderUnit = (u: HJ.HanjuBattleUnit, side: "mine" | "foe") => {
     const hp = hpOf(u);
@@ -1578,6 +1600,7 @@ function BattleOverlay({
         key={`${u.key}-${isTarget && curEv ? anim?.idx ?? 0 : "s"}`}
         className={`${s.battleUnit}${u.kind === "general" ? ` ${s.unitGeneral}` : ` ${s.unitSoldier}`}${dead ? ` ${s.unitDead}` : ""}${isActor ? ` ${s.unitActor}` : ""}${isTarget ? ` ${s.unitHit}` : ""}`}
         data-unit={u.key}
+        data-lv={u.level ?? 1}
       >
         <span className={`${s.unitFace}${u.kind === "soldier" ? ` ${s.unitFaceSoldier}` : ""}`} data-sprite={spriteKind} data-side={side} data-frame={shownFrame}>
           {spriteSrc ? (
@@ -1597,6 +1620,7 @@ function BattleOverlay({
         </span>
         <div className={s.unitInfo}>
           <div className={s.unitName}>
+            <em className={s.unitLv}>LV {u.level ?? 1}</em>
             <b>{u.kind === "general" ? u.name : "杂兵"}</b>
             <span>
               {Math.max(0, Math.round(hp))}/{u.maxHp}
@@ -1623,6 +1647,9 @@ function BattleOverlay({
   const playerWise = HJ.hanjuBattleWise(battle, playerSide);
   const foeSide: HJ.HanjuBattleSide = playerSide === "att" ? "def" : "att";
   const foeWise = HJ.hanjuBattleWise(battle, foeSide);
+  const playerGenLv = generalUnit?.level ?? playerWise.level ?? 1;
+  const foeGenUnit = foeUnits.find((u) => u.kind === "general");
+  const foeGenLv = foeGenUnit?.level ?? foeWise.level ?? 1;
   const lastOrderLabel =
     battle.lastOrder === "skill"
       ? `计谋${battle.lastSkill ? `·${battle.lastSkill}` : ""}`
@@ -1636,7 +1663,14 @@ function BattleOverlay({
 
   return (
     <div className={s.battleOverlay} data-hanju-battle={battle.kind}>
-      <div className={s.battleBg} />
+      <div className={s.battleBg} data-terrain={terrainKey} data-terrain-art={terrainArt}>
+        {/* 原版地形条带（328×24）横向平铺在战场地平线，像素放大保持原版风味 */}
+        <div
+          className={s.battleTerrain}
+          data-battle-terrain={terrainKey}
+          style={{ backgroundImage: `url("${terrainArt}")` }}
+        />
+      </div>
       <div className={s.battleHead}>
         <h3>{battle.title}</h3>
         <span className={s.roundTag} data-wise={playerWise.wise ? "1" : "0"} data-sp={playerWise.mp}>
@@ -1649,6 +1683,7 @@ function BattleOverlay({
         <div className={`${s.battleSide} ${s.sideMine}`}>
           <div className={s.battleSideTag}>
             半熟军 · {battle.kind === "defend" ? `守城（${HJ.hanjuCityName(battle.cityId)} 城防 Lv${battle.cityDefense}）` : battle.attackerName}
+            {` · 主将 Lv${playerGenLv}`}
             {playerWise.wise ? " · 智将" : ""}
             {playerWise.formation !== "散开阵" ? ` · ${playerWise.formation}` : ""}
           </div>
@@ -1657,6 +1692,7 @@ function BattleOverlay({
         <div className={`${s.battleSide} ${s.sideFoe}`}>
           <div className={s.battleSideTag}>
             {battle.kind === "defend" ? HJ.hanjuFactionName(battle.attackerFaction) : battle.defenderFaction === HJ.HANJU_PLAYER ? "半熟军" : HJ.hanjuFactionName(battle.defenderFaction)}
+            {` · 主将 Lv${foeGenLv}`}
             {foeWise.wise ? " · 智将" : ""}
             {foeWise.formation !== "散开阵" ? ` · ${foeWise.formation}` : ""}
             {battle.cityDefense > 0 && battle.kind !== "defend" ? ` · ${HJ.hanjuCityName(battle.cityId)} 城防 Lv${battle.cityDefense}` : ""}
@@ -1707,10 +1743,11 @@ function BattleOverlay({
               )}
               <p className={s.battleTip}>
                 {playerWise.wise
-                  ? `智将（智 ${playerWise.ler ?? "?"} 高于武力）可施展 5 级内计谋（炼火/赤心/水途/落木/嘲骂）与变阵；谋略点每场重置。`
-                  : "武力高于或等于智力：仅可普攻 / 突击 / 固守；智将（智力高于武力）可用计谋与阵形。"}
+                  ? `智将（智 ${playerWise.ler ?? "?"} 高于武力，Lv${playerWise.level ?? playerGenLv}）可用计谋与变阵：计谋随 Lv1–5 解锁，阵形随 Lv1–12 解锁（最高 Lv${HJ.HANJU_LEVEL_MAX}）；谋略点每场重置。`
+                  : `武力高于或等于智力：仅可普攻 / 突击 / 固守；智将（智力高于武力）随等级解锁 5 级内计谋与阵形。`}
+                {playerWise.wise && playerWise.formation !== "散开阵" ? ` 当前阵形：${playerWise.formation}。` : ""}
                 {soldierSample
-                  ? ` 我方杂兵：兵 ${soldierSample.maxHp} · 攻 ${soldierSample.atk} · 防 ${soldierSample.def} · 速 ${soldierSample.spd}（随主将属性浮动）`
+                  ? ` 我方杂兵：LV${soldierSample.level ?? playerGenLv} · 兵 ${soldierSample.maxHp} · 攻 ${soldierSample.atk} · 防 ${soldierSample.def} · 速 ${soldierSample.spd}（等级与属性随主将）`
                   : ""}
               </p>
             </>
@@ -1721,18 +1758,22 @@ function BattleOverlay({
                 const def = HJ.HANJU_WISE_SKILL_DEFS[name];
                 const chk = HJ.hanjuBattleCanCast(battle, name);
                 if (!def) return null;
+                const needLv = HJ.hanjuWiseSkillUnlockLevel(name);
+                const lvLocked = needLv > (playerWise.level ?? playerGenLv);
                 return (
                   <button
                     key={name}
                     type="button"
-                    className={`${s.bCmd} ${s.bCmdSkill}`}
+                    className={`${s.bCmd} ${s.bCmdSkill}${lvLocked ? ` ${s.bCmdLock}` : ""}`}
                     data-skill={name}
+                    data-unlock-lv={needLv}
+                    data-locked={lvLocked ? "1" : "0"}
                     disabled={!chk.ok}
                     title={chk.ok ? def.desc : chk.reason}
                     onClick={() => doCast(name)}
                   >
                     {name}
-                    <small>{chk.ok ? def.desc : chk.reason}</small>
+                    <small>{chk.ok ? def.desc : lvLocked ? `需武将 Lv${needLv} 解锁（当前 Lv${playerWise.level ?? playerGenLv}）` : chk.reason}</small>
                   </button>
                 );
               })}
@@ -1749,26 +1790,32 @@ function BattleOverlay({
                 const chk = HJ.hanjuBattleCanSetFormation(battle, name);
                 if (!def) return null;
                 const cur = playerWise.formation === name;
+                const needLv = HJ.hanjuFormationUnlockLevel(name);
+                const lvLocked = needLv > (playerWise.level ?? playerGenLv);
                 return (
                   <button
                     key={name}
                     type="button"
-                    className={`${s.bCmd} ${s.bCmdForm}`}
+                    className={`${s.bCmd} ${s.bCmdForm}${lvLocked ? ` ${s.bCmdLock}` : ""}`}
                     data-formation={name}
+                    data-unlock-lv={needLv}
+                    data-locked={lvLocked ? "1" : "0"}
                     data-current={cur ? "1" : "0"}
                     disabled={cur || !chk.ok}
                     title={cur ? `当前阵形：${def.note}` : chk.ok ? `${def.note}（谋略点 -${def.cost}）` : chk.reason}
                     onClick={() => doFormation(name)}
                   >
                     {name}
-                    <small>{cur ? "当前阵形" : `${def.note} · 谋略 ${def.cost}`}</small>
+                    <small>
+                      {cur ? "当前阵形" : lvLocked ? `需武将 Lv${needLv} 解锁（当前 Lv${playerWise.level ?? playerGenLv}）` : `${def.note} · 谋略 ${def.cost}`}
+                    </small>
                   </button>
                 );
               })}
               <button type="button" className={s.bCmd} onClick={() => setMenuMode("main")}>
                 返回<small>不变阵</small>
               </button>
-              <p className={s.battleTip}>变阵消耗谋略点并立即生效（不推进回合）；当前阵形在战斗标题栏与兵力标签显示。</p>
+              <p className={s.battleTip}>变阵消耗谋略点并立即生效（不推进回合）；阵形按武将等级解锁（当前 Lv{playerWise.level ?? playerGenLv}，最高 Lv{HJ.HANJU_LEVEL_MAX}）。</p>
             </div>
           )}
         </div>
@@ -2241,6 +2288,9 @@ function DomesticOverlay({
                     </span>
                   </div>
                   <div className={s.domFacts}>
+                    <span data-dom-coins={c.id}>
+                      当前半熟币 <b>{state.coins}</b>
+                    </span>
                     <span>
                       本月可征募 <b>{recruitLeft}</b>/{recruitCap}（城防 Lv{c.defense}×8）
                     </span>
@@ -2302,11 +2352,11 @@ function DomesticOverlay({
                           </span>
                           <div className={s.domGenInfo}>
                             <div className={s.domGenName}>
-                              {g.name}
-                              <small>俸禄 {g.salary}/月</small>
+                              {g.name} <em className={s.domGenLv}>Lv{g.level}</em>
+                              <small>经验 {g.exp}/{HJ.HANJU_LEVEL_EXP} · 俸禄 {g.salary}/月</small>
                             </div>
                             <div className={s.domGenMeta}>
-                              <span>兵 {g.hp}</span>
+                              <span>兵 {g.hp}/{g.maxHp}</span>
                               <span className={s.cpHpBar}>
                                 <i style={{ width: `${hpPct}%` }} />
                               </span>
