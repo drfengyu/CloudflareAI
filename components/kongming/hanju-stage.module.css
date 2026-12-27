@@ -343,7 +343,7 @@
 .toastMsg {
   position: absolute; left: 50%; bottom: 14%;
   transform: translateX(-50%);
-  z-index: 20;
+  z-index: 60;
   padding: 0.32em 1em;
   border-radius: 4px;
   background: rgba(6, 10, 10, 0.94);
@@ -749,6 +749,9 @@
 .festRevealInfo span { font-size: 0.92em; color: #bdb49a; line-height: 1.35; }
 .festRevealInfo p { margin: 0.1em 0 0; font-size: clamp(15px, 1.7cqw, 21px); font-weight: 700; color: #9ff3df; letter-spacing: 0.04em; text-shadow: 0 0 8px rgba(120, 232, 212, 0.35); }
 .festRevealSkip { margin: 0; color: #bdb49a; text-align: center; }
+.festReveal[data-full-gift="1"] { border-color: rgba(255, 209, 102, 0.65); }
+.festReveal[data-full-gift="1"] .festRevealFace { border-color: #ffd166; }
+.festReveal[data-full-gift="1"] .festRevealInfo p { color: #ffd166; text-shadow: 0 0 8px rgba(255, 209, 102, 0.35); }
 .festSkip { display: flex; justify-content: center; width: 100%; padding-top: 0.1em; }
 .festWander { margin: 0; color: #cfc6ad; font-size: 0.92em; line-height: 1.42; }
 .festWander b { color: #ffe08a; }

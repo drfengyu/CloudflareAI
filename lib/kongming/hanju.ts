@@ -62,6 +62,8 @@ export const HANJU_FORTIFY_INTEL_MAX_DISCOUNT = 0.5;
 export const HANJU_SOLDIER_COST = 12;
 /** 解雇 1 名武将补充的财政（半熟币）。 */
 export const HANJU_DISMISS_COINS = 45;
+/** 三选一选中武将但各城驻守已满 5 将时，折算的赏金（半熟币）。 */
+export const HANJU_FULL_GARRISON_COINS = 60;
 /** 修缮城防的基础费用：当前城防 × 该值。 */
 export const HANJU_FORTIFY_BASE_COST = 70;
 /** 下野武将在月末庆典加入其他城的概率。 */
@@ -683,6 +685,8 @@ export interface HanjuCityEvent {
   resolved?: boolean;
   /** 事件直接带来的半熟币增减。 */
   coins?: number;
+  /** 三选一时各城驻守已满，选中武将折算的赏金；>0 表示未入队。 */
+  fullComp?: number;
 }
 
 export interface HanjuFestival {
@@ -2414,16 +2418,26 @@ export function hanjuFestivalPick(state: HanjuState, index: number): { ok: boole
   const s = cloneState(state);
   const fest = s.festival!;
   const e = fest.events[fest.cursor];
+  // 放弃必须先于候选校验：index=-1 时 e.candidates[-1] 为 undefined，否则永远无法放弃而卡死。
+  if (index < 0) { e.picked = -1; e.resolved = true; return { ok: true, state: s, message: "放弃了这次招揽" }; }
   const cand = e.candidates?.[index];
   if (!cand) return { ok: false, state, message: "没有这位候选" };
-  if (index < 0) { e.picked = -1; e.resolved = true; return { ok: true, state: s, message: "放弃了这次招揽" }; }
   // 找一座有空位的我方城
   const roomCity = [e.cityId, ...s.cities.filter((c) => c.owner === "player" && c.id !== e.cityId).map((c) => c.id)]
     .find((cid) => {
       const c = hanjuCity(s, cid);
       return c && c.owner === "player" && s.generals.filter((g) => g.faction === "player" && g.status === "idle" && g.cityId === cid).length < HANJU_GARRISON_MAX;
     });
-  if (!roomCity) return { ok: false, state, message: "各城驻守已满 5 将，无法加入" };
+  if (!roomCity) {
+    // 各城驻守均满 5 将：允许选将并折算赏金入账，避免既不能选也不能放弃的死局。
+    s.coins += HANJU_FULL_GARRISON_COINS;
+    e.picked = index;
+    e.resolved = true;
+    e.fullComp = HANJU_FULL_GARRISON_COINS;
+    e.coins = (e.coins ?? 0) + HANJU_FULL_GARRISON_COINS;
+    pushLog(s, `各城驻守已满 ${HANJU_GARRISON_MAX} 将，${cand.name} 留赠赏金 +${HANJU_FULL_GARRISON_COINS} 半熟币`, "good");
+    return { ok: true, state: s, message: `${cand.name} 无法入城（各城驻守已满），留赠赏金 +${HANJU_FULL_GARRISON_COINS} 半熟币` };
+  }
   // 若是已在野的武将：直接归队（保留原数值）
   const existing = s.generals.find((g) => g.name === cand.name && g.status === "wander");
   if (existing) {

@@ -2148,7 +2148,7 @@ function FestivalOverlay({
           )}
 
           {chosen && chosenLook && (
-            <div className={s.festReveal} data-fest-reveal={chosen.name}>
+            <div className={s.festReveal} data-fest-reveal={chosen.name} data-full-gift={ev.fullComp && ev.fullComp > 0 ? "1" : "0"}>
               <span className={s.festRevealFace}>
                 {chosenLook.face ? <img src={chosenLook.face} alt={chosen.name} draggable={false} /> : <i>{chosen.name.slice(0, 1)}</i>}
               </span>
@@ -2157,7 +2157,14 @@ function FestivalOverlay({
                 <span>
                   武 {chosen.str} · 智 {chosen.ler} · 速 {chosen.spd} · 俸禄 {HJ.hanjuSalaryOf(chosen)}/月
                 </span>
-                <p>{chosen.name} 很荣幸加入</p>
+                {ev.fullComp && ev.fullComp > 0 ? (
+                  <>
+                    <p>各城驻守已满 {HJ.HANJU_GARRISON_MAX} 将，{chosen.name} 无法入城</p>
+                    <p>留赠赏金 +{ev.fullComp} 半熟币</p>
+                  </>
+                ) : (
+                  <p>{chosen.name} 很荣幸加入</p>
+                )}
               </div>
             </div>
           )}
