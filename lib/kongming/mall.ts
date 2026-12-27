@@ -16,7 +16,7 @@ import { EQUIP_TYPE_LABELS } from "./extra-equipment";
 export type MallTab = "元神" | "武器" | "防具" | "碎片" | "其他";
 export const MALL_TABS: MallTab[] = ["元神", "武器", "防具", "碎片", "其他"];
 export const MALL_TAB_DESC: Record<MallTab, string> = {
-  元神: "随机或指定武将的元神，集齐 10 个可合成 1★ 武将",
+  元神: "随机或指定武将的元神；元神价按本货架武将碎片合成 1 个元神的价格浮动",
   武器: "刀剑枪斧弓戟；金购不超过当前城镇售卖等级，券购可高一档",
   防具: "盔甲盾与护腕、战靴、佩饰；金购不超过当前城镇售卖等级，券购可高一档",
   碎片: "武将碎片，每 10 枚可在「部将 · 元神」页合成 1 个随机常驻武将元神",
@@ -140,13 +140,60 @@ const ITEM_SEEDS: Array<{ target: string; amount: number; gold: number; tickets:
   { target: "智复丹", amount: 1, gold: 2500, tickets: 25, desc: "回复全队谋略点 30（原价 2500 金）" },
 ];
 
-const SOUL_SEEDS: Array<{ id: string; kind: "soul-random" | "soul-rare"; label: string; amount: number; gold: number; tickets: number; desc: string; glyph: string }> = [
-  { id: "soul-random-1", kind: "soul-random", label: "随机武将元神 ×1", amount: 1, gold: 150, tickets: 1, desc: "随机一名常驻武将的元神 ×1，集齐 10 个可合成 1★ 武将", glyph: "魂" },
-  { id: "soul-random-3", kind: "soul-random", label: "随机武将元神 ×3", amount: 3, gold: 400, tickets: 2, desc: "随机一名常驻武将的元神 ×3，集齐 10 个可合成 1★ 武将", glyph: "魂" },
-  { id: "soul-random-10", kind: "soul-random", label: "随机武将元神 ×10", amount: 10, gold: 1200, tickets: 5, desc: "随机一名常驻武将的元神 ×10，可直接合成 1★ 武将或用于升星", glyph: "魂" },
-  { id: "soul-rare-1", kind: "soul-rare", label: "稀有武将元神 ×1", amount: 1, gold: 800, tickets: 4, desc: "随机一名 SSR / Ultra 武将的元神 ×1", glyph: "稀" },
-  { id: "soul-rare-3", kind: "soul-rare", label: "稀有武将元神 ×3", amount: 3, gold: 2200, tickets: 10, desc: "随机一名 SSR / Ultra 武将的元神 ×3", glyph: "稀" },
+const SOUL_SEEDS: Array<{ id: string; kind: "soul-random" | "soul-rare"; label: string; amount: number; desc: string; glyph: string }> = [
+  { id: "soul-random-1", kind: "soul-random", label: "随机武将元神 ×1", amount: 1, desc: "随机一名常驻武将的元神 ×1，集齐 10 个可合成 1★ 武将", glyph: "魂" },
+  { id: "soul-random-3", kind: "soul-random", label: "随机武将元神 ×3", amount: 3, desc: "随机一名常驻武将的元神 ×3，集齐 10 个可合成 1★ 武将", glyph: "魂" },
+  { id: "soul-random-10", kind: "soul-random", label: "随机武将元神 ×10", amount: 10, desc: "随机一名常驻武将的元神 ×10，可直接合成 1★ 武将或用于升星", glyph: "魂" },
+  { id: "soul-rare-1", kind: "soul-rare", label: "稀有武将元神 ×1", amount: 1, desc: "随机一名 SSR / Ultra 武将的元神 ×1", glyph: "稀" },
+  { id: "soul-rare-3", kind: "soul-rare", label: "稀有武将元神 ×3", amount: 3, desc: "随机一名 SSR / Ultra 武将的元神 ×3", glyph: "稀" },
 ];
+
+/**
+ * 元神价格（金）：不再使用旧低价，改为按「本货架武将碎片合成 1 个元神的价格」浮动。
+ * - 随机元神 = 碎片合成价 × 数量（3 个 94 折、10 个 88 折），每个货架 ±12% 浮动；
+ * - 稀有元神 = 碎片合成价 × 2.5 × 数量（3 个 94 折），±15% 浮动；
+ * - 指定常驻武将元神 = 碎片合成价 × 1.4，±12% 浮动。
+ * 取整到 10 金；券价按 100 金 ≈ 1 张券折算。
+ */
+export const SOUL_RARE_PRICE_FACTOR = 2.5;
+export const SOUL_FIXED_PRICE_FACTOR = 1.4;
+
+function roundGoldTo10(n: number): number {
+  return Math.max(10, Math.round((Number(n) || 0) / 10) * 10);
+}
+
+/** 当前货架「武将碎片」合成 1 个元神的价格：在售碎片的每枚均价 × MALL_SHARD_COST，取整到 10 金。 */
+export function shardSynthesisGoldOf(shards: ReadonlyArray<{ amount: number; gold?: number }>): number {
+  let sumGold = 0;
+  let sumAmount = 0;
+  for (const s of shards) {
+    const amount = Math.floor(Number(s.amount) || 0);
+    const gold = Number(s.gold) || 0;
+    if (amount > 0 && gold > 0) {
+      sumGold += gold;
+      sumAmount += amount;
+    }
+  }
+  const fallbackUnit = 75;
+  const unitGold = sumAmount > 0 ? sumGold / sumAmount : fallbackUnit;
+  return roundGoldTo10(unitGold * MALL_SHARD_COST);
+}
+
+function fluctuateGold(base: number, rng: () => number, spread: number): number {
+  const delta = (rng() * 2 - 1) * spread;
+  return roundGoldTo10(base * (1 + delta));
+}
+
+function soulGoldOf(
+  seed: { kind: "soul-random" | "soul-rare"; amount: number },
+  shardSynthGold: number,
+  rng: () => number,
+): number {
+  const rare = seed.kind === "soul-rare";
+  const unitBase = shardSynthGold * (rare ? SOUL_RARE_PRICE_FACTOR : 1);
+  const bulkFactor = seed.amount >= 10 ? 0.88 : seed.amount >= 3 ? 0.94 : 1;
+  return fluctuateGold(unitBase * Math.max(1, seed.amount) * bulkFactor, rng, rare ? 0.15 : 0.12);
+}
 
 const SHARD_SEEDS: Array<{ amount: number; gold: number; tickets: number }> = [
   { amount: 1, gold: 90, tickets: 1 },
@@ -268,35 +315,8 @@ export function mallShelfFor(input: MallShelfInput): Record<MallTab, MallOffer[]
   const rng = mulberry32((input.seed || 1) >>> 0);
   const shelf: Record<MallTab, MallOffer[]> = { 元神: [], 武器: [], 防具: [], 碎片: [], 其他: [] };
 
-  // 元神：5 个通用福袋 + 3 名当日指定的常驻武将（带武将 sprite 立绘），随机取 6 件。
-  const fixedNames = shuffle(input.pool, rng).slice(0, 3);
-  const soulCandidates: MallOffer[] = [
-    ...SOUL_SEEDS.map((s) => ({ ...s, tab: "元神" as const, tier: 0 })),
-    ...fixedNames.map((p) => ({
-      id: `soul-${p.name}-1`,
-      tab: "元神" as const,
-      kind: "soul-fixed" as const,
-      label: `${p.name} 元神 ×1`,
-      target: p.name,
-      amount: 1,
-      tickets: 2,
-      gold: 300,
-      tier: 0,
-      desc: `指定「${p.name}」${p.rarity ? `（${p.rarity}）` : ""}的元神 ×1，集齐 10 个可直接合成 1★ ${p.name}`,
-      glyph: "魂",
-      soulOf: p.name,
-    })),
-  ];
-  shelf.元神 = shuffle(soulCandidates, rng).slice(0, MALL_PER_TAB);
-
-  // 武器 / 防具：金购不超过当前城镇售卖等级，券购可高一档（最多 3 件）。
-  const weapons = input.equipment.filter((e) => WEAPON_TYPES.has(e.equipType));
-  const armors = input.equipment.filter((e) => ARMOR_TYPES.has(e.equipType));
-  shelf.武器 = equipmentShelfFor("武器", weapons, townTier, rng);
-  shelf.防具 = equipmentShelfFor("防具", armors, townTier, rng);
-
-  // 碎片：8 档随机取 6 档。
-  shelf.碎片 = shuffle(SHARD_SEEDS, rng).slice(0, MALL_PER_TAB).map((s) => ({
+  // 碎片：8 档随机取 6 档（先定碎片货架，元神价格按「本货架 10 枚碎片的合成价」浮动）。
+  const shardShelf: MallOffer[] = shuffle(SHARD_SEEDS, rng).slice(0, MALL_PER_TAB).map((s) => ({
     id: `shard-${s.amount}`,
     tab: "碎片" as const,
     kind: "shard" as const,
@@ -308,6 +328,49 @@ export function mallShelfFor(input: MallShelfInput): Record<MallTab, MallOffer[]
     desc: `武将碎片 ×${s.amount}，每 ${MALL_SHARD_COST} 枚可在元神页合成 1 个随机常驻武将元神`,
     glyph: "碎",
   }));
+  shelf.碎片 = shardShelf;
+  const shardSynthGold = shardSynthesisGoldOf(shardShelf);
+  const soulPriceNote = `元神价按本货架碎片合成价浮动（10 枚碎片≈${shardSynthGold} 金）`;
+
+  // 元神：5 个通用福袋 + 3 名当日指定的常驻武将（带武将 sprite 立绘），随机取 6 件。
+  const fixedNames = shuffle(input.pool, rng).slice(0, 3);
+  const soulCandidates: MallOffer[] = [
+    ...SOUL_SEEDS.map((s) => {
+      const gold = soulGoldOf(s, shardSynthGold, rng);
+      return {
+        ...s,
+        tab: "元神" as const,
+        tier: 0,
+        gold,
+        tickets: ticketsOfGold(gold),
+        desc: `${soulPriceNote} · ${s.desc}`,
+      };
+    }),
+    ...fixedNames.map((p) => {
+      const gold = fluctuateGold(shardSynthGold * SOUL_FIXED_PRICE_FACTOR, rng, 0.12);
+      return {
+        id: `soul-${p.name}-1`,
+        tab: "元神" as const,
+        kind: "soul-fixed" as const,
+        label: `${p.name} 元神 ×1`,
+        target: p.name,
+        amount: 1,
+        tickets: ticketsOfGold(gold),
+        gold,
+        tier: 0,
+        desc: `${soulPriceNote} · 指定「${p.name}」${p.rarity ? `（${p.rarity}）` : ""}的元神 ×1，集齐 10 个可直接合成 1★ ${p.name}`,
+        glyph: "魂",
+        soulOf: p.name,
+      };
+    }),
+  ];
+  shelf.元神 = shuffle(soulCandidates, rng).slice(0, MALL_PER_TAB);
+
+  // 武器 / 防具：金购不超过当前城镇售卖等级，券购可高一档（最多 3 件）。
+  const weapons = input.equipment.filter((e) => WEAPON_TYPES.has(e.equipType));
+  const armors = input.equipment.filter((e) => ARMOR_TYPES.has(e.equipType));
+  shelf.武器 = equipmentShelfFor("武器", weapons, townTier, rng);
+  shelf.防具 = equipmentShelfFor("防具", armors, townTier, rng);
 
   // 其他：7 种丹药 / 野营帐 + 稀有坐骑饰品（同样受城镇售卖等级 + 券高一档限制），随机取 6 件。
   const itemOffers: MallOffer[] = ITEM_SEEDS.map((it) => ({

@@ -10518,7 +10518,7 @@ const useSkillInfo = useCallback((name: string) => {
                     <p className={styles.battlePanelTitle}>宝物</p>
                     {battleItems.map((it, i) => (
                       <div key={it.name} data-km-cursor={battle.cursor === i ? "1" : undefined} className={battle.cursor === i ? styles.commandOn : undefined} onClick={() => { mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, cursor: i } } : prev); fireKey("KeyJ"); }}>
-                        <span className={battle.cursor === i ? styles.commandCursor : undefined} />{it.name}<em>× {it.count}</em>
+                        <span className={battle.cursor === i ? styles.commandCursor : undefined} />{it.name}{shopBasePrice(data, it.name) > 0 ? `（原价 ${shopBasePrice(data, it.name)} 金）` : ""}<em>× {it.count}</em>
                       </div>
                     ))}
                     <small>W/S 选择　J 使用（招魂丹 / 回复药需选我方武将）　K 返回</small>
@@ -11616,7 +11616,7 @@ const useSkillInfo = useCallback((name: string) => {
                               }}
                             >
                               <span>{EQUIP_TYPE_LABELS[slot]}</span>
-                              <b>{name ? `${name}${e ? `（${equipSummary(e)}）` : ""}` : "—"}</b>
+                              <b>{name ? `${name}${e ? `（${equipSummary(e)} · 原价 ${e.price} 金）` : ""}` : "—"}</b>
                               <span>{name ? "J 卸下" : ""}</span>
                             </div>
                           );
@@ -11636,7 +11636,7 @@ const useSkillInfo = useCallback((name: string) => {
                                 fireKey("KeyJ");
                               }}
                             >
-                              <span>{it.name}</span>
+                              <span>{it.name}{e && e.price > 0 ? `（原价 ${e.price} 金）` : ""}</span>
                               <em>{e ? equipSummary(e) : ""}</em>
                               <span>× {it.count}</span>
                             </div>
@@ -11785,7 +11785,7 @@ const useSkillInfo = useCallback((name: string) => {
                         fireKey("KeyJ");
                       }}
                     >
-                      <span>{it.name}{data.equipment.get(it.name) ? `（${equipSummary(data.equipment.get(it.name))}）` : ""}</span><span><Money amount={it.price} /></span>
+                      <span>{it.name}{data.equipment.get(it.name) ? `（${equipSummary(data.equipment.get(it.name))}）` : ""}</span><span>原价 {it.price} 金</span>
                     </div>
                   )) : sellList.length > 0 ? sellList.map((entry, i) => (
                     <div
@@ -12024,7 +12024,7 @@ const useSkillInfo = useCallback((name: string) => {
                             className={`${styles.listRow} ${r.cursor === i ? styles.rowOn : ""}`}
                             onClick={() => depositToStorage(r.member, i)}
                           >
-                            <span>{it.name}</span><span>× {it.count}　寄存 1 件</span>
+                            <span>{it.name}{shopBasePrice(data, it.name) > 0 ? `（原价 ${shopBasePrice(data, it.name)} 金）` : ""}</span><span>× {it.count}　寄存 1 件</span>
                           </div>
                         ))}
                         {r.note && <p className={styles.vendorNote}>{r.note}</p>}
@@ -12038,7 +12038,7 @@ const useSkillInfo = useCallback((name: string) => {
                             className={`${styles.listRow} ${r.cursor === i ? styles.rowOn : ""}`}
                             onClick={() => withdrawFromStorage(i)}
                           >
-                            <span>{it.name}</span><span>× {it.count}　取回 1 件</span>
+                            <span>{it.name}{shopBasePrice(data, it.name) > 0 ? `（原价 ${shopBasePrice(data, it.name)} 金）` : ""}</span><span>× {it.count}　取回 1 件</span>
                           </div>
                         ))}
                         {r.note && <p className={styles.vendorNote}>{r.note}</p>}
