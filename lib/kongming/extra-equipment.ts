@@ -7,6 +7,40 @@ import type { EquipmentData } from "./data";
 export const EQUIP_TYPE_LABELS = ["武器", "头盔", "铠甲", "盾牌", "饰品", "护腕", "战靴", "佩饰"];
 export const EQUIP_SLOT_COUNT = EQUIP_TYPE_LABELS.length;
 
+/** 新增三个部位（护腕 5 / 战靴 6 / 佩饰 7）。 */
+export type ExtraEquipType = 5 | 6 | 7;
+
+export interface ExtraEquipSlot {
+  type: ExtraEquipType;
+  /** 部位短名，也是碎片库存的键：护腕 / 战靴 / 佩饰。 */
+  key: string;
+  /** 1 档装备名（千层塔碎片合成产物）。 */
+  itemName: string;
+  /** 1 档碎片名。 */
+  fragmentName: string;
+  /** 2 档装备名（3 件 1 档打造升级产物）。 */
+  tier2Name: string;
+}
+
+/** 三个新增部位：各自 1 档 / 2 档装备名沿用既有档位装备表。 */
+export const EXTRA_EQUIP_SLOTS: ExtraEquipSlot[] = [
+  { type: 5, key: "护腕", itemName: "布护腕", fragmentName: "护腕1档碎片", tier2Name: "皮护腕" },
+  { type: 6, key: "战靴", itemName: "麻鞋", fragmentName: "战靴1档碎片", tier2Name: "皮靴" },
+  { type: 7, key: "佩饰", itemName: "平安结", fragmentName: "佩饰1档碎片", tier2Name: "铜铃" },
+];
+
+/** 三件 1 档打造升级为 1 件 2 档需要消耗的金。 */
+export const EXTRA_FORGE_GOLD = 300;
+/** 打造 2 档需要同部位 1 档装备的件数。 */
+export const EXTRA_FORGE_PARTS = 3;
+
+/** 按部位与档位（1 起）取新增部位装备名。 */
+export function extraEquipNameOf(type: number, tier: number): string | null {
+  const list = EXTRA_EQUIPMENT.filter((e) => e.equipType === type);
+  if (!list.length) return null;
+  return list[Math.max(0, Math.min(list.length - 1, Math.floor(tier) - 1))]?.name ?? null;
+}
+
 /** 装备 stats 索引：0/1 保留，2 攻、3 防、4 武、5 智、6 速、7 暴击、8 闪避。 */
 export function equipCrit(e: EquipmentData | null | undefined) {
   return Number(e?.stats?.[7] ?? 0) || 0;

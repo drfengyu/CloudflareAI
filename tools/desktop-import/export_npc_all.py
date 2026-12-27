@@ -150,13 +150,17 @@ def env_index(env):
 
 
 def export_generic(texture, name: str) -> str | None:
-    """320×40 的八帧 NPC 图 → 512×64 标准条带。"""
+    """320×40 的八帧 NPC 图 → 512×64 标准条带（人物脚底对齐帧内 y=61）。
+
+    每帧是完整的 40×40 格（人物 32px 高位于格内 y=8..39），不能再裁成 32×32，
+    否则下半身会被切掉；居中放进 64×64 帧，与主角 / 静态 NPC 同高同脚底。
+    """
     if texture.size != (320, 40):
         return None
     strip = Image.new("RGBA", (512, 64), (0, 0, 0, 0))
     for i in range(8):
-        frame = texture.crop((40 * i, 0, 40 * i + 32, 32))
-        strip.paste(frame, (i * 64 + 16, 32))
+        frame = texture.crop((40 * i, 0, 40 * i + 40, 40))
+        strip.alpha_composite(frame, (i * 64 + 12, 21))
     label = safe_name(name)
     strip.save(OUT_STRIP / f"{label}.png")
     return label
@@ -371,10 +375,11 @@ def main(levels: list[int]) -> None:
             palettes[str(level)] = pal
         print(f"level{level}: npc={len(mv)} pos={len(ps)} name={len(nm)} palette={len(pal)} strip={len(set(strips))}")
 
-    OUT_MOTION.write_text(json.dumps(motion, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    OUT_POS.write_text(json.dumps(positions, ensure_ascii=False, separators=(",", ":"), sort_keys=True), encoding="utf-8")
-    OUT_NAME.write_text(json.dumps(names, ensure_ascii=False, separators=(",", ":"), sort_keys=True), encoding="utf-8")
-    OUT_PALETTE.write_text(json.dumps(palettes, ensure_ascii=False, separators=(",", ":"), sort_keys=True), encoding="utf-8")
+    if os.environ.get("NPC_STRIPS_ONLY") != "1":
+        OUT_MOTION.write_text(json.dumps(motion, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        OUT_POS.write_text(json.dumps(positions, ensure_ascii=False, separators=(",", ":"), sort_keys=True), encoding="utf-8")
+        OUT_NAME.write_text(json.dumps(names, ensure_ascii=False, separators=(",", ":"), sort_keys=True), encoding="utf-8")
+        OUT_PALETTE.write_text(json.dumps(palettes, ensure_ascii=False, separators=(",", ":"), sort_keys=True), encoding="utf-8")
     print("written", OUT_MOTION, OUT_POS, OUT_NAME, OUT_PALETTE)
 
 

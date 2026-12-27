@@ -87,7 +87,24 @@ import {
   type HanjuState,
 } from "@/lib/kongming/hanju";
 import { HanjuStage } from "./hanju-stage";
-import { EQUIP_SLOT_COUNT, EQUIP_TYPE_LABELS, equipCrit, equipDodge, equipSummary } from "@/lib/kongming/extra-equipment";
+import {
+  EXTRA_EQUIP_SLOTS,
+  EXTRA_FORGE_GOLD,
+  EXTRA_FORGE_PARTS,
+  EQUIP_SLOT_COUNT,
+  EQUIP_TYPE_LABELS,
+  equipCrit,
+  equipDodge,
+  equipSummary,
+} from "@/lib/kongming/extra-equipment";
+import {
+  addEquipFragment,
+  equipFragmentCountOf,
+  equipFragmentSynthCount,
+  normalizeEquipFragments,
+  rollTowerEquipFragment,
+  TOWER_EQUIP_FRAGMENT_CHANCE,
+} from "@/lib/kongming/equip-fragment";
 import type { ActivityCouponView } from "@/lib/activity/coupons";
 import { KongmingCouponPanel } from "./kongming-coupon-panel";
 import { gameAudio } from "@/lib/game/audio";
@@ -245,6 +262,7 @@ type PanelKind =
   | "formations"
   | "souls"
   | "codex"
+  | "forge"
   | "mall"
   | "save"
   | "load"
@@ -570,7 +588,7 @@ function towerCasterKit(
 }
 const GENERIC_ENEMY_NAMES = new Set(["兵士", "山贼", "海贼", "贼兵", "黄巾兵", "黄巾军", "杂兵"]);
 /** 合并进「部将」模块的页签：详情 / 上下阵 / 队列顺序 / 元神 / 图鉴。 */
-const GENERAL_MODULE_KINDS: PanelKind[] = ["generals", "roster", "party", "equipment", "souls", "codex"];
+const GENERAL_MODULE_KINDS: PanelKind[] = ["generals", "roster", "party", "equipment", "souls", "codex", "forge"];
 const GENERAL_MODULE_TABS: { kind: PanelKind; label: string }[] = [
   { kind: "generals", label: "部将详情" },
   { kind: "roster", label: "武将上下阵" },
@@ -578,6 +596,7 @@ const GENERAL_MODULE_TABS: { kind: PanelKind; label: string }[] = [
   { kind: "equipment", label: "装备" },
   { kind: "souls", label: "元神" },
   { kind: "codex", label: "图鉴" },
+  { kind: "forge", label: "打造" },
 ];
 const ROOT_ICONS: Record<string, LucideIcon> = {
   root: Tent,
@@ -863,6 +882,26 @@ function applyMallReward(
     };
   }
   return { patch: {}, note: "已购买" };
+}
+
+/** 所有武将（出战 / 待命 / 暂存）背包里某物品的总数。 */
+function countItemInMembers(members: Member[], name: string): number {
+  return members.reduce((sum, m) => sum + countInBag(m.bag, name), 0);
+}
+
+/** 从多名武将背包里依次扣掉某物品，返回新名册与实际扣掉的数量。 */
+function takeItemFromMembers(members: Member[], name: string, count: number): { members: Member[]; taken: number } {
+  let left = Math.max(0, Math.floor(count));
+  let taken = 0;
+  const next = members.map((m) => {
+    if (left <= 0) return m;
+    const res = removeFromBag(m.bag, name, left);
+    if (res.taken <= 0) return m;
+    left -= res.taken;
+    taken += res.taken;
+    return { ...m, bag: res.bag };
+  });
+  return { members: next, taken };
 }
 
 /** 按当日货架种子重新生成货架并查找某件商品（避免拿旧货架的 offer 下单）。 */
@@ -1330,6 +1369,8 @@ interface SavePayload {
   soulShards?: number;
   /** 元神碎片：野外遭遇战概率掉落的指定敌将（含杂兵）碎片余数，每 5 枚自动合成 1 个对应元神。 */
   soulFragments?: Record<string, number>;
+  /** 护腕 / 战靴 / 佩饰 1 档碎片：千层塔胜利概率掉落，按元神碎片合成数量门槛自动合成 1 档装备。 */
+  equipFragments?: Record<string, number>;
   /** 商城货架：所属自然日（YYYY-MM-DD）、当日已用免费刷新次数、已用券刷新次数、当前货架种子。 */
   mallDate?: string;
   mallFreeUsed?: number;
@@ -1386,6 +1427,8 @@ interface Snap {
   soulShards: number;
   /** 元神碎片：野外遭遇战概率掉落的指定敌将（含杂兵）碎片余数，每 5 枚自动合成 1 个对应元神。 */
   soulFragments: Record<string, number>;
+  /** 护腕 / 战靴 / 佩饰 1 档碎片：千层塔胜利概率掉落，按元神碎片合成数量门槛自动合成 1 档装备。 */
+  equipFragments: Record<string, number>;
   gachaPity: number;
   checkinDates: string[];
   /** 商城货架：所属自然日（YYYY-MM-DD）、当日已用免费刷新次数、已用券刷新次数、当前货架种子。 */
@@ -1606,6 +1649,7 @@ function makeSavePayload(
     checkinDates: s.checkinDates,
     soulShards: s.soulShards,
     soulFragments: s.soulFragments,
+    equipFragments: s.equipFragments,
     mallDate: s.mallDate,
     mallFreeUsed: s.mallFreeUsed,
     mallPaidCount: s.mallPaidCount,
@@ -2029,6 +2073,7 @@ const EMPTY_SNAP: Snap = {  ready: false,
   souls: {},
   soulShards: 0,
   soulFragments: {},
+  equipFragments: {},
   gachaPity: 0,
   checkinDates: [],
   mallDate: "",
@@ -5199,9 +5244,10 @@ export default function KongmingGame({
       const updated = recalcHp(m, leveled.level);
       return { ...updated, level: leveled.level, skills: memberSkillsAtLevel(updated, leveled.level) };
     });
-    // 千层塔胜利：层数前进、记录本期最高层、每 5 层掉金仙丹、每 10 层掉剧情武将元神 ×5。
+    // 千层塔胜利：层数前进、记录本期最高层、每 5 层掉金仙丹、每 10 层掉剧情武将元神 ×5，并概率掉护腕 / 战靴 / 佩饰 1 档碎片。
     let soulsAfter = snapRef.current.souls;
     let soulFragmentsAfter = snapRef.current.soulFragments ?? {};
+    let equipFragmentsAfter = snapRef.current.equipFragments ?? {};
     // 野外遭遇战胜利有概率掉落一件物品 / 道具，直接放进队伍随身物品栏（全队满格则不掉落）。
     let partyFinal = partyLevel;
     const drops: string[] = [];
@@ -5257,6 +5303,29 @@ export default function KongmingGame({
         soulsAfter = { ...soulsAfter, [soulName]: (soulsAfter[soulName] ?? 0) + 5 };
         drops.push(`${soulName}元神 ×5`);
       }
+      // 千层塔概率掉落护腕 / 战靴 / 佩饰 1 档碎片（随机 1–5 个）；集满元神碎片合成门槛（共用）自动合成对应 1 档装备。
+      const fragDrop = rollTowerEquipFragment();
+      if (fragDrop) {
+        const fragCost = sanitizeSoulFragmentCost(soulFragmentCostRef.current);
+        const fragRes = addEquipFragment(equipFragmentsAfter, fragDrop.key, fragDrop.count, fragCost);
+        equipFragmentsAfter = fragRes.fragments;
+        let given = 0;
+        for (let i = 0; i < fragRes.gained; i++) {
+          const res = giveItemToParty(partyFinal, fragDrop.itemName, 1);
+          if (res.left > 0) break;
+          partyFinal = res.party;
+          given += 1;
+        }
+        const kept = fragRes.after + (fragRes.gained - given) * fragCost;
+        if (kept > 0) equipFragmentsAfter = { ...equipFragmentsAfter, [fragDrop.key]: kept };
+        if (given > 0) {
+          drops.push(`${fragDrop.fragmentName} ×${fragDrop.count} → 合成 ${fragDrop.itemName} ×${given}`);
+        } else if (fragRes.gained > 0) {
+          drops.push(`${fragDrop.fragmentName} ×${fragDrop.count}（物品栏已满，碎片 ${kept}/${fragCost} 暂存）`);
+        } else {
+          drops.push(`${fragDrop.fragmentName} ×${fragDrop.count}（${fragRes.after}/${fragCost}）`);
+        }
+      }
     }
     const outcomeTitle = towerFloor > 0
       ? `千层塔 · 第 ${towerFloor} 层`
@@ -5280,6 +5349,7 @@ export default function KongmingGame({
       money: prev.money + rewardMoney,
       souls: soulsAfter,
       soulFragments: soulFragmentsAfter,
+      equipFragments: equipFragmentsAfter,
       towerSeason: towerSeasonId,
       towerFloor: towerFloorNext,
       towerBest: towerBestNext,
@@ -5465,14 +5535,15 @@ export default function KongmingGame({
   useEffect(() => {
     if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return;
     const w = window as unknown as {
-      __kmBattle?: (names: string[], battleName?: string, wild?: boolean) => void;
+      __kmBattle?: (names: string[], battleName?: string, wild?: boolean, towerFloor?: number) => void;
       __kmTalk?: (name: string, profile: string | null, text: string) => void;
       __kmState?: () => unknown;
       __kmWalkTo?: (x: number, y: number) => Promise<string>;
       __kmNpcs?: () => unknown;
     };
     // battleName 用来拉一场带 `enemyStats` 的剧情战（含敌方谋略点与可摆阵形）。
-    w.__kmBattle = (names, battleName, wild) => {
+    w.__kmBattle = (names, battleName, wild, towerFloor) => {
+      if (towerFloor && towerFloor > 0) { void runBattle(names, { towerFloor }); return; }
       void runBattle(names, wild ? { wild: true } : battleName ? { name: battleName } : undefined);
     };
     w.__kmTalk = (name, profile, text) => { void talk(name, profile, text); };
@@ -5577,6 +5648,7 @@ export default function KongmingGame({
         towerBest: s.towerBest,
         souls: s.souls,
         soulFragments: s.soulFragments ?? {},
+        equipFragments: s.equipFragments ?? {},
         soulFragmentCost: soulFragmentCostRef.current,
         ytSeason: s.ytSeason,
         hanjuScene: s.hanjuScene,
@@ -6843,6 +6915,7 @@ const openShop = useCallback(async () => {
       flags: save.flags && typeof save.flags === "object" && !Array.isArray(save.flags) ? save.flags : {},
       souls: save.souls && typeof save.souls === "object" && !Array.isArray(save.souls) ? save.souls : {},
       soulFragments: save.soulFragments && typeof save.soulFragments === "object" && !Array.isArray(save.soulFragments) ? save.soulFragments : {},
+      equipFragments: save.equipFragments && typeof save.equipFragments === "object" && !Array.isArray(save.equipFragments) ? save.equipFragments : {},
       storage: Array.isArray(save.storage) ? save.storage : [],
       x: Number.isFinite(Number(save.x)) ? Math.round(Number(save.x)) : 0,
       y: Number.isFinite(Number(save.y)) ? Math.round(Number(save.y)) : 0,
@@ -6988,6 +7061,7 @@ const openShop = useCallback(async () => {
     // 后台调低元神碎片合成数量后，读档时把超出新门槛的碎片折算成对应元神，避免显示 x/门槛 且长期不合成。
     const loadSoulFragments = normalizeSoulFragments(save.soulFragments);
     const rebasedLoad = rebaseSoulFragments(loadSoulFragments, loadSouls, soulFragmentCostRef.current);
+    const loadEquipFragments = normalizeEquipFragments(save.equipFragments);
     const loadStorage = normalizeBag(save.storage);
     const loadCheckinDates = Array.isArray(save.checkinDates)
       ? Array.from(new Set(save.checkinDates.filter((x): x is string => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x)))).slice(-120)
@@ -7018,6 +7092,7 @@ const openShop = useCallback(async () => {
       souls: rebasedLoad.souls,
       soulShards: Math.max(0, Math.floor(Number(save.soulShards) || 0)),
       soulFragments: rebasedLoad.fragments,
+      equipFragments: loadEquipFragments,
       mallDate: typeof save.mallDate === "string" ? save.mallDate : "",
       mallFreeUsed: Math.max(0, Math.floor(Number(save.mallFreeUsed) || 0)),
       mallPaidCount: Math.max(0, Math.floor(Number(save.mallPaidCount) || 0)),
@@ -7675,7 +7750,75 @@ const synthesizeSoulShard = useCallback(() => {
   if (note) toast(note);
 }, [currentData, mutate, toast]);
 
-  /** 每日签到：按本地自然日领取当天（周一至周日对应）的物品奖励，并写入 checkinDates。 */
+  /** 部将 · 打造：用护腕 / 战靴 / 佩饰 1 档碎片合成 1 档装备，或 3 件 1 档 + 金打造为 2 档装备。 */
+const forgeEquipSlot = useCallback((row: number) => {
+  const s = snapRef.current;
+  const slotIdx = clamp(Math.floor(row / 2), 0, EXTRA_EQUIP_SLOTS.length - 1);
+  const slot = EXTRA_EQUIP_SLOTS[slotIdx];
+  if (!slot) return;
+  const action = row % 2 === 0 ? "synth" : "forge";
+  const fragCost = sanitizeSoulFragmentCost(soulFragmentCostRef.current);
+  let note = "";
+  if (action === "synth") {
+    const have = equipFragmentCountOf(s.equipFragments, slot.key);
+    if (have < fragCost) {
+      toast(`${slot.fragmentName}不足：合成需要 ${fragCost} 枚，现有 ${have} 枚`);
+      return;
+    }
+    mutate((prev) => {
+      const left = equipFragmentCountOf(prev.equipFragments, slot.key);
+      if (left < fragCost) return prev;
+      const res = giveItemToParty(prev.party, slot.itemName, 1);
+      if (res.left > 0) {
+        note = "随身物品栏已满，请先整理后再合成";
+        return prev.panel ? { ...prev, panel: { ...prev.panel, note } } : prev;
+      }
+      const nextFrag = { ...(prev.equipFragments ?? {}) };
+      const after = left - fragCost;
+      if (after > 0) nextFrag[slot.key] = after;
+      else delete nextFrag[slot.key];
+      note = `消耗 ${slot.fragmentName} ×${fragCost}，合成 ${slot.itemName} ×1（已放入随身物品栏）`;
+      return { ...prev, party: res.party, equipFragments: nextFrag, panel: prev.panel ? { ...prev.panel, note } : prev.panel };
+    });
+    if (note) toast(note);
+    return;
+  }
+  const haveTier1 = countItemInMembers([...s.party, ...s.reserve, ...s.archived], slot.itemName);
+  if (haveTier1 < EXTRA_FORGE_PARTS) {
+    toast(`打造 ${slot.tier2Name} 需要 ${slot.itemName} ×${EXTRA_FORGE_PARTS}，现有 ${haveTier1} 件`);
+    return;
+  }
+  if (s.money < EXTRA_FORGE_GOLD) {
+    toast(`金不足：打造 ${slot.tier2Name} 需要 ${EXTRA_FORGE_GOLD} 金，现有 ${s.money} 金`);
+    return;
+  }
+  mutate((prev) => {
+    if (countItemInMembers([...prev.party, ...prev.reserve, ...prev.archived], slot.itemName) < EXTRA_FORGE_PARTS) return prev;
+    if (prev.money < EXTRA_FORGE_GOLD) return prev;
+    const p = takeItemFromMembers(prev.party, slot.itemName, EXTRA_FORGE_PARTS);
+    const r = takeItemFromMembers(prev.reserve, slot.itemName, EXTRA_FORGE_PARTS - p.taken);
+    const a = takeItemFromMembers(prev.archived, slot.itemName, EXTRA_FORGE_PARTS - p.taken - r.taken);
+    if (p.taken + r.taken + a.taken < EXTRA_FORGE_PARTS) return prev;
+    const given = giveItemToParty(p.members, slot.tier2Name, 1);
+    if (given.left > 0) {
+      note = "随身物品栏已满，请先整理后再打造";
+      return prev.panel ? { ...prev, panel: { ...prev.panel, note } } : prev;
+    }
+    note = `消耗 ${slot.itemName} ×${EXTRA_FORGE_PARTS} + ${EXTRA_FORGE_GOLD} 金，打造 ${slot.tier2Name} ×1`;
+    return {
+      ...prev,
+      party: given.party,
+      reserve: r.members,
+      archived: a.members,
+      money: prev.money - EXTRA_FORGE_GOLD,
+      activityConsumeGold: (prev.activityConsumeGold ?? 0) + EXTRA_FORGE_GOLD,
+      panel: prev.panel ? { ...prev.panel, note } : prev.panel,
+    };
+  });
+  if (note) toast(note);
+}, [giveItemToParty, mutate, toast]);
+
+/** 每日签到：按本地自然日领取当天（周一至周日对应）的物品奖励，并写入 checkinDates。 */
   const claimDailyCheckin = useCallback(() => {
     const now = new Date();
     const today = localDateKey(now);
@@ -8032,6 +8175,7 @@ const useSkillInfo = useCallback((name: string) => {
       souls: {},
       soulShards: 0,
       soulFragments: {},
+      equipFragments: {},
       gachaPity: 0,
       checkinDates: [],
       mallDate: "",
@@ -8947,6 +9091,14 @@ const useSkillInfo = useCallback((name: string) => {
         }
         return;
       }
+      if (p.kind === "forge") {
+        if (key === "KeyK") { closePanel(); return; }
+        // 打造页：每部位两行（碎片合成 1 档 / 3 件 1 档 + 金打造 2 档），W/S 选择，J 执行。
+        const total = Math.max(1, EXTRA_EQUIP_SLOTS.length * 2);
+        if (key === "KeyW" || key === "KeyS") mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: (prev.panel.cursor + (key === "KeyW" ? total - 1 : 1)) % total } } : prev);
+        if (key === "KeyJ") forgeEquipSlot(clamp(p.cursor, 0, total - 1));
+        return;
+      }
       if (p.kind === "codex") {
         if (key === "KeyK") { closePanel(); return; }
         const entries = dataRef.current ? codexEntriesOf(dataRef.current, s.party, s.reserve, s.souls) : [];
@@ -9206,7 +9358,7 @@ const useSkillInfo = useCallback((name: string) => {
       else if (key === "KeyJ") void interact();
       else if (key === "KeyK") closePanel();
     }
-  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, claimDailyCheckin, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, refreshMallShelf, saveGame, sellShopItem, startNewGame, startTowerFloor, startYellowTurban, swapReserveWithParty, synthesizeMember, synthesizeSoulShard, toast, transferItem, unequipItem, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
+  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, claimDailyCheckin, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, forgeEquipSlot, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, refreshMallShelf, saveGame, sellShopItem, startNewGame, startTowerFloor, startYellowTurban, swapReserveWithParty, synthesizeMember, synthesizeSoulShard, toast, transferItem, unequipItem, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
 
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
@@ -9580,6 +9732,7 @@ const useSkillInfo = useCallback((name: string) => {
     formations: "阵形",
     souls: "元神",
     codex: "图鉴",
+    forge: "打造",
     mall: "商城",
     checkin: "每日签到",
     summon: "常驻召唤",
@@ -10829,8 +10982,9 @@ const useSkillInfo = useCallback((name: string) => {
                         {floor % 10 === 0
                           ? <span className={styles.towerSoulReward}><Gem size="1em" /> {soulName ?? "剧情武将"}元神 <b>×5</b></span>
                           : <span><Gem size="1em" /> 第 {soulFloor} 层必掉 {soulName ?? "剧情武将"}元神 ×5</span>}
+                        <span><Shield size="1em" /> 护腕 / 战靴 / 佩饰 1 档碎片 <b>概率 ×1–5</b></span>
                       </div>
-                      <p className={styles.checkinNote}>每 5 层额外掉落金仙丹 ×1；每 10 层额外掉落剧情武将元神 ×5，可直接用于升星或合成。</p>
+                      <p className={styles.checkinNote}>每 5 层额外掉落金仙丹 ×1；每 10 层额外掉落剧情武将元神 ×5，可直接用于升星或合成；每层胜利有 {(TOWER_EQUIP_FRAGMENT_CHANCE * 100).toFixed(0)}% 概率掉落护腕 / 战靴 / 佩饰之一的 1 档碎片 ×1–5，集满 {sanitizeSoulFragmentCost(soulFragmentCost)} 枚自动合成对应 1 档装备，3 件 1 档 + {EXTRA_FORGE_GOLD} 金可在「部将 · 打造」页打造为 2 档。</p>
                     </div>
                     <div className={styles.summonFoot}>
                       <button type="button" className={styles.towerStartBtn} onClick={startTowerFloor} disabled={season.status !== "active"}>
@@ -11207,6 +11361,69 @@ const useSkillInfo = useCallback((name: string) => {
                       </span>
                     </div>
                     <p className={styles.partyHint}>W/S 选择　J 升星／合成 1★／碎片合成元神　K 返回</p>
+                  </div>
+                );
+              })()}
+
+              {panel.kind === "forge" && (() => {
+                const fragCost = sanitizeSoulFragmentCost(soulFragmentCost);
+                const allMembers = [...s.party, ...s.reserve, ...s.archived];
+                return (
+                  <div className={styles.panelBody} data-km-scroll="1" data-km-forge-page="1">
+                    <div className={styles.moneyLine}>
+                      持有 <Money amount={s.money} />
+                      <span className={styles.formationHint}>千层塔掉落碎片 · 集满 {fragCost} 枚自动合成 1 档 · {EXTRA_FORGE_PARTS} 件 1 档 + {EXTRA_FORGE_GOLD} 金打造 2 档</span>
+                    </div>
+                    <p className={styles.formationHint}>护腕 / 战靴 / 佩饰不开放武器店与商城售卖，只能由千层塔碎片合成与打造升级；各档装备名称与效果沿用既有档位。</p>
+                    {EXTRA_EQUIP_SLOTS.map((slot, si) => {
+                      const frag = equipFragmentCountOf(s.equipFragments, slot.key);
+                      const synthN = equipFragmentSynthCount(s.equipFragments, slot.key, fragCost);
+                      const t1 = countItemInMembers(allMembers, slot.itemName);
+                      const t2 = countItemInMembers(allMembers, slot.tier2Name);
+                      const synthRow = si * 2;
+                      const forgeRow = si * 2 + 1;
+                      return (
+                        <div key={slot.key} data-km-forge-slot={slot.key}>
+                          <div className={styles.invTitle}>{slot.key} · 1 档碎片与打造</div>
+                          <div
+                            data-km-cursor={panel.cursor === synthRow ? "1" : undefined}
+                            data-km-forge={`${slot.key}-synth`}
+                            className={`${styles.listRow} ${panel.cursor === synthRow ? styles.rowOn : ""}`}
+                            onClick={() => {
+                              mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: synthRow } } : prev);
+                              fireKey("KeyJ");
+                            }}
+                          >
+                            <span>{slot.fragmentName} {frag}/{fragCost}</span>
+                            <span>
+                              {synthN > 0
+                                ? `◆ J 合成 ${slot.itemName} ×1（可合成 ${synthN} 件）`
+                                : `集满 ${fragCost} 枚自动合成 ${slot.itemName}（现有 ${frag}/${fragCost}）`}
+                            </span>
+                          </div>
+                          <div
+                            data-km-cursor={panel.cursor === forgeRow ? "1" : undefined}
+                            data-km-forge={`${slot.key}-forge`}
+                            className={`${styles.listRow} ${panel.cursor === forgeRow ? styles.rowOn : ""}`}
+                            onClick={() => {
+                              mutate((prev) => prev.panel ? { ...prev, panel: { ...prev.panel, cursor: forgeRow } } : prev);
+                              fireKey("KeyJ");
+                            }}
+                          >
+                            <span>{slot.itemName} ×{t1} → {slot.tier2Name} ×{t2}</span>
+                            <span>
+                              {t1 >= EXTRA_FORGE_PARTS
+                                ? (s.money >= EXTRA_FORGE_GOLD
+                                  ? `◆ J 打造 ${slot.tier2Name}（消耗 ${slot.itemName} ×${EXTRA_FORGE_PARTS} + ${EXTRA_FORGE_GOLD} 金）`
+                                  : `金不足：打造 ${slot.tier2Name} 需 ${EXTRA_FORGE_GOLD} 金（现有 ${s.money} 金）`)
+                                : `打造 ${slot.tier2Name} 需 ${slot.itemName} ×${EXTRA_FORGE_PARTS} + ${EXTRA_FORGE_GOLD} 金（现有 ${t1} 件）`}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {panel.note && <div className={styles.mallNote}>提示：<b>{panel.note}</b></div>}
+                    <p className={styles.partyHint}>W/S 选择　J 合成 1 档装备／打造 2 档装备　Q/E 切换页签　K 返回</p>
                   </div>
                 );
               })()}

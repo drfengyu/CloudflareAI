@@ -16,10 +16,10 @@ import { EQUIP_TYPE_LABELS } from "./extra-equipment";
 export type MallTab = "元神" | "武器" | "防具" | "碎片" | "其他";
 export const MALL_TABS: MallTab[] = ["元神", "武器", "防具", "碎片", "其他"];
 export const MALL_TAB_DESC: Record<MallTab, string> = {
-  元神: "随机或指定武将的元神；元神价按本货架武将碎片合成 1 个元神的价格浮动",
+  元神: "随机或指定武将的元神",
   武器: "刀剑枪斧弓戟；金购不超过当前城镇售卖等级，券购可高一档",
-  防具: "盔甲盾与护腕、战靴、佩饰；金购不超过当前城镇售卖等级，券购可高一档",
-  碎片: "武将碎片，每 10 枚可在「部将 · 元神」页合成 1 个随机常驻武将元神",
+  防具: "头盔、铠甲与盾牌；金购不超过当前城镇售卖等级，券购可高一档",
+  碎片: "武将碎片，可在「部将 · 元神」页合成随机常驻武将元神",
   其他: "回复丹药、野营帐与稀有坐骑饰品",
 };
 
@@ -131,13 +131,13 @@ const ITEM_ART: Record<string, string> = {
 };
 
 const ITEM_SEEDS: Array<{ target: string; amount: number; gold: number; tickets: number; desc: string }> = [
-  { target: "赤心丹", amount: 2, gold: 100, tickets: 1, desc: "回复单体兵力（原价 50 金 / 个）" },
-  { target: "招魂丹", amount: 1, gold: 100, tickets: 1, desc: "复活阵亡武将并回满兵力（原价 100 金）" },
-  { target: "铜仙丹", amount: 1, gold: 100, tickets: 1, desc: "回复单体兵力 500×10（原价 100 金）" },
-  { target: "银仙丹", amount: 1, gold: 500, tickets: 5, desc: "回复单体兵力 1000×10（原价 500 金）" },
-  { target: "金仙丹", amount: 1, gold: 1000, tickets: 10, desc: "回复单体兵力 4500×10（原价 1000 金）" },
-  { target: "野营帐", amount: 1, gold: 1000, tickets: 10, desc: "全队兵力与 SP 回满（原价 1000 金）" },
-  { target: "智复丹", amount: 1, gold: 2500, tickets: 25, desc: "回复全队谋略点 30（原价 2500 金）" },
+  { target: "赤心丹", amount: 2, gold: 100, tickets: 1, desc: "回复单体兵力" },
+  { target: "招魂丹", amount: 1, gold: 100, tickets: 1, desc: "复活阵亡武将并回满兵力" },
+  { target: "铜仙丹", amount: 1, gold: 100, tickets: 1, desc: "回复单体兵力 500×10" },
+  { target: "银仙丹", amount: 1, gold: 500, tickets: 5, desc: "回复单体兵力 1000×10" },
+  { target: "金仙丹", amount: 1, gold: 1000, tickets: 10, desc: "回复单体兵力 4500×10" },
+  { target: "野营帐", amount: 1, gold: 1000, tickets: 10, desc: "全队兵力与 SP 回满" },
+  { target: "智复丹", amount: 1, gold: 2500, tickets: 25, desc: "回复全队谋略点 30" },
 ];
 
 const SOUL_SEEDS: Array<{ id: string; kind: "soul-random" | "soul-rare"; label: string; amount: number; desc: string; glyph: string }> = [
@@ -231,9 +231,10 @@ export interface MallShelfInput {
   equipment: MallEquipInfo[];
 }
 
-/** 武器 / 防具分区对应的装备部位（原版 0 武器；1 头盔 / 2 铠甲 / 3 盾牌；新增 5 护腕 / 6 战靴 / 7 佩饰）。 */
+/** 武器 / 防具分区对应的装备部位（原版 0 武器；1 头盔 / 2 铠甲 / 3 盾牌）。
+ * 护腕（5）/ 战靴（6）/ 佩饰（7）不开放商城售卖，也不支持金购 / 券购，只能由千层塔碎片合成或打造升级获得。 */
 const WEAPON_TYPES = new Set([0]);
-const ARMOR_TYPES = new Set([1, 2, 3, 5, 6, 7]);
+const ARMOR_TYPES = new Set([1, 2, 3]);
 /** 原版 4 类稀有坐骑 / 书籍 / 宝饰：放进「其他」当奢侈品。 */
 const LUXURY_TYPES = new Set([4]);
 
@@ -262,7 +263,7 @@ function equipmentOffersOf(
       amount: 1,
       tickets: ticketsOfGold(eq.price),
       tier,
-      desc: `${EQUIP_TYPE_LABELS[eq.equipType] ?? "装备"} · ${eq.summary}（原价 ${eq.price} 金）`,
+      desc: `${EQUIP_TYPE_LABELS[eq.equipType] ?? "装备"} · ${eq.summary}`,
       glyph: equipGlyph(eq.name),
     };
     if (tier <= townTier) goldPool.push({ ...base, gold: eq.price });
@@ -325,12 +326,11 @@ export function mallShelfFor(input: MallShelfInput): Record<MallTab, MallOffer[]
     tickets: s.tickets,
     gold: s.gold,
     tier: 0,
-    desc: `武将碎片 ×${s.amount}，每 ${MALL_SHARD_COST} 枚可在元神页合成 1 个随机常驻武将元神`,
+    desc: `武将碎片 ×${s.amount}，集齐后可在「部将 · 元神」页合成随机常驻武将元神`,
     glyph: "碎",
   }));
   shelf.碎片 = shardShelf;
   const shardSynthGold = shardSynthesisGoldOf(shardShelf);
-  const soulPriceNote = `元神价按本货架碎片合成价浮动（10 枚碎片≈${shardSynthGold} 金）`;
 
   // 元神：5 个通用福袋 + 3 名当日指定的常驻武将（带武将 sprite 立绘），随机取 6 件。
   const fixedNames = shuffle(input.pool, rng).slice(0, 3);
@@ -343,7 +343,7 @@ export function mallShelfFor(input: MallShelfInput): Record<MallTab, MallOffer[]
         tier: 0,
         gold,
         tickets: ticketsOfGold(gold),
-        desc: `${soulPriceNote} · ${s.desc}`,
+        desc: s.desc,
       };
     }),
     ...fixedNames.map((p) => {
@@ -358,7 +358,7 @@ export function mallShelfFor(input: MallShelfInput): Record<MallTab, MallOffer[]
         tickets: ticketsOfGold(gold),
         gold,
         tier: 0,
-        desc: `${soulPriceNote} · 指定「${p.name}」${p.rarity ? `（${p.rarity}）` : ""}的元神 ×1，集齐 10 个可直接合成 1★ ${p.name}`,
+        desc: `指定「${p.name}」${p.rarity ? `（${p.rarity}）` : ""}的元神 ×1`,
         glyph: "魂",
         soulOf: p.name,
       };

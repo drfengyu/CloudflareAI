@@ -1,4 +1,5 @@
 import type { Scene, SceneEvent } from "./data";
+import { COMPLETION_NPCS } from "./completion-npcs";
 
 /**
  * 原版导出时 `QuestEvent` 的 TypeTree 读取失败会被静默跳过，导致第二章
@@ -190,6 +191,29 @@ export function patchMissingStoryEvents(scenes: Scene[]): Scene[] {
         ev.show = "";
         ev.startHide = false;
       }
+    }
+  }
+  // 已擦除底图静态小人的村庄 / 营寨：补回对应的常显动态路人事件。
+  for (const [levelText, list] of Object.entries(COMPLETION_NPCS)) {
+    const scene = scenes.find((s) => s.level === Number(levelText));
+    if (!scene) continue;
+    for (const npc of list) {
+      if (scene.events.some((e) => String(e.id) === npc.event)) continue;
+      scene.events.push({
+        id: npc.event,
+        when: 2,
+        pos: [npc.pos[0], npc.pos[1]],
+        go: 0,
+        params: [],
+        names: [],
+        show: "",
+        hide: "",
+        // 常显路人：不限章节（如 level41 荆州村落在第三章才登场，不能沿用第一事件的 null→第二章兜底）。
+        chapter: null,
+        battles: [],
+        startHide: false,
+        hideAfter: false,
+      });
     }
   }
   return scenes;

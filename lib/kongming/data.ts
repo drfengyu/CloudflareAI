@@ -8,8 +8,8 @@ import npcPaletteData from "./npc-palette.json";
 import npcPositionData from "./npc-positions.json";
 import shopNpcData from "./shop-npcs.json";
 import { installCouponRoom, isCouponRoomLevel } from "./coupon-room";
-import { EXTRA_EQUIPMENT, extraEquipmentOfTier } from "./extra-equipment";
-import { equipmentTierOfPrice } from "./mall";
+import { COMPLETION_PALETTES, completionNpcFor } from "./completion-npcs";
+import { EXTRA_EQUIPMENT } from "./extra-equipment";
 import { patchMissingStoryEvents } from "./missing-events";
 import { patchSceneLinks } from "./scene-links";
 
@@ -353,19 +353,9 @@ export function loadGameData(): Promise<GameData> {
     for (const c of content.characters) if (c.name) characters.set(c.name, c);
     const equipment = new Map(content.equipment.map((e) => [e.name, e]));
     // 新增部位装备（护腕 / 战靴 / 佩饰）及其暴击、闪避加成。
+    // 仅注册进装备表供背包 / 装备 / 打造使用；武器店与商城均不售卖这三个部位。
     content.equipment.push(...EXTRA_EQUIPMENT);
     for (const e of EXTRA_EQUIPMENT) equipment.set(e.name, e);
-    // 各区域武器店按自身装备档位补入对应档位的新部位装备，形成区域递升。
-    for (const shop of content.shops) {
-      if (!/武器店$/.test(shop.name)) continue;
-      const prices = shop.items.map((n) => equipment.get(n)?.price ?? 0);
-      const maxPrice = Math.max(0, ...prices);
-      const tier = maxPrice > 0 ? equipmentTierOfPrice(maxPrice) : 2;
-      for (const type of [5, 6, 7]) {
-        const extra = extraEquipmentOfTier(type, tier);
-        if (extra && !shop.items.includes(extra.name)) shop.items.push(extra.name);
-      }
-    }
     const items = new Map(content.items.map((i) => [i.name, i]));
     const skills = new Map(content.skills.map((s) => [s.name, s]));
     const formations = new Map(content.formations.map((f) => [f.name, f]));
@@ -557,6 +547,11 @@ export function npcMotionFor(
     if (found) return found;
   }
   if (isCouponRoomLevel(level) && isCouponClerkEvent(eventId)) return { ...COUPON_CLERK_MOTION };
+  // 底图静态路人擦除后补回的动态路人（会走、会换帧、按配色着色）。
+  const completion = completionNpcFor(level, eventId);
+  if (completion) {
+    return { speed: 6, wait: 2.5, area: [3, 2], dirs: [0, 1, 2, 3], base: [completion.pos[0], completion.pos[1]], strip: completion.strip };
+  }
   // 荥阳小屋 12057（武将）原本因导出丢失事件，npc-motion 里也缺这一条。
   if (level === 32 && String(eventId) === "12057") {
     return { speed: 0, wait: 2.5, area: [0, 0], dirs: [0, 1, 2, 3], base: [8, 4], face: 0, strip: "中年" };
@@ -571,6 +566,8 @@ export function npcNameFor(
   pos?: number[] | null,
 ): string | null {
   if (level == null || !eventId) return null;
+  const completion = completionNpcFor(level, eventId);
+  if (completion) return completion.strip;
   const table = npcNameData as unknown as Record<string, Record<string, string>>;
   const rows = table[String(level)];
   if (!rows) return null;
@@ -599,6 +596,8 @@ export function npcPaletteFor(
     if (found) return found;
   }
   if (isCouponRoomLevel(level) && isCouponClerkEvent(eventId)) return { ...COUPON_CLERK_PALETTE };
+  const completion = completionNpcFor(level, eventId);
+  if (completion) return { ...COMPLETION_PALETTES[completion.palette] };
   if (level === 32 && String(eventId) === "12057") {
     return { first: [0.4392, 0.8784, 0.4471, 1], second: [0.4706, 0.251, 0, 1], three: [0, 0, 0, 0], use3: false };
   }

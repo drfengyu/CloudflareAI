@@ -1,3 +1,14 @@
+## [0.108.84] - 2026-12-27
+
+### 千层塔护腕 / 战靴 / 佩饰碎片与打造；清理底图烘焙小人并补全动态 NPC
+
+- **千层塔三部位 1 档碎片**（`lib/kongming/equip-fragment.ts`、`lib/kongming/extra-equipment.ts`、`components/kongming/kongming-game.tsx`）：千层塔每场胜利 35% 概率掉落「护腕 / 战靴 / 佩饰」其中之一的 1 档碎片，数量随机 1–5 个并显示在战利品行（如「护腕1档碎片 ×2 → 合成 布护腕 ×1」）。碎片合成门槛与元神碎片共用网页管理端的「元神合成数量」设定（默认 10 枚）；集满自动合成对应部位 1 档装备（布护腕 / 麻鞋 / 平安结），背包满时碎片暂存。存档新增 `equipFragments` 字段，旧档缺省兼容为空。
+- **部将 · 打造页**（`GENERAL_MODULE_KINDS` 新增 `forge` 页签、`forgeEquipSlot`）：每部位可手动用碎片合成 1 档装备；每 3 件 1 档可花 300 金打造为对应 2 档（皮护腕 / 皮靴 / 铜铃），档位装备名称与效果沿用原有注册。键鼠均可操作，扣件扣金后立即生效并写入存档。
+- **武器店与商城不再售卖三部位**（`lib/kongming/mall.ts`、`lib/kongming/data.ts`）：武器店按档位注入 5/6/7 档装备的循环已删除（21 家武器店实测 0 件三部位，装备表仍注册 27 件）；商城防具分区只保留头盔 / 铠甲 / 盾牌，不再上架护腕 / 战靴 / 佩饰，也不支持以金或券购买。商城商品描述统一去掉「原价 xx 金」「元神价按碎片合成价浮动（约 xx 金）」等额外折算说明，卡片只保留名称、效果与售价。
+- **底图烘焙路人转动态 NPC**（`lib/kongming/completion-npcs.ts`、`lib/kongming/missing-events.ts`、`lib/kongming/data.ts`、`public/game-assets/kongming/maps/level21.png`、`level41.png`）：`level22` 冀州东南村 3 处、`level41` 荆州村子·一 3 处底图烘焙的静态路人已擦净，改由常显动态 NPC 按站位、行走条带与绿 / 蓝 / 粉配色绘制并自由漫步，不再出现静态残影或与剧情 NPC 重叠。`level21` 周仓山寨底图上的 3 个烘焙小人即 51201–51203 三名山贼，擦净后只保留原剧情动态山贼，不额外补路人。
+- **NPC 行走条带修复**（`public/game-assets/kongming/npc_walk/*.png`、`tools/desktop-import/export_npc_all.py`）：22 张行走条带按完整身高重导，修复动态 NPC 只显示半截、初始位残留静态贴图与重复显示问题。
+- **实测**：`npx tsc --noEmit`、`npm run build` 通过。`km_tmp_npc3_e2e.mjs` ALL PASS：level22 8 名（5 剧情 + 3 补全）、level41 6 名（3 剧情 + 3 补全）、level21 仅 3 名山贼动态 NPC，全高着色走动，51401 原版对话正常，无 pageerror。`km_tmp_equipfrag_e2e.mjs` ALL PASS：千层塔面板奖励说明、8+2 碎片自动合成布护腕、打造页 3×布护腕 + 300 金 → 皮护腕（金 1000 → 700）、存档持久化、旧档兼容、商城五分区无三部位与金价折算说明。`km_equipfrag_unit.ts`、`km_shops_unit.ts` ALL PASS。
+
 ## [0.108.83] - 2026-12-27
 
 ### 券房按原版武器店 16×15 重做并取消右柜台常驻招募；修复出门落点与第二章冀州东南村 NPC 对话
