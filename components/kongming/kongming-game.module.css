@@ -2046,6 +2046,30 @@
   margin-left: 0.4em;
 }
 
+.soulFragLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35em 0.75em;
+  margin: -0.15em 0 0.65em;
+  padding: 0.4em 0.6em;
+  border: 1px solid rgba(140, 110, 190, 0.28);
+  background: rgba(70, 50, 110, 0.16);
+  color: #9a92ad;
+  letter-spacing: 0.06em;
+  font-size: clamp(9px, 0.95vw, 13px);
+}
+
+.soulFragLine b {
+  color: #cbb6f0;
+  font-weight: 600;
+}
+
+.soulFragLine em {
+  color: #6f6d60;
+  font-style: normal;
+}
+
 .emptyText {
   color: #6f6d60;
   letter-spacing: 0.1em;

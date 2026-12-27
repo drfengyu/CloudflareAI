@@ -129,6 +129,12 @@ import {
   type BagSlot,
   type Rarity,
 } from "@/lib/kongming/progression";
+import {
+  SOUL_FRAGMENT_COST,
+  addSoulFragment,
+  normalizeSoulFragments,
+  pickWildSoulFragment,
+} from "@/lib/kongming/soul-fragment";
 import styles from "./kongming-game.module.css";
 
 type Screen = "loading" | "title" | "prologue" | "field" | "battle" | "gameover";
@@ -1323,6 +1329,8 @@ interface SavePayload {
   checkinDates?: string[];
   /** 武将碎片：商城「碎片」分区购入，每 10 枚可在元神页合成 1 个随机常驻武将元神。 */
   soulShards?: number;
+  /** 元神碎片：野外遭遇战概率掉落的指定敌将（含杂兵）碎片余数，每 5 枚自动合成 1 个对应元神。 */
+  soulFragments?: Record<string, number>;
   /** 商城货架：所属自然日（YYYY-MM-DD）、当日已用免费刷新次数、已用券刷新次数、当前货架种子。 */
   mallDate?: string;
   mallFreeUsed?: number;
@@ -1377,6 +1385,8 @@ interface Snap {
   souls: Record<string, number>;
   /** 武将碎片：商城「碎片」分区购入，每 10 枚可在元神页合成 1 个随机常驻武将元神。 */
   soulShards: number;
+  /** 元神碎片：野外遭遇战概率掉落的指定敌将（含杂兵）碎片余数，每 5 枚自动合成 1 个对应元神。 */
+  soulFragments: Record<string, number>;
   gachaPity: number;
   checkinDates: string[];
   /** 商城货架：所属自然日（YYYY-MM-DD）、当日已用免费刷新次数、已用券刷新次数、当前货架种子。 */
@@ -1596,6 +1606,7 @@ function makeSavePayload(
     gachaPity: s.gachaPity,
     checkinDates: s.checkinDates,
     soulShards: s.soulShards,
+    soulFragments: s.soulFragments,
     mallDate: s.mallDate,
     mallFreeUsed: s.mallFreeUsed,
     mallPaidCount: s.mallPaidCount,
@@ -2018,6 +2029,7 @@ const EMPTY_SNAP: Snap = {  ready: false,
   shopTier: 1,
   souls: {},
   soulShards: 0,
+  soulFragments: {},
   gachaPity: 0,
   checkinDates: [],
   mallDate: "",
@@ -5183,6 +5195,9 @@ export default function KongmingGame({
       const updated = recalcHp(m, leveled.level);
       return { ...updated, level: leveled.level, skills: memberSkillsAtLevel(updated, leveled.level) };
     });
+    // 千层塔胜利：层数前进、记录本期最高层、每 5 层掉金仙丹、每 10 层掉剧情武将元神 ×5。
+    let soulsAfter = snapRef.current.souls;
+    let soulFragmentsAfter = snapRef.current.soulFragments ?? {};
     // 野外遭遇战胜利有概率掉落一件物品 / 道具，直接放进队伍随身物品栏（全队满格则不掉落）。
     let partyFinal = partyLevel;
     const drops: string[] = [];
@@ -5200,9 +5215,21 @@ export default function KongmingGame({
           drops.push(drop);
         }
       }
+      // 独立概率掉落 1 枚随机参战敌方（含杂兵）的元神碎片；同将集满 5 枚自动合成 1 个对应元神。
+      const fragName = d
+        ? pickWildSoulFragment(enemies.map((e) => e.name), (name) => d.characters.has(name))
+        : null;
+      if (fragName) {
+        const res = addSoulFragment(soulFragmentsAfter, soulsAfter, fragName, 1);
+        soulFragmentsAfter = res.fragments;
+        if (res.gained > 0) {
+          soulsAfter = res.souls;
+          drops.push(`${fragName}元神碎片 ×1 → 合成「${fragName}」元神 ×${res.gained}`);
+        } else {
+          drops.push(`${fragName}元神碎片 ×1（${res.after}/${SOUL_FRAGMENT_COST}）`);
+        }
+      }
     }
-    // 千层塔胜利：层数前进、记录本期最高层、每 5 层掉金仙丹、每 10 层掉剧情武将元神 ×5。
-    let soulsAfter = snapRef.current.souls;
     let towerSeasonId = snapRef.current.towerSeason;
     let towerFloorNext = snapRef.current.towerFloor;
     let towerBestNext = snapRef.current.towerBest;
@@ -5247,6 +5274,7 @@ export default function KongmingGame({
       })(),
       money: prev.money + rewardMoney,
       souls: soulsAfter,
+      soulFragments: soulFragmentsAfter,
       towerSeason: towerSeasonId,
       towerFloor: towerFloorNext,
       towerBest: towerBestNext,
@@ -5542,6 +5570,8 @@ export default function KongmingGame({
         towerSeason: s.towerSeason,
         towerFloor: s.towerFloor,
         towerBest: s.towerBest,
+        souls: s.souls,
+        soulFragments: s.soulFragments ?? {},
         ytSeason: s.ytSeason,
         hanjuScene: s.hanjuScene,
         hanju: s.hanju ? {
@@ -6792,6 +6822,7 @@ const openShop = useCallback(async () => {
       archived: Array.isArray(save.archived) ? save.archived.filter((m) => m && typeof m === "object" && typeof m.name === "string" && m.name.trim()) : [],
       flags: save.flags && typeof save.flags === "object" && !Array.isArray(save.flags) ? save.flags : {},
       souls: save.souls && typeof save.souls === "object" && !Array.isArray(save.souls) ? save.souls : {},
+      soulFragments: save.soulFragments && typeof save.soulFragments === "object" && !Array.isArray(save.soulFragments) ? save.soulFragments : {},
       storage: Array.isArray(save.storage) ? save.storage : [],
       x: Number.isFinite(Number(save.x)) ? Math.round(Number(save.x)) : 0,
       y: Number.isFinite(Number(save.y)) ? Math.round(Number(save.y)) : 0,
@@ -6963,6 +6994,7 @@ const openShop = useCallback(async () => {
       shopTier: Math.max(1, Math.floor(Number(save.shopTier) || 1)),
       souls: loadSouls,
       soulShards: Math.max(0, Math.floor(Number(save.soulShards) || 0)),
+      soulFragments: normalizeSoulFragments(save.soulFragments),
       mallDate: typeof save.mallDate === "string" ? save.mallDate : "",
       mallFreeUsed: Math.max(0, Math.floor(Number(save.mallFreeUsed) || 0)),
       mallPaidCount: Math.max(0, Math.floor(Number(save.mallPaidCount) || 0)),
@@ -7979,6 +8011,7 @@ const useSkillInfo = useCallback((name: string) => {
       shopTier: 1,
       souls: {},
       soulShards: 0,
+      soulFragments: {},
       gachaPity: 0,
       checkinDates: [],
       mallDate: "",
@@ -11104,6 +11137,9 @@ const useSkillInfo = useCallback((name: string) => {
                 const entries = soulEntriesOf(s.party, s.reserve, s.souls);
                 const total = Object.values(s.souls).reduce((a, b) => a + Math.max(0, b), 0);
                 const shards = Math.max(0, Math.floor(Number(s.soulShards) || 0));
+                const fragments = Object.entries(s.soulFragments ?? {})
+                  .filter(([, n]) => n > 0)
+                  .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "zh"));
                 const shardRow = entries.length;
                 const shardReady = shards >= MALL_SHARD_COST;
                 return (
@@ -11111,6 +11147,14 @@ const useSkillInfo = useCallback((name: string) => {
                     <div className={styles.moneyLine}>
                       持有元神 <b>{entries.length} 种 · {total} 个</b>　武将碎片 <b>{shards} 枚</b>
                       <span className={styles.formationHint}>1★ 合成 10 · 升星 1→2 需 20 / 2→3 需 50 / 3→4 需 120 / 4→5 需 250</span>
+                    </div>
+                    <div className={styles.soulFragLine} data-km-soul-fragments>
+                      <span>元神碎片（野外遭遇战概率掉落，集满 {SOUL_FRAGMENT_COST} 枚自动合成对应元神）：</span>
+                      {fragments.length === 0
+                        ? <em>暂无</em>
+                        : fragments.map(([name, n]) => (
+                          <b key={name} data-soul-frag={name}>{name} {n}/{SOUL_FRAGMENT_COST}</b>
+                        ))}
                     </div>
                     {entries.length === 0 && <p className={styles.emptyText}>尚无元神（常驻招募重复武将可转化，商城可用金 / 券兑换）</p>}
                     {entries.map((e, i) => {
