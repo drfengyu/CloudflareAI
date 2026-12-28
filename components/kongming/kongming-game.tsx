@@ -3812,23 +3812,77 @@ export default function KongmingGame({
       }
       return { x: 0, y: 0 };
     })();
-    // 店铺入口原先落在门格旁边（例如宿屋入口在 x=6、出口触发格在 x=7），
-    // 进店后要按左/右才能踩回出口。进入店铺时统一落在出口正内侧一格，
-    // 面对店内的同时只要向后/向下走一步即可出门。
-    if (dest && shopNpcFor(scene.level)) {
-      const exit = scene.transitions
-        .filter((t) => t.type === 3 && t.when === 1)
+    // 入口落点与出口对齐：原先只对店铺做了「落到出口正内侧一格」的修正（例如宿屋入口在
+    // x=6、出口触发格在 x=7），其余民房 / 密室 / 洞窟 / 城门入口仍按原版 destination
+    // 坐标落点：贴着地图边界的出口常与落点错开半格到一格，或被夹边到 map.y+0.2，
+    // 进门后朝出口走一步踩不到传送点，必须先按左/右才能出去。这里统一校验：
+    // 若离入口最近的普通出口（楼梯 type=2 是原地换层，不算门）贴着地图边界、而落点朝出口
+    // 方向走两步内踩不到它，就把落点改到出口正内侧一格，朝出口方向走一步即可触发传送。
+    if (dest && scene.map) {
+      const map = scene.map;
+      const inMap = (px: number, py: number) => px >= map.x && px <= map.x + map.w - 1 && py >= map.y && py <= map.y + map.h - 1;
+      const clampToMap = (px: number, py: number) => ({
+        x: Math.min(Math.max(px, map.x + 0.2), map.x + map.w - 1.2),
+        y: Math.min(Math.max(py, map.y + 0.2), map.y + map.h - 1.2),
+      });
+      const nearest = scene.transitions
+        .filter((t) => t.when === 1 && t.type !== 2)
         .map((t) => ({ t, d: Math.hypot(t.pos[0] - dest.pos[0], t.pos[1] - dest.pos[1]) }))
-        .filter((x) => x.d < 3.5)
-        .sort((a, b) => a.d - b.d)[0]?.t;
-      if (exit) {
-        const inwardY = Math.round(exit.pos[1]) + 1;
-        const xs = [Math.floor(exit.pos[0]), Math.ceil(exit.pos[0])]
-          .sort((a, b) => Math.abs(a - exit.pos[0]) - Math.abs(b - exit.pos[0]));
-        const inward = xs
-          .map((x) => ({ x, y: inwardY }))
-          .find((p) => !blockedAt(scene, p.x, p.y));
-        if (inward) raw = inward;
+        .sort((a, b) => a.d - b.d)[0];
+      if (nearest && nearest.d <= 3.5) {
+        const exitPos = nearest.t.pos;
+        // 出口到四条边的距离；最小的是它所在的边界，以及「从内侧朝外走」的方向。
+        const edges: [number, [number, number]][] = [
+          [exitPos[1] - map.y, [0, -1]],
+          [map.y + map.h - 1 - exitPos[1], [0, 1]],
+          [exitPos[0] - map.x, [-1, 0]],
+          [map.x + map.w - 1 - exitPos[0], [1, 0]],
+        ];
+        edges.sort((a, b) => a[0] - b[0]);
+        const [edgeMargin, step] = edges[0];
+        if (edgeMargin <= 1.2) {
+          let exitsOk = false;
+          let walk = clampToMap(raw.x, raw.y);
+          for (let k = 0; k < 2 && !exitsOk; k += 1) {
+            const nx = walk.x + step[0];
+            const ny = walk.y + step[1];
+            if (blockedAt(scene, nx, ny)) break;
+            walk = { x: nx, y: ny };
+            exitsOk = Math.hypot(walk.x - exitPos[0], walk.y - exitPos[1]) < 0.8;
+          }
+          if (!exitsOk) {
+            const tries: { x: number; y: number }[] = [];
+            if (step[0] === 0) {
+              const y = Math.round(exitPos[1]) - step[1];
+              const xs = [Math.floor(exitPos[0]), Math.ceil(exitPos[0]), Math.round(exitPos[0])]
+                .sort((a, b) => Math.abs(a - exitPos[0]) - Math.abs(b - exitPos[0]));
+              for (const x of Array.from(new Set(xs))) tries.push({ x, y });
+            } else {
+              const xs = [Math.floor(exitPos[0]) - step[0], Math.ceil(exitPos[0]) - step[0], Math.round(exitPos[0]) - step[0]];
+              const ys = [Math.floor(exitPos[1]), Math.ceil(exitPos[1]), Math.round(exitPos[1])]
+                .sort((a, b) => Math.abs(a - exitPos[1]) - Math.abs(b - exitPos[1]));
+              for (const x of Array.from(new Set(xs))) for (const y of Array.from(new Set(ys))) tries.push({ x, y });
+            }
+            let bestIn: { x: number; y: number } | null = null;
+            let bestScore = -1;
+            for (const p of tries) {
+              if (!inMap(p.x, p.y)) continue;
+              const c = clampToMap(p.x, p.y);
+              if (blockedAt(scene, c.x, c.y)) continue;
+              const fx = c.x + step[0];
+              const fy = c.y + step[1];
+              if (blockedAt(scene, fx, fy)) continue;
+              if (Math.hypot(fx - exitPos[0], fy - exitPos[1]) >= 0.8) continue;
+              // 优先让「朝出口走的那一步」也落在图内、落点不被夹边。
+              const score = (inMap(fx, fy) ? 4 : 0) + (Math.abs(c.x - p.x) < 1e-6 && Math.abs(c.y - p.y) < 1e-6 ? 2 : 0);
+              if (score > bestScore) {
+                bestScore = score;
+                bestIn = p;
+              }
+            }
+            if (bestIn) raw = bestIn;
+          }
+        }
       }
     }
     const dir: [number, number] = (() => {
