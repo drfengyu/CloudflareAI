@@ -126,6 +126,56 @@
    "modelTexture": "51"
   },
   {
+   "id": 9116,
+   "name": "巡捕兵士",
+   "style": "",
+   "source": "yt",
+   "critRate": 10,
+   "critPower": 1.2,
+   "fixedHp": 0,
+   "weapon": 1,
+   "terrain": 0,
+   "readyX": 1,
+   "stats": [
+    0,
+    0,
+    0,
+    0,
+    80,
+    45,
+    65
+   ],
+   "hpLevel": null,
+   "skills": [],
+   "profile": "黄巾贼",
+   "modelTexture": "51"
+  },
+  {
+   "id": 9117,
+   "name": "狂热道众",
+   "style": "",
+   "source": "yt",
+   "critRate": 10,
+   "critPower": 1.2,
+   "fixedHp": 0,
+   "weapon": 1,
+   "terrain": 0,
+   "readyX": 1,
+   "stats": [
+    0,
+    0,
+    0,
+    0,
+    78,
+    42,
+    60
+   ],
+   "hpLevel": null,
+   "skills": [],
+   "profile": "黄巾贼",
+   "modelTexture": "51"
+  },
+  {
    "id": 9802,
    "name": "赵大牛",
    "style": "",
@@ -1059,6 +1109,54 @@
     0.0
    ],
    "name": "黄暗紫",
+   "texture": "51",
+   "source": "yt"
+  },
+  "巡捕兵士": {
+   "first": [
+    0.42,
+    0.46,
+    0.55,
+    1.0
+   ],
+   "second": [
+    0.12,
+    0.16,
+    0.3,
+    1.0
+   ],
+   "use3": false,
+   "three": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "玄青",
+   "texture": "51",
+   "source": "yt"
+  },
+  "狂热道众": {
+   "first": [
+    0.95,
+    0.76,
+    0.2,
+    1.0
+   ],
+   "second": [
+    0.42,
+    0.12,
+    0.1,
+    1.0
+   ],
+   "use3": false,
+   "three": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "黄褐红",
    "texture": "51",
    "source": "yt"
   },

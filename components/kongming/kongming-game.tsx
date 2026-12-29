@@ -110,8 +110,11 @@ import {
   YT_IDENTITY_MAP,
   YT_RANKS,
   normalizeYtCampaign,
+  rollYtHeroShardDrop,
   ytCompleteChapter,
   ytCreateCampaign,
+  ytGradeOf,
+  ytGradeStatus,
   ytHasOpenNext,
   ytHeroCharacterStats,
   ytOpenChaptersDone,
@@ -415,7 +418,7 @@ const YT_DEFAULT_PALETTE: ModelPalette = {
 };
 
 /** 把战役主角（B 级随机武将）注册进当前 GameData 的角色表与调色板表。 */
-function registerYtHero(data: GameData, st: Pick<YtCampaignState, "heroName" | "heroPortrait" | "heroModel" | "identity" | "statsRoll" | "rank">) {
+function registerYtHero(data: GameData, st: Pick<YtCampaignState, "heroName" | "heroPortrait" | "heroModel" | "identity" | "statsRoll" | "rank" | "grade">) {
   const def = YT_IDENTITY_MAP[st.identity];
   data.characters.set(st.heroName, {
     id: YT_HERO_ID,
@@ -4570,6 +4573,7 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
     const s = snapRef.current;
     const ch = d.content.chapters.find((c) => c.id === s.chapter) ?? d.content.chapters[0];
     const battleStats = battleName ? d.content.enemyStats?.[battleName] : undefined;
+    const ytRankPerk = s.ytCampaign?.active ? ytRankOf(s.ytCampaign.rank) : null;
     const players: BattleUnit[] = s.party.filter((m) => !m.dead).map((m, index) => {
       const st = memberCombatStats(m);
       const c = d.characters.get(m.name);
@@ -4590,8 +4594,8 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
         str: st.str,
         ler: st.ler,
         spd: ytTalent === "youxia" ? Math.round(st.spd * 1.05) : st.spd,
-        atk: st.atk,
-        def: st.def,
+        atk: ytRankPerk && ytRankPerk.partyAtkPct > 0 ? Math.round(st.atk * (1 + ytRankPerk.partyAtkPct / 100)) : st.atk,
+        def: ytRankPerk && ytRankPerk.partyDefPct > 0 ? Math.round(st.def * (1 + ytRankPerk.partyDefPct / 100)) : st.def,
         mp: c?.stats[1] ?? 0,
         weaponBits: c?.weapon ?? 0,
         terrainBits: c?.terrain ?? 0,
@@ -5588,12 +5592,21 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
       return { ...m, hp: u.hp, maxHp: u.maxHp, dead: u.hp <= 0 };
     });
     const towerReward = towerFloor > 0 ? towerRewardForFloor(towerFloor, snapRef.current.level) : null;
-    const rewardMoney = won ? (towerReward
+    const ytWin = snapRef.current.ytCampaign?.active ? snapRef.current.ytCampaign : null;
+    const ytRankWin = ytWin ? ytRankOf(ytWin.rank) : null;
+    const rewardMoneyBase = won ? (towerReward
       ? towerReward.money
       : Math.max(20, (config?.money && config.money > 0 ? config.money : 0) + 30 + snapRef.current.level * 4)) : 0;
-    const rewardExp = won ? (towerReward
+    const rewardExpBase = won ? (towerReward
       ? towerReward.exp
       : Math.max(12, config?.exp && config.exp > 0 ? config.exp : 8 + snapRef.current.level * 2)) : 0;
+    // 黄巾起义职位特权：按位阶提高胜利金与经验（面板可见的军饷加成）。
+    const rewardMoney = ytRankWin && ytRankWin.victoryGoldPct > 0
+      ? Math.round(rewardMoneyBase * (1 + ytRankWin.victoryGoldPct / 100))
+      : rewardMoneyBase;
+    const rewardExp = ytRankWin && ytRankWin.victoryExpPct > 0
+      ? Math.round(rewardExpBase * (1 + ytRankWin.victoryExpPct / 100))
+      : rewardExpBase;
     const leveled = rewardExp > 0
       ? addExp(rewardExp, snapRef.current.level, snapRef.current.exp)
       : { level: snapRef.current.level, exp: snapRef.current.exp, skills: [] as string[], formations: [] as string[] };
@@ -5685,11 +5698,19 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
         }
       }
     }
-    // 黄巾起义「识途」天赋：胜利后全队存活武将回复 5% 兵力（不超过上限）。
-    if (won && snapRef.current.ytCampaign?.active && snapRef.current.ytCampaign.identity === "liumin") {
-      partyFinal = partyFinal.map((m) => (
-        !m.dead && m.hp > 0 ? { ...m, hp: Math.min(m.maxHp, m.hp + Math.ceil(m.maxHp * 0.05)) } : m
-      ));
+    // 黄巾起义：胜利后「识途」天赋与职位特权叠加回复存活武将兵力；并概率掉落主角碎片（章节首领保底 2 片）。
+    let ytHeroShardGain = 0;
+    if (won && ytWin) {
+      const healPct = (ytWin.identity === "liumin" ? 0.05 : 0) + (ytRankWin?.postHealPct ?? 0);
+      if (healPct > 0) {
+        partyFinal = partyFinal.map((m) => (
+          !m.dead && m.hp > 0 ? { ...m, hp: Math.min(m.maxHp, m.hp + Math.ceil(m.maxHp * healPct)) } : m
+        ));
+      }
+      ytHeroShardGain = rollYtHeroShardDrop(config?.name, Math.random);
+      if (ytHeroShardGain > 0) {
+        drops.push(`主角碎片 ×${ytHeroShardGain}（现 ${(ytWin.heroShards ?? 0) + ytHeroShardGain}）`);
+      }
     }
     const outcomeTitle = towerFloor > 0
       ? `千层塔 · 第 ${towerFloor} 层`
@@ -5711,6 +5732,9 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
         return { maxMp: nextLevelMax, mp: clamp(Math.round(nextMax * ratio), 0, nextMax) };
       })(),
       money: prev.money + rewardMoney,
+      ...(ytHeroShardGain > 0 && prev.ytCampaign
+        ? { ytCampaign: { ...prev.ytCampaign, heroShards: (prev.ytCampaign.heroShards ?? 0) + ytHeroShardGain } }
+        : {}),
       souls: soulsAfter,
       soulFragments: soulFragmentsAfter,
       equipFragments: equipFragmentsAfter,
@@ -6042,6 +6066,8 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
           chapter: s.ytCampaign.chapter,
           heroName: s.ytCampaign.heroName,
           rank: s.ytCampaign.rank,
+          grade: s.ytCampaign.grade,
+          heroShards: s.ytCampaign.heroShards,
           companions: s.ytCampaign.companions,
           chapterRewards: s.ytCampaign.chapterRewards,
           clearCount: s.ytCampaign.clearCount,
@@ -8900,6 +8926,63 @@ const forgeEquipSlot = useCallback((row: number) => {
     }
 }, [loadScene, mutate, toast, ytRunFields]);
 
+  /** 主角评级升阶：满足章节/职位/等级/碎片/道具条件后消耗碎片与道具，提升主角属性与攻防。 */
+  const ascendYtHeroGrade = useCallback(() => {
+    const d = currentData();
+    const s = snapRef.current;
+    const yt = s.ytCampaign;
+    if (!d || !yt?.active) {
+      toast("需在黄巾战役进行中升阶");
+      return;
+    }
+    const counts: Record<string, number> = {};
+    for (const m of s.party) {
+      for (const slot of m.bag ?? []) {
+        if (!slot.name || slot.count <= 0) continue;
+        counts[slot.name] = (counts[slot.name] ?? 0) + slot.count;
+      }
+    }
+    const status = ytGradeStatus(yt, s.level, counts);
+    if (!status.next || !status.req) {
+      toast("主角已达最高评级");
+      return;
+    }
+    if (!status.ready) {
+      const unmet = status.conditions.filter((c) => !c.ok).map((c) => c.label);
+      toast(`升阶条件未满足：${unmet.join("；")}`);
+      return;
+    }
+    const req = status.req;
+    const nextGrade = status.next;
+    let partyNext = s.party;
+    for (const it of req.items) {
+      partyNext = takeItemFromParty(partyNext, it.name, it.count).party;
+    }
+    const nextYt: YtCampaignState = {
+      ...yt,
+      grade: nextGrade.id,
+      heroShards: Math.max(0, (yt.heroShards ?? 0) - req.shards),
+    };
+    registerYtHero(d, nextYt);
+    const heroNext = nextYt.heroName;
+    const prevLevel = s.level;
+    mutate((prev) => ({
+      ...prev,
+      party: partyNext.map((m) => {
+        const updated = recalcHp(m, prevLevel);
+        return m.name === heroNext ? { ...updated, hp: updated.maxHp, dead: false } : updated;
+      }),
+      ytCampaign: prev.ytCampaign
+        ? {
+            ...prev.ytCampaign,
+            grade: nextGrade.id,
+            heroShards: Math.max(0, (prev.ytCampaign.heroShards ?? 0) - req.shards),
+          }
+        : prev.ytCampaign,
+    }));
+    toast(`评级晋升：${nextGrade.name}！${nextGrade.desc}`);
+  }, [currentData, mutate, recalcHp, takeItemFromParty, toast]);
+
   /** 面板预览草稿同步给主引擎：键盘 J 开局时直接沿用面板展示的随机身份/姓名/三围。 */
   const ytDraftChange = useCallback((draft: YtCampaignState | null) => {
     ytDraftRef.current = draft;
@@ -11061,6 +11144,32 @@ const useSkillInfo = useCallback((name: string) => {
                     </g>
                   );
                 }
+                // 黄巾战役等自定义事件会在同一条事件里列多名在场人物（如黄巾斥候 + 赵大牛、程远志 + 邓茂），
+                // 主渲染只画 names[0]；其余人物作为同组配角并排绘制并按自己的角色/调色板上色。
+                const extraActors = e.names.slice(1).map((n, idx) => {
+                  const extraName = n.name?.trim() || "";
+                  const extraProfile = n.profile ?? null;
+                  const extraCh = data.characters.get(extraName) ?? data.characters.get(extraProfile ?? "");
+                  const extraModel = extraCh?.modelTexture;
+                  const extraStrip = walkStripForModel(extraModel);
+                  const extraSprite = spriteForModel(extraModel);
+                  if (!extraStrip && !extraSprite) return null;
+                  const extraPalette: ModelPalette | null =
+                    npcPaletteFor(scene?.level, e.id, e.pos)
+                    ?? data.palettes.get(extraName)
+                    ?? data.palettes.get(extraProfile ?? "")
+                    ?? data.palettes.get(extraCh?.name ?? "")
+                    ?? null;
+                  const side = idx % 2 === 0 ? 1 : -1;
+                  return {
+                    key: `${e.id}-extra-${idx}`,
+                    x: sx(p[0] + side * 0.85),
+                    y: sy(p[1]),
+                    strip: extraStrip,
+                    sprite: extraSprite,
+                    palette: extraPalette,
+                  };
+                }).filter((x): x is NonNullable<typeof x> => Boolean(x));
                 return (
                   <g key={`${e.id}-${i}`}>
                     <svg x={ex - WALK_CELL / 2} y={ey - WALK_FOOT} width={WALK_CELL} height={WALK_CELL} viewBox={`0 0 ${WALK_CELL} ${WALK_CELL}`} preserveAspectRatio="xMidYMid meet" overflow="hidden">
@@ -11070,6 +11179,15 @@ const useSkillInfo = useCallback((name: string) => {
                         <TintedSvgSprite src={sprite!} palette={palette} x={0} y={0} width={WALK_CELL} height={WALK_CELL} className={styles.pixel} />
                       )}
                     </svg>
+                    {extraActors.map((extra) => (
+                      <svg key={extra.key} x={extra.x - WALK_CELL / 2} y={extra.y - WALK_FOOT} width={WALK_CELL} height={WALK_CELL} viewBox={`0 0 ${WALK_CELL} ${WALK_CELL}`} preserveAspectRatio="xMidYMid meet" overflow="hidden">
+                        {extra.strip ? (
+                          <TintedSvgSprite src={extra.strip} palette={extra.palette} x={-animFrame * WALK_CELL} y={0} width={WALK_CELL * 8} height={WALK_CELL} className={styles.pixel} />
+                        ) : (
+                          <TintedSvgSprite src={extra.sprite!} palette={extra.palette} x={0} y={0} width={WALK_CELL} height={WALK_CELL} className={styles.pixel} />
+                        )}
+                      </svg>
+                    ))}
                     {name && null}
                   </g>
                 );
@@ -12038,6 +12156,14 @@ const useSkillInfo = useCallback((name: string) => {
                     ytDraftRef.current = null;
                     void startYtCampaign({ draft });
                   }}
+                  onAscendGrade={ascendYtHeroGrade}
+                  heroLevel={s.level}
+                  itemCounts={s.party.reduce<Record<string, number>>((acc, m) => {
+                    for (const slot of m.bag ?? []) {
+                      if (slot.name && slot.count > 0) acc[slot.name] = (acc[slot.name] ?? 0) + slot.count;
+                    }
+                    return acc;
+                  }, {})}
                   onDraftChange={ytDraftChange}
                 />
               )}

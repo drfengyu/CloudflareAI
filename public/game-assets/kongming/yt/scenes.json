@@ -120,7 +120,7 @@
    "h": 16,
    "scale": 32
   },
-  "blockedMask": "//8HAFjcYnKTAQAGwHsB7wegAQAGABgAYACABUAGABgA4H//",
+  "blockedMask": "//8HAFjcYnKTHwBewFsAbwCgAQAGABgAYACABUAGABgA4H//",
   "boxes": [],
   "events": [
    {
@@ -145,7 +145,7 @@
     "when": 2,
     "pos": [
      0,
-     5
+     4
     ],
     "go": 0,
     "params": [],
@@ -190,7 +190,7 @@
     "when": 3,
     "pos": [
      -6,
-     2
+     1
     ],
     "go": 0,
     "params": [],
@@ -377,7 +377,7 @@
    "h": 18,
    "scale": 32
   },
-  "blockedMask": "//9/AAAYAAAWCJB7gHce+B0QBgYAwD0Abw/AOzgABh6/AcBvAPAbAAAUAKABAOD//w8=",
+  "blockedMask": "//9/AAAYAAAWCJB7gHce+F0QBgYAwD0Abw/AOzgABh6/AcBvAPAbAAAUAKABAOD//w8=",
   "boxes": [],
   "events": [
    {
@@ -400,7 +400,8 @@
     "chapter": null,
     "battles": [],
     "startHide": false,
-    "hideAfter": true
+    "hideAfter": true,
+    "model": "npc-老人"
    },
    {
     "id": "93002",
@@ -442,7 +443,7 @@
      }
     ],
     "show": "",
-    "hide": "",
+    "hide": "YT_P0_MEET",
     "chapter": null,
     "battles": [],
     "startHide": false,
@@ -464,7 +465,7 @@
      }
     ],
     "show": "",
-    "hide": "",
+    "hide": "YT_P0_MEET",
     "chapter": null,
     "battles": [],
     "startHide": false,
@@ -486,7 +487,7 @@
      }
     ],
     "show": "",
-    "hide": "",
+    "hide": "YT_P0_MEET",
     "chapter": null,
     "battles": [],
     "startHide": false,
@@ -650,7 +651,7 @@
    },
    {
     "pos": [
-     9,
+     8,
      -6
     ],
     "tag": "east",
@@ -699,7 +700,7 @@
    "h": 10,
    "scale": 32
   },
-  "blockedMask": "////3yAGgAF5ABgABoCP/+EP",
+  "blockedMask": "////HwCW6AFgABgABoCP/+EP",
   "boxes": [],
   "events": [
    {
@@ -989,7 +990,7 @@
    "h": 20,
    "scale": 32
   },
-  "blockedMask": "////////BzzAA3zIgwDAEwDAAwDPAwDPAwDQewDAewDAAwDABwDAA0DeAwDeAwDAAwDAAwDA5///5///",
+  "blockedMask": "////////AzzAAzzAAzzeewDee4DHe4DHA4DHAwDAAwDAAwD8AwD8AwD8AwDAAwDAAwDAAwDA5///5///",
   "boxes": [],
   "events": [
    {
@@ -1025,7 +1026,7 @@
      }
     ],
     "show": "",
-    "hide": "",
+    "hide": "YT_C1_ZF",
     "chapter": null,
     "battles": [],
     "startHide": false,
@@ -1064,7 +1065,7 @@
      }
     ],
     "show": "",
-    "hide": "",
+    "hide": "YT_C1_LADY",
     "chapter": null,
     "battles": [],
     "startHide": false,
@@ -1075,7 +1076,7 @@
     "id": "93122",
     "when": 1,
     "pos": [
-     -1,
+     2,
      1
     ],
     "go": 0,
@@ -1100,7 +1101,7 @@
     "when": 3,
     "pos": [
      0,
-     5
+     4
     ],
     "go": 0,
     "params": [],
@@ -1129,7 +1130,7 @@
    {
     "pos": [
      0,
-     5
+     4
     ],
     "type": 0,
     "scene": "前哨帐内",
@@ -1155,7 +1156,7 @@
    {
     "pos": [
      0,
-     4
+     3
     ],
     "tag": "tent",
     "destTag": 0,

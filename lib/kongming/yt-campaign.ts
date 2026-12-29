@@ -15,6 +15,7 @@
 export type YtIdentityId = "xiangyong" | "liumin" | "daotong" | "youxia";
 export type YtRankId = "buyi" | "shizhang" | "tunzhang" | "bairen" | "junma" | "xiaowei";
 export type YtChapterId = "p0" | "c1" | "c2" | "c3" | "c4" | "c5" | "done";
+export type YtGradeId = "B" | "A" | "S" | "SS" | "SSS";
 
 export interface YtPortraitOption {
   /** 头像（faces/<profile>.png）与对应战场/野外贴图模型（units_field/<model>.png） */
@@ -134,15 +135,53 @@ export interface YtRankDef {
   /** 主角武力/智力/速度各 +N（随位阶固化进主角武将数据） */
   bonus: number;
   desc: string;
+  /** 职位特权（战役内生效）：胜利金/经验加成、全队攻防加成、战后存活回血比例（0–1） */
+  victoryGoldPct: number;
+  victoryExpPct: number;
+  partyAtkPct: number;
+  partyDefPct: number;
+  postHealPct: number;
+  /** 面板上展示的特权摘要 */
+  privilege: string;
 }
 
 export const YT_RANKS: YtRankDef[] = [
-  { id: "buyi", name: "布衣", bonus: 0, desc: "无名小卒，凭一腔血性入世。" },
-  { id: "shizhang", name: "什长", bonus: 2, desc: "领十人，全属性 +2，开始有人喊你的名字。" },
-  { id: "tunzhang", name: "屯长", bonus: 4, desc: "领一屯，全属性 +4。" },
-  { id: "bairen", name: "百人将", bonus: 7, desc: "领百人，全属性 +7。" },
-  { id: "junma", name: "军司马", bonus: 10, desc: "领一部，全属性 +10。" },
-  { id: "xiaowei", name: "校尉", bonus: 14, desc: "独当一面，全属性 +14。" },
+  {
+    id: "buyi", name: "布衣", bonus: 0,
+    desc: "无名小卒，凭一腔血性入世。",
+    victoryGoldPct: 0, victoryExpPct: 0, partyAtkPct: 0, partyDefPct: 0, postHealPct: 0,
+    privilege: "尚无职位特权，完成第一章晋升什长。",
+  },
+  {
+    id: "shizhang", name: "什长", bonus: 2,
+    desc: "领十人，全属性 +2，开始有人喊你的名字。",
+    victoryGoldPct: 10, victoryExpPct: 10, partyAtkPct: 0, partyDefPct: 0, postHealPct: 0,
+    privilege: "什长军饷：战斗胜利金 +10%、经验 +10%。",
+  },
+  {
+    id: "tunzhang", name: "屯长", bonus: 4,
+    desc: "领一屯，全属性 +4。",
+    victoryGoldPct: 20, victoryExpPct: 20, partyAtkPct: 0, partyDefPct: 0, postHealPct: 0.05,
+    privilege: "屯长军饷：胜利金/经验 +20%，战后全队存活武将回复 5% 兵力。",
+  },
+  {
+    id: "bairen", name: "百人将", bonus: 7,
+    desc: "领百人，全属性 +7。",
+    victoryGoldPct: 30, victoryExpPct: 30, partyAtkPct: 3, partyDefPct: 0, postHealPct: 0.05,
+    privilege: "百人将号令：胜利金/经验 +30%，全队攻击 +3%，战后回复 5% 兵力。",
+  },
+  {
+    id: "junma", name: "军司马", bonus: 10,
+    desc: "领一部，全属性 +10。",
+    victoryGoldPct: 40, victoryExpPct: 40, partyAtkPct: 6, partyDefPct: 6, postHealPct: 0.08,
+    privilege: "军司马军令：胜利金/经验 +40%，全队攻防 +6%，战后回复 8% 兵力。",
+  },
+  {
+    id: "xiaowei", name: "校尉", bonus: 14,
+    desc: "独当一面，全属性 +14。",
+    victoryGoldPct: 60, victoryExpPct: 60, partyAtkPct: 10, partyDefPct: 10, postHealPct: 0.1,
+    privilege: "校尉威仪：胜利金/经验 +60%，全队攻防 +10%，战后回复 10% 兵力。",
+  },
 ];
 
 export function ytRankIndex(rank: YtRankId | string | undefined): number {
@@ -152,6 +191,122 @@ export function ytRankIndex(rank: YtRankId | string | undefined): number {
 
 export function ytRankOf(rank: YtRankId | string | undefined): YtRankDef {
   return YT_RANKS[ytRankIndex(rank)];
+}
+
+/* ------------------------------------------------------------------ */
+/* 主角评级与升阶（B → A → S → SS → SSS）                              */
+/* ------------------------------------------------------------------ */
+
+export interface YtGradeReq {
+  chapter: YtChapterId;
+  rank: YtRankId;
+  level: number;
+  shards: number;
+  items: { name: string; count: number }[];
+}
+
+export interface YtGradeDef {
+  id: YtGradeId;
+  name: string;
+  /** 主角武力/智力/速度各 +N */
+  statBonus: number;
+  atkBonus: number;
+  defBonus: number;
+  desc: string;
+  /** 升到“下一评级”的所需条件（最高评级为 null） */
+  nextReq: YtGradeReq | null;
+  nextLabel: string;
+}
+
+export const YT_GRADES: YtGradeDef[] = [
+  {
+    id: "B", name: "B · 凡才", statBonus: 0, atkBonus: 0, defBonus: 0,
+    desc: "乱世里的无名之辈，属性随机但仍有成长余地。",
+    nextReq: { chapter: "c1", rank: "shizhang", level: 3, shards: 5, items: [{ name: "赤心丹", count: 2 }] },
+    nextLabel: "A · 良将",
+  },
+  {
+    id: "A", name: "A · 良将", statBonus: 5, atkBonus: 2, defBonus: 2,
+    desc: "初露锋芒：武力/智力/速度各 +5，攻防 +2。",
+    nextReq: { chapter: "c2", rank: "tunzhang", level: 5, shards: 10, items: [{ name: "银仙丹", count: 1 }] },
+    nextLabel: "S · 名将",
+  },
+  {
+    id: "S", name: "S · 名将", statBonus: 12, atkBonus: 5, defBonus: 4,
+    desc: "名动一方：武力/智力/速度各 +12，攻防 +5/+4。",
+    nextReq: { chapter: "c4", rank: "junma", level: 8, shards: 20, items: [{ name: "智复丹", count: 1 }, { name: "金仙丹", count: 1 }] },
+    nextLabel: "SS · 虎将",
+  },
+  {
+    id: "SS", name: "SS · 虎将", statBonus: 22, atkBonus: 8, defBonus: 6,
+    desc: "虎臣之姿：武力/智力/速度各 +22，攻防 +8/+6。",
+    nextReq: { chapter: "c5", rank: "xiaowei", level: 12, shards: 40, items: [{ name: "招魂丹", count: 2 }, { name: "金仙丹", count: 1 }] },
+    nextLabel: "SSS · 无双",
+  },
+  {
+    id: "SSS", name: "SSS · 无双", statBonus: 36, atkBonus: 12, defBonus: 10,
+    desc: "举世无双：武力/智力/速度各 +36，攻防 +12/+10。",
+    nextReq: null,
+    nextLabel: "",
+  },
+];
+
+export function ytGradeIndex(grade: YtGradeId | string | undefined): number {
+  const i = YT_GRADES.findIndex((g) => g.id === grade);
+  return i < 0 ? 0 : i;
+}
+
+export function ytGradeOf(grade: YtGradeId | string | undefined): YtGradeDef {
+  return YT_GRADES[ytGradeIndex(grade)];
+}
+
+export interface YtGradeCondition {
+  key: "chapter" | "rank" | "level" | "shards" | "item";
+  label: string;
+  ok: boolean;
+}
+
+export interface YtGradeStatus {
+  current: YtGradeDef;
+  next: YtGradeDef | null;
+  req: YtGradeReq | null;
+  ready: boolean;
+  conditions: YtGradeCondition[];
+}
+
+/** 按当前战役进度 / 主角等级 / 队伍道具数量，评出评级升阶各项条件是否达标。 */
+export function ytGradeStatus(
+  state: Pick<YtCampaignState, "grade" | "chapterRewards" | "rank" | "heroShards">,
+  heroLevel: number,
+  itemCounts: Record<string, number>,
+): YtGradeStatus {
+  const current = ytGradeOf(state.grade);
+  const nextIdx = ytGradeIndex(current.id) + 1;
+  const next = YT_GRADES[nextIdx] ?? null;
+  const req = current.nextReq;
+  if (!next || !req) return { current, next: null, req: null, ready: false, conditions: [] };
+  const chLabel = YT_CHAPTER_MAP[req.chapter]?.label ?? req.chapter;
+  const rankName = ytRankOf(req.rank).name;
+  const conditions: YtGradeCondition[] = [
+    { key: "chapter", label: `完成${chLabel}「${YT_CHAPTER_MAP[req.chapter]?.title ?? req.chapter}」`, ok: state.chapterRewards.includes(req.chapter) },
+    { key: "rank", label: `职位达到「${rankName}」`, ok: ytRankIndex(state.rank) >= ytRankIndex(req.rank) },
+    { key: "level", label: `主角等级达到 Lv.${req.level}（当前 Lv.${heroLevel}）`, ok: heroLevel >= req.level },
+    { key: "shards", label: `主角碎片 ×${req.shards}（当前 ${state.heroShards ?? 0}）`, ok: (state.heroShards ?? 0) >= req.shards },
+    ...req.items.map((it) => ({
+      key: "item" as const,
+      label: `${it.name} ×${it.count}（当前 ${itemCounts[it.name] ?? 0}）`,
+      ok: (itemCounts[it.name] ?? 0) >= it.count,
+    })),
+  ];
+  return { current, next, req, ready: conditions.every((c) => c.ok), conditions };
+}
+
+/** 战斗胜利掉落主角碎片的概率与数量；章节首领（程远志/邓茂）保底 2 片。 */
+export const YT_HERO_SHARD_DROP_CHANCE = 0.45;
+export function rollYtHeroShardDrop(battleName: string | undefined, rng: () => number = Math.random): number {
+  const boss = /程远志|邓茂/.test(battleName ?? "");
+  if (boss) return 2;
+  return rng() < YT_HERO_SHARD_DROP_CHANCE ? 1 : 0;
 }
 
 export interface YtChapterDef {
@@ -523,6 +678,10 @@ export interface YtCampaignState {
   heroModel: string;
   statsRoll: [number, number, number];
   rank: YtRankId;
+  /** 主角评级（升阶提升属性与攻防） */
+  grade: YtGradeId;
+  /** 主角碎片（战斗胜利概率掉落，用于评级升阶） */
+  heroShards: number;
   chapter: YtChapterId;
   /** 已经发过主档奖励的章节 id（防重） */
   chapterRewards: string[];
@@ -561,6 +720,8 @@ export function ytCreateCampaign(
     heroModel: roll.heroModel,
     statsRoll: roll.statsRoll,
     rank: "buyi",
+    grade: "B",
+    heroShards: 0,
     chapter: "p0",
     chapterRewards: [],
     companions: [],
@@ -573,9 +734,9 @@ export function ytCreateCampaign(
   };
 }
 
-/** 主角武力/智力/速度（含位阶加成）。 */
-export function ytHeroAttributes(state: Pick<YtCampaignState, "statsRoll" | "rank">): [number, number, number] {
-  const bonus = ytRankOf(state.rank).bonus;
+/** 主角武力/智力/速度（含位阶加成与评级升阶加成）。 */
+export function ytHeroAttributes(state: Pick<YtCampaignState, "statsRoll" | "rank" | "grade">): [number, number, number] {
+  const bonus = ytRankOf(state.rank).bonus + ytGradeOf(state.grade).statBonus;
   return [state.statsRoll[0] + bonus, state.statsRoll[1] + bonus, state.statsRoll[2] + bonus];
 }
 
@@ -583,11 +744,12 @@ export function ytHeroAttributes(state: Pick<YtCampaignState, "statsRoll" | "ran
  * 主角的 CharacterData.stats 形状：[0,0,atk,def,str,ler,spd]。
  * 初始武器/防具之外的裸攻防略高于 0，保证没装备时也能出手。
  */
-export function ytHeroCharacterStats(state: Pick<YtCampaignState, "statsRoll" | "rank" | "identity">): number[] {
-  const [str, ler, spd] = ytHeroAttributes(state);
+export function ytHeroCharacterStats(state: Pick<YtCampaignState, "statsRoll" | "rank" | "identity"> & { grade?: YtGradeId }): number[] {
+  const [str, ler, spd] = ytHeroAttributes({ ...state, grade: state.grade ?? "B" });
+  const gradeDef = ytGradeOf(state.grade);
   const ranged = state.identity === "daotong" ? 1 : 0;
-  const atk = 6 + ranged * 4 + Math.floor(ytRankIndex(state.rank) * 0.7);
-  const def = 4 + Math.floor(ytRankIndex(state.rank) * 0.5);
+  const atk = 6 + ranged * 4 + Math.floor(ytRankIndex(state.rank) * 0.7) + gradeDef.atkBonus;
+  const def = 4 + Math.floor(ytRankIndex(state.rank) * 0.5) + gradeDef.defBonus;
   return [0, 0, atk, def, str, ler, spd];
 }
 
@@ -618,6 +780,8 @@ export function normalizeYtCampaign(raw: unknown): YtCampaignState | null {
   const chapterRaw = typeof r.chapter === "string" ? r.chapter : "p0";
   const chapter = (YT_CHAPTER_MAP[chapterRaw]?.id ?? "p0") as YtChapterId;
   const rank = ytRankOf(r.rank).id;
+  const grade = ytGradeOf(typeof r.grade === "string" ? r.grade : undefined).id;
+  const heroShards = Number.isFinite(Number(r.heroShards)) ? Math.max(0, Math.floor(Number(r.heroShards))) : 0;
   const parked = r.parked && typeof r.parked === "object" ? (r.parked as YtParkedMain) : null;
   const snapshot = r.snapshot && typeof r.snapshot === "object" ? (r.snapshot as YtCampaignSnapshot) : null;
   const active = Boolean(r.active && parked);
@@ -632,6 +796,8 @@ export function normalizeYtCampaign(raw: unknown): YtCampaignState | null {
     heroModel: foundPortrait ? foundPortrait.model : (typeof r.heroModel === "string" && r.heroModel ? r.heroModel : fallback.model),
     statsRoll,
     rank,
+    grade,
+    heroShards,
     chapter,
     chapterRewards: Array.isArray(r.chapterRewards) ? r.chapterRewards.filter((x): x is string => typeof x === "string") : [],
     companions: Array.isArray(r.companions) ? r.companions.filter((x): x is string => typeof x === "string") : [],

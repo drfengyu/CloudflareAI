@@ -7,10 +7,14 @@ import {
   YT_CHAPTERS,
   YT_IDENTITIES,
   YT_IDENTITY_MAP,
+  YT_RANKS,
   ytCreateCampaign,
+  ytGradeOf,
+  ytGradeStatus,
   ytHeroAttributes,
   ytOpenChaptersDone,
   ytProgressLabel,
+  ytRankIndex,
   ytRankOf,
   type YtCampaignState,
   type YtIdentityId,
@@ -39,6 +43,10 @@ export interface YtCampaignPanelProps {
   onExit: () => void;
   onRestart: (draft: YtCampaignState) => void;
   onDraftChange?: (draft: YtCampaignState | null) => void;
+  /** 主角评级升阶（需战役进行中，满足条件后消耗碎片与道具）。 */
+  onAscendGrade?: () => void;
+  heroLevel?: number;
+  itemCounts?: Record<string, number>;
 }
 
 function rollDraft(seasonId: string, data: GameData): YtCampaignState {
@@ -97,6 +105,7 @@ function ChapterRoute({ campaign }: { campaign: YtCampaignState }) {
 function HeroCard({ data, campaign, compact = false }: { data: GameData; campaign: YtCampaignState; compact?: boolean }) {
   const def = YT_IDENTITY_MAP[campaign.identity];
   const rank = ytRankOf(campaign.rank);
+  const grade = ytGradeOf(campaign.grade);
   const attrs = ytHeroAttributes(campaign);
   const portraitDef = def.portraits.find((p) => p.profile === campaign.heroPortrait && p.model === campaign.heroModel) ?? def.portraits[0];
   const faceSrc = faceForProfile(campaign.heroPortrait);
@@ -108,14 +117,14 @@ function HeroCard({ data, campaign, compact = false }: { data: GameData; campaig
         {faceSrc
           ? <img src={faceSrc} alt={campaign.heroName} />
           : <span>{campaign.heroName.slice(0, 1)}</span>}
-        <i>B</i>
+        <i>{grade.id}</i>
       </div>
       <div className={styles.heroInfo}>
         <div className={styles.heroTitle}>
           <strong>{campaign.heroName}</strong>
           <span className={styles.identityTag}>{def.name}</span>
           <span className={styles.rankTag}>{rank.name}</span>
-          <span className={styles.gradeTag}>评级 B</span>
+          <span className={styles.gradeTag}>评级 {grade.id}</span>
         </div>
         <p className={styles.heroOrigin}>{def.title} · {def.origin}</p>
         <StatBars attrs={attrs} />
@@ -178,6 +187,9 @@ export function YtCampaignPanel({
   onExit,
   onRestart,
   onDraftChange,
+  onAscendGrade,
+  heroLevel = 1,
+  itemCounts = {},
 }: YtCampaignPanelProps) {
   const [preview, setPreview] = useState<YtCampaignState>(() => rollDraft(seasonId, data));
   const [confirm, setConfirm] = useState<"start" | "restart" | null>(null);
@@ -270,7 +282,7 @@ export function YtCampaignPanel({
 
         {confirm === "start" ? (
           <div className={styles.confirmBox}>
-            <p>确认以 <b>{YT_IDENTITY_MAP[preview.identity].name}「{preview.heroName}」</b>（B 级 · 武 {ytHeroAttributes(preview)[0]} / 智 {ytHeroAttributes(preview)[1]} / 速 {ytHeroAttributes(preview)[2]}）入世？本局身份锁定。</p>
+            <p>确认以 <b>{YT_IDENTITY_MAP[preview.identity].name}「{preview.heroName}」</b>（{ytGradeOf(preview.grade).id} 级 · 武 {ytHeroAttributes(preview)[0]} / 智 {ytHeroAttributes(preview)[1]} / 速 {ytHeroAttributes(preview)[2]}）入世？本局身份锁定。</p>
             <div className={styles.actions}>
               <button type="button" className={game.towerStartBtn} onClick={() => onStartNew(preview)}>
                 确认入世
@@ -300,6 +312,10 @@ export function YtCampaignPanel({
   }
 
   const activeCampaign = campaign!;
+  const rankDef = ytRankOf(activeCampaign.rank);
+  const gradeDef = ytGradeOf(activeCampaign.grade);
+  const nextRankDef = YT_RANKS[ytRankIndex(rankDef.id) + 1] ?? null;
+  const gradeState = inCampaign ? ytGradeStatus(activeCampaign, heroLevel, itemCounts) : null;
   return (
     <div className={`${game.panelBody} ${game.towerBody} ${game.ytBody} ${styles.body}`} data-km-scroll="1">
       <div className={game.towerHero}>
@@ -314,13 +330,68 @@ export function YtCampaignPanel({
           </p>
         </div>
         <div className={styles.rankMark}>
-          <small>位阶</small>
-          <strong>{ytRankOf(activeCampaign.rank).name}</strong>
-          <span>评级 B</span>
+          <small>位阶 · {rankDef.name}</small>
+          <strong>{gradeDef.id}</strong>
+          <span>评级 {gradeDef.name}</span>
         </div>
       </div>
 
       <HeroCard data={data} campaign={activeCampaign} />
+
+      <div className={styles.sectionTitle}><h4>职位特权与评级升阶 <small>职位随章节自动晋升；评级需满足条件并消耗主角碎片与道具</small></h4></div>
+      <div className={styles.growthGrid}>
+        <div className={styles.growthCard}>
+          <header>
+            <b>职位 · {rankDef.name}</b>
+            <em>主角三围各 +{rankDef.bonus}</em>
+          </header>
+          <p className={styles.privilegeLine}><b>当前特权：</b>{rankDef.privilege}</p>
+          <small>{rankDef.desc}</small>
+          <small>
+            {nextRankDef
+              ? `下一职位：${nextRankDef.name} · ${nextRankDef.privilege}`
+              : "已达最高职位。"}
+          </small>
+        </div>
+        <div className={styles.growthCard}>
+          <header>
+            <b>评级 · {gradeDef.name}</b>
+            <em>{inCampaign ? `主角 Lv.${heroLevel}` : "战役暂离"}</em>
+          </header>
+          <p className={styles.privilegeLine}>{gradeDef.desc}</p>
+          {inCampaign && gradeState?.next && gradeState.req ? (
+            <>
+              <div className={styles.gradeTarget}>
+                升阶目标：<b>{gradeState.next.name}</b> · {gradeState.next.desc}
+              </div>
+              <ul className={styles.gradeReqs}>
+                {gradeState.conditions.map((c, i) => (
+                  <li key={`${c.key}-${i}`} className={c.ok ? styles.reqOk : styles.reqNo}>
+                    {c.ok ? "✓" : "·"} {c.label}
+                  </li>
+                ))}
+              </ul>
+              <div className={styles.gradeActions}>
+                <button
+                  type="button"
+                  className={game.towerStartBtn}
+                  onClick={onAscendGrade}
+                  disabled={!gradeState.ready || !onAscendGrade}
+                >
+                  {gradeState.ready ? `升阶 ${gradeState.next.id}` : "升阶条件未满足"}
+                </button>
+                <span>主角碎片：<b>{activeCampaign.heroShards ?? 0}</b></span>
+              </div>
+            </>
+          ) : (
+            <small>
+              {inCampaign
+                ? "已达最高评级，全部属性加成生效。"
+                : `当前主角碎片 ${activeCampaign.heroShards ?? 0}；继续征途后可查看升阶条件并升阶。`}
+            </small>
+          )}
+        </div>
+      </div>
 
       <div className={styles.sectionTitle}><h4>第一部 · 黄巾起义 <small>序 + 五章 · 当前开放至第一章（第二期连载中）</small></h4></div>
       <ChapterRoute campaign={activeCampaign} />

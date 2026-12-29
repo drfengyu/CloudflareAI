@@ -37,6 +37,28 @@ def crop_tile(lv: int, i: int, j: int, w: int = 1, h: int = 1) -> Image.Image:
     return src(lv).crop((i * TILE, j * TILE, (i + w) * TILE, (j + h) * TILE))
 
 
+def clean_tent_tile(i: int, j: int, w: int = 4, h: int = 3) -> Image.Image:
+    """从原版 level21 裁出白色军帐，只保留帐篷自身（白帐+黑描边+帐门），
+    其余底纹换成本次营地统一的 camp_dirt 泥地，去掉原图裁块带进来的黑影/杂色。"""
+    import numpy as np
+    arr = np.array(crop_tile(21, i, j, w, h).convert("RGB"))
+    bright = (arr[:, :, 0] > 195) & (arr[:, :, 1] > 155) & (arr[:, :, 2] > 60)
+    tile = np.array(crop_tile(*TILES["camp_dirt"]).convert("RGB"))
+    out = np.tile(tile, (h, w, 1)).copy()
+    rows = np.where(bright.any(axis=1))[0]
+    if len(rows) > 0:
+        y0 = max(0, int(rows.min()) - 3)
+        y1 = min(h * TILE, int(rows.max()) + 4)
+        for yy in range(y0, y1):
+            xs = np.where(bright[yy])[0]
+            if len(xs) == 0:
+                continue
+            x0 = max(0, int(xs.min()) - 5)
+            x1 = min(w * TILE, int(xs.max()) + 6)
+            out[yy, x0:x1] = arr[yy, x0:x1]
+    return Image.fromarray(out)
+
+
 class MapCanvas:
     """按世界坐标摆放原版图块；同时记录不可通行格。"""
 
@@ -193,6 +215,7 @@ TILES = {
     "field": (47, 8, 11),
     "palisade": (102, 5, 13),
     "floor37": (37, 6, 4),
+    "floor76": (76, 6, 4),
     "floor33": (33, 3, 2),
     "mat33": (33, 4, 4),
     "stool33": (33, 4, 6),
@@ -200,6 +223,13 @@ TILES = {
     "grass11": (11, 17, 3),
     "wall11": (11, 5, 0),
     "smalltree11": (11, 14, 7),
+    # 黄巾前哨营寨用原版 level21 的白帐/营地泥地/粮草堆（与原版营寨质感一致）
+    "camp_tent1": (21, 5, 5),
+    "camp_tent2": (21, 11, 7),
+    "camp_tent3": (21, 7, 11),
+    "camp_tent4": (21, 7, 16),
+    "camp_supply": (21, 12, 10),
+    "camp_dirt": (21, 10, 7),
 }
 
 # 世界坐标 → 场景里使用的坐标列表（供场景/事件共用）
@@ -232,6 +262,8 @@ def build_910() -> MapCanvas:
     # 老桑树（刘备关羽张飞歇脚处）
     for (tx, ty) in [(2, 3), (3, 3), (2, 2), (3, 2)]:
         m.tree(tx, ty, variant=(tx + ty) % 2)
+    # 村西篱笆根：加一截篱笆作为猎叉事件的可辨认标记
+    m.cell(-9, 2, 47, 7, 10, block=True)
     # 水井、篱笆菜园
     m.put(-3, 2, 47, 14, 5, 1, 1, block=True)
     m.fence_h(3, 8, -3)
@@ -249,9 +281,9 @@ def build_910() -> MapCanvas:
     m.cell(7, -5, 47, 7, 13, block=True)
     m.cell(8, -7, 47, 7, 13, block=True)
     # 关键格强制可通行
-    for p in [(-2, -1), (-2, 1), (-1, 1), (0, 1), (5, 1), (5, 2), (-6, 1), (-5, -2), (-4, 1), (-9, 2),
+    for p in [(-2, -1), (-2, 1), (-1, 1), (0, 1), (5, 1), (5, 2), (-6, 1), (-5, -2), (-4, 1),
               (7, -6), (9, -6), (10, -6), (-9, -6), (2, 1), (3, 1), (4, 1), (1, -2), (0, -2), (-1, -2),
-              (0, 0), (0, 1), (0, 2), (1, 2), (1, 3), (2, 1), (3, 1)]:
+              (0, 0), (0, 1), (0, 2), (1, 2), (1, 3), (-8, 2), (-8, 1)]:
         m.unblock(*p)
     # 草庐门（(5,2)）与入口之间的格子不能挡
     m.unblock_rect(4, 1, 6, 2)
@@ -260,29 +292,29 @@ def build_910() -> MapCanvas:
 
 def build_911() -> MapCanvas:
     m = MapCanvas(911, "刘家草庐", 14, 10)
-    # 外圈墙 + 地板来自原版民房（14×10），内部重新铺排
+    # 外圈墙 + 暖色木纹地板取自原版农舍（level76，同为 14×10），比原先的绿色玉砖更像草庐
     for iy in range(10):
         for ix in range(14):
             wx, wy = m.x0 + ix, m.y1 - iy
             if ix in (0, 13) or iy in (0, 1, 8, 9):
-                lv, si, sj = 37, ix, iy
-                tile = crop_tile(lv, si, sj)
+                tile = crop_tile(76, ix, iy)
                 m.img.paste(tile, (ix * TILE, iy * TILE))
                 if not (iy == 9 and ix in (3, 4, 5, 6)):
                     m.block(wx, wy)
             else:
-                tile = crop_tile(*TILES["floor37"])
+                tile = crop_tile(*TILES["floor76"])
                 m.img.paste(tile, (ix * TILE, iy * TILE))
-    # 织席机/草席、桌案、陶罐（从原版民房取整块）
-    m.put(-5, 2, 37, 2, 2, 2, 1, block=True)      # 桌案（2 格宽）
-    m.put(2, 2, 37, 4, 2, 1, 1, block=True)       # 陶罐
-    m.put(1, 0, 37, 4, 3, 1, 1, block=True)       # 陶罐
-    m.put(4, 0, 37, 11, 7, 2, 1, block=True)      # 草席织机
+    # 草庐陈设全部取自同色木地板的 level76，避免把绿色地砖带进来
+    m.put(-5, 1, 76, 1, 2, 2, 1, block=True)      # 草案与草筐（2 格宽）
+    m.put(-2, 1, 76, 4, 3, 1, 1, block=True)      # 陶罐
+    m.put(4, 1, 76, 10, 7, 2, 1, block=True)      # 织席机与草垛
     # 门洞（底边中间）
     for wx in (-3, -2, -1):
         m.unblock(wx, -5)
-    for p in [(-3, -4), (-2, -4), (-1, -4), (2, 1), (-4, 1), (-4, 0)]:
+    for p in [(-3, -4), (-2, -4), (-1, -4), (2, 1), (-4, 1), (-4, 0), (2, 0), (1, 1), (0, 1)]:
         m.unblock(*p)
+    # 织席机事件格 (2,1) 放一只草筐做可辨认标记（踩格先触发事件再判阻挡）
+    m.put(2, 1, 76, 1, 2, 1, 1, block=True)
     return m
 
 
@@ -324,9 +356,9 @@ def build_913() -> MapCanvas:
     # 外围密林（南门留口）
     skip = {(-9, -10), (-8, -10)}
     m.ring("bush", skip=skip)
-    # 前哨营地铺地
-    m.ground(-10, -8, 9, 6, "dirt")
-    m.ground(-9, -7, 8, 5, "dirt2")
+    # 前哨营地铺原版营寨泥地（与帐篷裁块无缝），南口到寨门铺土路
+    m.ground(-10, -8, 9, 7, "camp_dirt")
+    m.ground(-9, -10, -8, -8, "camp_dirt")
     # 木栅栏围墙（南面留寨门）
     m.palisade(-11, -9, 10, -9)
     m.unblock_rect(-9, -9, -8, -9)
@@ -334,29 +366,25 @@ def build_913() -> MapCanvas:
     m.palisade(10, -9, 10, 8)
     m.palisade(-11, 8, 10, 8)
     m.unblock_rect(-9, -10, -8, -10)
-    # 主帐（北面中央，门口在 (0,5)）
-    m.house(-2, 6, "house102")
-    # 侧帐/卒帐
-    m.house(-9, -1, "house47")    # 西侧小帐（村妇被关在帐北）
-    m.house(4, 2, "house39")      # 东侧卒帐
-    m.house(5, -5, "house47")     # 东南什长帐
-    # 营中杂物（原版木栅栏小块/陶罐）
-    m.put(-8, 4, 47, 14, 5, 1, 1, block=True)
-    m.put(3, -1, 102, 20, 3, 1, 1, block=False)
-    # 账外树木
-    for (tx, ty) in [(-10, 7), (7, 6), (2, 6), (-5, 5), (8, 1), (-10, -3), (2, -4)]:
-        if not (m.x0 < tx < m.x1 and m.y0 < ty < m.y1):
-            continue
-        if (tx, ty) in m.blocked:
-            continue
-        if tx == 3 and ty == -1:
-            continue
-        m.tree(tx, ty, variant=(tx + ty) % 2)
-    # 关键格清障
-    for p in [(-8, -9), (-8, -8), (-6, -6), (-4, -4), (-1, 1), (-1, 2), (-1, 3), (0, 4), (0, 5),
-              (-7, 1), (-6, 1), (-8, 1), (-9, -10), (-8, -10)]:
+    # 原版 level21 白色军帐：主帐在北面中央（帐前门格 (0,4)）
+    m.put_raw(-2, 5, clean_tent_tile(11, 7, 4, 3), block=True)
+    # 西侧帐（被掳村妇李婶在帐前）、东侧卒帐、东南什长帐
+    m.put_raw(-9, 2, clean_tent_tile(5, 5, 4, 3), block=True)
+    m.put_raw(3, 1, clean_tent_tile(7, 11, 4, 3), block=True)
+    m.put_raw(6, -4, clean_tent_tile(7, 16, 4, 3), block=True)
+    # 粮草堆（原版白色物资垛）
+    m.put_raw(5, 4, crop_tile(*TILES["camp_supply"], 4, 2), block=True)
+    # 寨外坡地零星树木
+    for (tx, ty) in [(-12, 7), (11, 6), (-12, -3), (11, -6)]:
+        if (m.x0 < tx < m.x1 and m.y0 < ty < m.y1) and (tx, ty) not in m.blocked:
+            m.tree(tx, ty, variant=(tx + ty) % 2)
+    # 关键格清障（起点/出口/NPC/帐门/哨兵/主路）
+    for p in [(-8, -9), (-8, -8), (-6, -6), (-5, -6), (-4, -4), (-3, -4), (-2, -4),
+              (2, 1), (1, 1), (0, 1), (0, 0), (0, -1), (0, -2),
+              (-7, 1), (-6, 1), (-5, 1), (-5, 0), (-4, 1), (-4, 0),
+              (0, 2), (0, 3), (0, 4), (-3, 3), (3, 0), (-5, 5), (2, 4),
+              (-9, -10), (-8, -10)]:
         m.unblock(*p)
-    m.unblock_rect(-2, -1, 2, 5)
     return m
 
 
@@ -442,16 +470,18 @@ def build_902() -> MapCanvas:
     # 道坛香炉（原版石炉/井）
     m.put(-2, 5, 47, 14, 5, 1, 1, block=True)
     m.put(1, 5, 47, 14, 5, 1, 1, block=True)
-    # 道舍与粮棚
+    # 道舍与粮棚（西侧粮棚挪到北面，棚前留可踩的查看格 (-6,1)）
     m.house(3, 1, "house39")
-    m.house(-8, 0, "house102")
+    m.house(-8, 2, "house102")
+    # 粮棚前堆两袋粮，作为可辨认的粮棚标记
+    m.put(-7, 1, 47, 14, 5, 1, 1, block=True)
     # 符幡/树木
     for (tx, ty) in [(-7, 5), (-6, 4), (4, 5), (5, 4), (-7, -5), (5, -5), (6, 0)]:
         if (tx, ty) not in m.blocked:
             m.tree(tx, ty, variant=(tx + ty) % 2)
     # 关键格
     for p in [(0, 5), (0, 4), (0, 3), (0, 2), (0, 1), (0, 0), (0, -1), (0, -2), (0, -3), (0, -4), (0, -5), (0, -6),
-              (0, -7), (0, -8), (2, 1), (2, 2), (-6, 2), (-6, 1)]:
+              (0, -7), (0, -8), (2, 1), (2, 2), (-6, 2), (-6, 1), (-5, 1), (-8, 1)]:
         m.unblock(*p)
     m.unblock_rect(-2, -5, 2, 2)
     return m
@@ -586,9 +616,9 @@ def build_events_and_scenes(metas: dict[int, dict]) -> list[dict]:
         destinations=[dest((0, -4), "start", (0, 1))],
         events=[
             ev(93061, 0, (0, -4)),
-            npc(93064, (0, 5), "张角", "张角"),
+            npc(93064, (0, 4), "张角", "张角"),  # 站在道坛前排，避免位于镜头顶缘时精灵被裁掉上半身
             npc(93065, (2, 1), "李符", None, "npc-青年"),
-            ev(93063, 3, (-6, 2), hideAfter=True),
+            ev(93063, 3, (-6, 1), hideAfter=True),
             ev(93062, 1, (0, -6), names=[nm("狂热道众")], battles=["黄巾序-道童辞坛"], hideAfter=True),
         ],
     ))
@@ -614,15 +644,15 @@ def build_events_and_scenes(metas: dict[int, dict]) -> list[dict]:
         destinations=[
             dest((-2, -1), "start", (0, 1)),
             dest((-9, -6), "west", (1, 0)),
-            dest((9, -6), "east", (-1, 0)),
+            dest((8, -6), "east", (-1, 0)),
             dest((5, 1), "caolu", (0, -1)),
         ],
         events=[
-            ev(93001, 0, (-2, -1), names=[nm("刘老伯")], hideAfter=True),
+            ev(93001, 0, (-2, -1), names=[nm("刘老伯")], model="npc-老人", hideAfter=True),
             ev(93002, 1, (7, -6), names=[nm("黄巾游骑")], battles=["黄巾序-村口游骑"], hideAfter=True),
-            npc(93003, (-2, 1), "刘备", "刘备"),
-            npc(93004, (-1, 1), "关羽", "关羽"),
-            npc(93005, (0, 1), "张飞", "张飞"),
+            ev(93003, 2, (-2, 1), names=[nm("刘备", "刘备")], hide="YT_P0_MEET"),
+            ev(93004, 2, (-1, 1), names=[nm("关羽", "关羽")], hide="YT_P0_MEET"),
+            ev(93005, 2, (0, 1), names=[nm("张飞", "张飞")], hide="YT_P0_MEET"),
             npc(93010, (-6, 1), "刘老伯", None, "npc-老人"),
             npc(93011, (-5, -2), "张婶", None, "npc-女子"),
             npc(93012, (-4, 1), "赵伯", None, "npc-中年"),
@@ -665,19 +695,19 @@ def build_events_and_scenes(metas: dict[int, dict]) -> list[dict]:
         metas[913], start=(-8, -9), previous="涿郡官道", bgm="Mount",
         transitions=[
             trans((-8, -10), "涿郡官道", "north"),
-            trans((0, 5), "前哨帐内", "tent"),
+            trans((0, 4), "前哨帐内", "tent"),
         ],
         destinations=[
             dest((-8, -9), "south", (0, 1)),
-            dest((0, 4), "tent", (0, -1)),
+            dest((0, 3), "tent", (0, -1)),
         ],
         events=[
             ev(93120, 0, (-8, -8), hideAfter=True),
-            npc(93121, (-6, -6), "张飞", "张飞"),
+            ev(93121, 2, (-6, -6), names=[nm("张飞", "张飞")], hide="YT_C1_ZF"),
             ev(93125, 3, (-4, -4), hide="YT_C1_ZF", hideAfter=True),
-            npc(93123, (-7, 1), "李婶", None, "npc-女子"),
-            ev(93122, 1, (-1, 1), names=[nm("黄巾哨长")], battles=["黄巾1-前哨哨战"], hideAfter=True),
-            ev(93124, 3, (0, 5), hide="YT_C1_CAMP", hideAfter=True),
+            ev(93123, 2, (-7, 1), names=[nm("李婶")], model="npc-女子", hide="YT_C1_LADY"),
+            ev(93122, 1, (2, 1), names=[nm("黄巾哨长")], battles=["黄巾1-前哨哨战"], hideAfter=True),
+            ev(93124, 3, (0, 4), hide="YT_C1_CAMP", hideAfter=True),
         ],
     ))
 
@@ -1028,12 +1058,16 @@ Talk(-100, "北面隘口有黄巾前哨。先将坡下那两名斥候收拾了�
 '''
 
 LUA["93120"] = r'''-- 913 黄巾前哨 开场
-Talk(-100, "官道尽头，木栅栏围着一座前哨营寨。旗杆上歪歪斜斜挂着黄巾。");
+Talk(-100, "官道尽头，木栅栏围着一座前哨营寨，几顶白帐扎在营中。旗杆上歪歪斜斜挂着黄巾。");
 Talk(-1, "营门有人把守……张翼德说好先来探路，应该在营门附近。");
 FinishCurrentEvent();
 '''
 
 LUA["93121"] = r'''-- 913 张飞 入队
+if HasEvent("YT_C1_ZF") == 1 then
+  Talk(0, "磨蹭啥！俺在前面开路，你跟着俺！");
+  do return end;
+end;
 Talk(0, "哈哈哈！你可算来了！俺老张在这儿等了半天，手都痒了！");
 if TalkAsk(0, "一同踹了这座前哨？") == true then
   AddItem("铁枪", 1);
@@ -1051,6 +1085,10 @@ Talk(-100, "张飞正在寨门西侧等得不耐烦了，先过去与他会合�
 '''
 
 LUA["93123"] = r'''-- 913 被掳村妇 李婶
+if HasEvent("YT_C1_LADY") == 1 then
+  Talk(0, "恩公，俺先下山去了，你也小心。");
+  do return end;
+end;
 Talk(0, "将军饶命……我是山下李家庄的，被他们掳来洗衣做饭……");
 if TalkAsk(0, "快走吧，营后有条小路下山。") == true then
   Talk(0, "多谢恩公！这枚赤心丹是俺从家里带出来的，你拿着！");
@@ -1156,6 +1194,9 @@ def build_content_patch() -> dict:
         base_char(9113, "黄巾斥候", "黄巾贼", "51", [0, 0, 0, 0, 95, 50, 85]),
         base_char(9114, "黄巾游骑", "黄巾贼", "51", [0, 0, 0, 0, 105, 45, 85]),
         base_char(9115, "黄巾哨长", "黄巾贼", "51", [0, 0, 0, 0, 110, 55, 70]),
+        # 序幕里只在场景中现身一次的敌兵，也必须有角色/条带/配色，否则场景里完全看不见
+        base_char(9116, "巡捕兵士", "黄巾贼", "51", [0, 0, 0, 0, 80, 45, 65]),
+        base_char(9117, "狂热道众", "黄巾贼", "51", [0, 0, 0, 0, 78, 42, 60]),
         # 同伴：赵大牛
         base_char(9802, "赵大牛", "梁刚", "63", [0, 0, 8, 5, 120, 40, 60],
                   skills=["炼火计", "赤心计", "嘲骂计", "落木计"]),
@@ -1237,6 +1278,8 @@ def build_content_patch() -> dict:
         "黄巾斥候": pal([0.95, 0.70, 0.20], [0.15, 0.25, 0.45], "51", "黄青"),
         "黄巾游骑": pal([0.85, 0.55, 0.20], [0.35, 0.20, 0.10], "51", "黄褐"),
         "黄巾哨长": pal([1.0, 0.6275, 0.0], [0.25, 0.15, 0.30], "51", "黄暗紫"),
+        "巡捕兵士": pal([0.42, 0.46, 0.55], [0.12, 0.16, 0.30], "51", "玄青"),
+        "狂热道众": pal([0.95, 0.76, 0.20], [0.42, 0.12, 0.10], "51", "黄褐红"),
         "赵大牛": pal([0.4392, 0.8784, 0.4471], [0.4706, 0.251, 0.0], "63", "青灰"),
     }
 
