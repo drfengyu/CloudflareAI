@@ -134,6 +134,8 @@ export interface YtRankDef {
   name: string;
   /** 主角武力/智力/速度各 +N（随位阶固化进主角武将数据） */
   bonus: number;
+  /** 职位评级门槛：该武将对敌方造成最后一击的累计击杀数。 */
+  killsRequired: number;
   desc: string;
   /** 职位特权（战役内生效）：胜利金/经验加成、全队攻防加成、战后存活回血比例（0–1） */
   victoryGoldPct: number;
@@ -147,37 +149,37 @@ export interface YtRankDef {
 
 export const YT_RANKS: YtRankDef[] = [
   {
-    id: "buyi", name: "布衣", bonus: 0,
+    id: "buyi", name: "布衣", bonus: 0, killsRequired: 0,
     desc: "无名小卒，凭一腔血性入世。",
     victoryGoldPct: 0, victoryExpPct: 0, partyAtkPct: 0, partyDefPct: 0, postHealPct: 0,
-    privilege: "尚无职位特权，完成第一章晋升什长。",
+    privilege: "尚无职位特权；累计对敌最后一击 3 次晋升什长。",
   },
   {
-    id: "shizhang", name: "什长", bonus: 2,
+    id: "shizhang", name: "什长", bonus: 2, killsRequired: 3,
     desc: "领十人，全属性 +2，开始有人喊你的名字。",
     victoryGoldPct: 10, victoryExpPct: 10, partyAtkPct: 0, partyDefPct: 0, postHealPct: 0,
     privilege: "什长军饷：战斗胜利金 +10%、经验 +10%。",
   },
   {
-    id: "tunzhang", name: "屯长", bonus: 4,
+    id: "tunzhang", name: "屯长", bonus: 4, killsRequired: 8,
     desc: "领一屯，全属性 +4。",
     victoryGoldPct: 20, victoryExpPct: 20, partyAtkPct: 0, partyDefPct: 0, postHealPct: 0.05,
     privilege: "屯长军饷：胜利金/经验 +20%，战后全队存活武将回复 5% 兵力。",
   },
   {
-    id: "bairen", name: "百人将", bonus: 7,
+    id: "bairen", name: "百人将", bonus: 7, killsRequired: 15,
     desc: "领百人，全属性 +7。",
     victoryGoldPct: 30, victoryExpPct: 30, partyAtkPct: 3, partyDefPct: 0, postHealPct: 0.05,
     privilege: "百人将号令：胜利金/经验 +30%，全队攻击 +3%，战后回复 5% 兵力。",
   },
   {
-    id: "junma", name: "军司马", bonus: 10,
+    id: "junma", name: "军司马", bonus: 10, killsRequired: 25,
     desc: "领一部，全属性 +10。",
     victoryGoldPct: 40, victoryExpPct: 40, partyAtkPct: 6, partyDefPct: 6, postHealPct: 0.08,
     privilege: "军司马军令：胜利金/经验 +40%，全队攻防 +6%，战后回复 8% 兵力。",
   },
   {
-    id: "xiaowei", name: "校尉", bonus: 14,
+    id: "xiaowei", name: "校尉", bonus: 14, killsRequired: 40,
     desc: "独当一面，全属性 +14。",
     victoryGoldPct: 60, victoryExpPct: 60, partyAtkPct: 10, partyDefPct: 10, postHealPct: 0.1,
     privilege: "校尉威仪：胜利金/经验 +60%，全队攻防 +10%，战后回复 10% 兵力。",
@@ -191,6 +193,25 @@ export function ytRankIndex(rank: YtRankId | string | undefined): number {
 
 export function ytRankOf(rank: YtRankId | string | undefined): YtRankDef {
   return YT_RANKS[ytRankIndex(rank)];
+}
+
+/** 职位只按该武将对敌方造成最后一击的累计击杀数评级（所有上阵武将通用）。 */
+export function ytRankForKills(kills: number | undefined): YtRankId {
+  const n = Math.max(0, Math.floor(Number(kills) || 0));
+  let out = YT_RANKS[0].id;
+  for (const r of YT_RANKS) {
+    if (n >= r.killsRequired) out = r.id;
+  }
+  return out;
+}
+
+/** 距离下一职位还差多少击杀；已到顶则返回 null。 */
+export function ytKillsToNextRank(kills: number | undefined): { next: YtRankDef; need: number } | null {
+  const n = Math.max(0, Math.floor(Number(kills) || 0));
+  for (const r of YT_RANKS) {
+    if (n < r.killsRequired) return { next: r, need: r.killsRequired - n };
+  }
+  return null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -609,6 +630,7 @@ export interface YtParkedMain {
   towerSeason?: string;
   towerFloor?: number;
   towerBest?: number;
+  towerResetDate?: string;
   ytSeason?: string;
   hanju?: unknown;
   storage?: unknown;
@@ -661,6 +683,7 @@ export interface YtCampaignSnapshot {
   towerSeason?: string;
   towerFloor?: number;
   towerBest?: number;
+  towerResetDate?: string;
   ytSeason?: string;
   hanju?: unknown;
   storage?: unknown;
@@ -816,6 +839,7 @@ export function ytCompleteChapter(
   state: YtCampaignState,
   chapterId: YtChapterId,
   applyMainReward: boolean,
+  heroKills?: number,
 ): { state: YtCampaignState; firstTime: boolean; advanced: boolean; reward: YtChapterDef["mainReward"] } {
   const def = YT_CHAPTER_MAP[chapterId];
   if (!def) return { state, firstTime: false, advanced: false, reward: undefined };
@@ -834,20 +858,12 @@ export function ytCompleteChapter(
       advanced = true;
     }
   }
-  // 位阶跟着已完成章节里最高的一章走（只能升不能降）。
-  const doneUpTo = YT_CHAPTER_ORDER.findIndex((id, i) => i >= 0 && state.chapterRewards.concat(chapterId).includes(id));
-  let bestRankIdx = ytRankIndex(state.rank);
-  for (const id of YT_CHAPTER_ORDER) {
-    if (!nextState.chapterRewards.includes(id)) continue;
-    const r = ytRankIndex(YT_CHAPTER_MAP[id]?.rankAfter);
-    if (r > bestRankIdx) bestRankIdx = r;
-  }
-  nextState.rank = YT_RANKS[bestRankIdx].id;
+  // 职位只按对敌最后一击击杀数评级，章节推进不再直接改变职位；传入击杀数时同步最新评级。
+  if (typeof heroKills === "number") nextState.rank = ytRankForKills(heroKills);
   if (chapterId === "c5" && !state.clearedAt) {
     nextState.clearedAt = Date.now();
     nextState.clearCount = state.clearCount + 1;
   }
-  void doneUpTo;
   return { state: nextState, firstTime, advanced, reward };
 }
 

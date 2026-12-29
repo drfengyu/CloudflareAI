@@ -191,7 +191,7 @@ export function YtCampaignPanel({
   heroLevel = 1,
   itemCounts = {},
 }: YtCampaignPanelProps) {
-  const [preview, setPreview] = useState<YtCampaignState>(() => rollDraft(seasonId, data));
+  const [preview] = useState<YtCampaignState>(() => rollDraft(seasonId, data));
   const [confirm, setConfirm] = useState<"start" | "restart" | null>(null);
   const hasCampaign = !!campaign && (campaign.active || !!campaign.snapshot);
   const inCampaign = !!campaign?.active;
@@ -253,15 +253,7 @@ export function YtCampaignPanel({
         <div className={styles.previewWrap}>
           <div className={styles.previewMain}>
             <div className={styles.sectionTitle}>
-              <h4>随机入世武将 <small>B 级 · 武力与智力均低于 100 · 基础属性随机</small></h4>
-              <button
-                type="button"
-                className={game.ytLeaveBtn}
-                onClick={() => setPreview(rollDraft(seasonId, data))}
-                disabled={!seasonActive}
-              >
-                重掷
-              </button>
+              <h4>随机入世武将 <small>B 级 · 武力与智力均低于 100 · 基础属性随机 · 初始身份已锁定，不可重筛</small></h4>
             </div>
             <HeroCard data={data} campaign={preview} />
           </div>
@@ -338,7 +330,7 @@ export function YtCampaignPanel({
 
       <HeroCard data={data} campaign={activeCampaign} />
 
-      <div className={styles.sectionTitle}><h4>职位特权与评级升阶 <small>职位随章节自动晋升；评级需满足条件并消耗主角碎片与道具</small></h4></div>
+      <div className={styles.sectionTitle}><h4>职位特权与评级升阶 <small>职位按对敌最后一击累计击杀数晋升（3 / 8 / 15 / 25 / 40）；评级需满足条件并消耗主角碎片与道具</small></h4></div>
       <div className={styles.growthGrid}>
         <div className={styles.growthCard}>
           <header>
@@ -349,7 +341,7 @@ export function YtCampaignPanel({
           <small>{rankDef.desc}</small>
           <small>
             {nextRankDef
-              ? `下一职位：${nextRankDef.name} · ${nextRankDef.privilege}`
+              ? `下一职位：${nextRankDef.name}（累计最后一击 ${nextRankDef.killsRequired} 次）· ${nextRankDef.privilege}`
               : "已达最高职位。"}
           </small>
         </div>

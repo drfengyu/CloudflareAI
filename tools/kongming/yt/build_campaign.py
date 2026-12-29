@@ -351,6 +351,104 @@ def build_912() -> MapCanvas:
     return m
 
 
+def build_915() -> MapCanvas:
+    """涿郡北道：官道通往幽州古道的野外过渡路，S 形土路穿过疏林与池塘。"""
+    m = MapCanvas(915, "涿郡北道", 26, 16)
+    m.ring("bush", skip={(-8, -8), (-7, -8), (7, 7), (8, 7)})
+    # 开阔野地
+    m.ground(-12, -7, 11, 6, "dirt")
+    # 南口 → 西侧林间 → 岔路 → 东侧高坡 → 北口
+    path_rects = [
+        (-8, -8, -7, -3),
+        (-8, -3, -2, -2),
+        (-3, -2, -2, 2),
+        (-3, 2, 3, 3),
+        (2, -2, 3, 3),
+        (2, -2, 8, -1),
+        (7, -1, 8, 7),
+    ]
+    for rect in path_rects:
+        m.ground(*rect, "dirt2")
+    # 水塘与木牌
+    pond = crop_tile(39, 4, 5, 5, 5)
+    m.put_raw(2, -7, pond, block=True)
+    m.cell(-6, -1, 47, 7, 13, block=True)
+    # 疏林、灌木与坡石（避开道路）
+    for (tx, ty) in [(-12, -6), (-12, -5), (-11, -4), (-10, -3), (-6, -7), (-4, -7), (-2, -7), (0, -7),
+                     (9, -7), (10, -4), (11, -2), (-11, 1), (-10, 0), (-9, 4), (-8, 5), (-5, 5),
+                     (-4, 1), (-1, 5), (0, 0), (0, 1), (4, 0), (5, 4), (9, 3), (10, 4), (-6, 0),
+                     (-5, -6), (-3, -6), (-4, 5), (-3, 6), (4, -6), (5, -5), (9, 0), (10, 1)]:
+        if (tx, ty) not in m.blocked:
+            m.tree(tx, ty, variant=(tx * 3 + ty) % 2)
+    for (bx, by) in [(-9, -4), (-10, 4), (1, 6), (5, 1), (10, -6), (-5, -4), (-3, 1), (9, 5)]:
+        if (bx, by) not in m.blocked and not any(
+            ra <= bx <= rc and rb <= by <= rd for ra, rb, rc, rd in path_rects
+        ):
+            m.bush(bx, by)
+    # 清障：道路与出入口
+    for rect in path_rects:
+        m.unblock_rect(*rect)
+    m.unblock_rect(-8, -8, -7, -8)
+    m.unblock_rect(7, 7, 8, 7)
+    return m
+
+
+def build_916() -> MapCanvas:
+    """幽州古道：林间古道，S 形土路绕过树丛、池塘与山石，通往前哨前最后一段野外路。"""
+    m = MapCanvas(916, "幽州古道", 26, 16)
+    m.ring("bush", skip={(-8, -8), (-7, -8), (2, 7), (3, 7)})
+    m.ground(-12, -7, 11, 6, "dirt")
+    path_rects = [
+        (-8, -8, -7, -4),
+        (-8, -4, -2, -3),
+        (-3, -3, -2, 1),
+        (-10, 0, -3, 1),
+        (-10, 0, -9, 4),
+        (-10, 3, 3, 4),
+        (2, 3, 3, 7),
+    ]
+    for rect in path_rects:
+        m.ground(*rect, "dirt2")
+    # 林间空地（死路探索区，不影响主路）
+    clearings = [(-8, 5, -5, 6), (5, -6, 8, -4)]
+    m.ground(-8, 5, -5, 6, "dirt")
+    m.ground(5, -6, 8, -4, "dirt")
+    # 水塘（东南）
+    pond = crop_tile(39, 4, 5, 5, 5)
+    m.put_raw(7, -5, pond, block=True)
+    # 古道木牌
+    m.cell(-10, 2, 47, 7, 13, block=True)
+
+    def on_path(tx: int, ty: int) -> bool:
+        return any(ra <= tx <= rc and rb <= ty <= rd for ra, rb, rc, rd in path_rects) or any(
+            ra <= tx <= rc and rb <= ty <= rd for ra, rb, rc, rd in clearings
+        ) or (tx, ty) == (-10, 2)
+
+    # 沿路两侧的树丛/灌木带，留出 S 形通行走廊
+    clusters = [
+        (-12, -7, -10, -5), (-6, -7, -4, -5), (-1, -7, 1, -5),
+        (-12, 2, -11, 6), (-9, 2, -8, 2), (-7, 2, -4, 2),
+        (-1, 2, 1, 2), (5, 2, 11, 2), (4, 5, 11, 6),
+        (-4, 5, -1, 6), (-12, -3, -11, -1), (-6, -2, -4, -2),
+        (-1, -2, 1, -2), (4, -3, 6, -2), (9, -3, 11, -2),
+        (-12, 5, -9, 6), (4, -7, 6, -6),
+    ]
+    for (xa, ya, xb, yb) in clusters:
+        for ty in range(ya, yb + 1):
+            for tx in range(xa, xb + 1):
+                if tx <= m.x0 or tx >= m.x1 or ty <= m.y0 or ty >= m.y1 or on_path(tx, ty):
+                    continue
+                if (tx, ty) in m.blocked:
+                    continue
+                if (tx + ty) % 3 == 0:
+                    m.bush(tx, ty)
+                else:
+                    m.tree(tx, ty, variant=(tx + ty) % 2)
+    m.unblock_rect(-8, -8, -7, -8)
+    m.unblock_rect(2, 7, 3, 7)
+    return m
+
+
 def build_913() -> MapCanvas:
     m = MapCanvas(913, "黄巾前哨", 24, 20)
     # 外围密林（南门留口）
@@ -518,7 +616,7 @@ def build_903() -> MapCanvas:
 
 
 def build_all_maps():
-    builders = [build_901, build_902, build_903, build_910, build_911, build_912, build_913, build_914]
+    builders = [build_901, build_902, build_903, build_910, build_911, build_912, build_915, build_916, build_913, build_914]
     metas = []
     for fn in builders:
         m = fn()
@@ -674,7 +772,7 @@ def build_events_and_scenes(metas: dict[int, dict]) -> list[dict]:
         metas[912], start=(-8, -7), previous="楼桑村", bgm="Forest",
         transitions=[
             trans((-8, -8), "楼桑村", "east"),
-            trans((6, 7), "黄巾前哨", "south"),
+            trans((6, 7), "涿郡北道", "south"),
         ],
         destinations=[
             dest((-8, -7), "south", (0, 1)),
@@ -690,11 +788,37 @@ def build_events_and_scenes(metas: dict[int, dict]) -> list[dict]:
         ],
     ))
 
+    # ---- 915 涿郡北道（官道→幽州古道的野外过渡） ----
+    scenes.append(make_scene(
+        metas[915], start=(-8, -7), previous="涿郡官道", bgm="Forest",
+        transitions=[
+            trans((-8, -8), "涿郡官道", "north"),
+            trans((8, 7), "幽州古道", "south"),
+        ],
+        destinations=[
+            dest((-8, -7), "south", (0, 1)),
+            dest((8, 6), "north", (0, -1)),
+        ],
+    ))
+
+    # ---- 916 幽州古道（北道→黄巾前哨的密林山道） ----
+    scenes.append(make_scene(
+        metas[916], start=(-8, -7), previous="涿郡北道", bgm="Forest",
+        transitions=[
+            trans((-8, -8), "涿郡北道", "north"),
+            trans((2, 7), "黄巾前哨", "south"),
+        ],
+        destinations=[
+            dest((-8, -7), "south", (0, 1)),
+            dest((2, 6), "north", (0, -1)),
+        ],
+    ))
+
     # ---- 913 黄巾前哨 ----
     scenes.append(make_scene(
-        metas[913], start=(-8, -9), previous="涿郡官道", bgm="Mount",
+        metas[913], start=(-8, -9), previous="幽州古道", bgm="Mount",
         transitions=[
-            trans((-8, -10), "涿郡官道", "north"),
+            trans((-8, -10), "幽州古道", "north"),
             trans((0, 4), "前哨帐内", "tent"),
         ],
         destinations=[
@@ -1354,14 +1478,14 @@ def main():
     (OUT_DIR / "battle-events.json").write_text(json.dumps(be, ensure_ascii=False, indent=1), encoding="utf-8")
 
     # 预览（临时目录，用完清理）
-    preview_dir = Path(r"D:\tmp\yt-map")
+    preview_dir = Path(r"D:\tmp\ka2")
     preview_dir.mkdir(parents=True, exist_ok=True)
-    preview = Image.new("RGB", (4 * 480, 2 * 360), (30, 30, 30))
+    preview = Image.new("RGB", (5 * 480, 2 * 360), (30, 30, 30))
     for k, meta in enumerate(metas.values()):
         im = Image.open(MAP_DIR / f"level{meta['level']}.png")
         im.thumbnail((470, 350), Image.NEAREST)
-        preview.paste(im, ((k % 4) * 480 + 5, (k // 4) * 360 + 5))
-    preview.save(preview_dir / "preview_all.png")
+        preview.paste(im, ((k % 5) * 480 + 5, (k // 5) * 360 + 5))
+    preview.save(preview_dir / "yt_preview_all.png")
     print("maps built:", [m["level"] for m in metas.values()])
     print("scenes:", len(scenes), "lua:", len(lua), "battles:", len(patch["battles"]))
 

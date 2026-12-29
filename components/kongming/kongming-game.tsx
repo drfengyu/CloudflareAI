@@ -119,8 +119,10 @@ import {
   ytHeroCharacterStats,
   ytOpenChaptersDone,
   ytProgressLabel,
+  ytRankForKills,
   ytRankIndex,
   ytRankOf,
+  ytKillsToNextRank,
   ytRollIdentity,
   type YtCampaignSnapshot,
   type YtCampaignState,
@@ -278,6 +280,10 @@ interface Member {
   profile: string;
   model: string | null;
   level: number;
+  /** 每名武将独立结算的经验值（与等级分开记录，待机/后备不随战斗胜利获得）。 */
+  exp?: number;
+  /** 累计对敌方造成最后一击的击杀数：职位评级唯一依据。 */
+  kills?: number;
   hp: number;
   maxHp: number;
   equipment: Record<number, string | null>;
@@ -343,7 +349,7 @@ const ROOT_DESCS = [
 const CHECKIN_REWARDS: { item: string; count: number; desc: string; image: string }[] = [
   { item: "赤心丹", count: 2, desc: "回复我方一名武将的兵力，出征必备丹药。", image: "/game-assets/kongming/checkin/01-chixindan.jpg" },
   { item: "铜仙丹", count: 1, desc: "回复我方一名武将较多兵力，并可用于战斗中使用。", image: "/game-assets/kongming/checkin/02-tongxiandan.jpg" },
-  { item: "招魂丹", count: 1, desc: "招回一名阵亡武将并将其兵力回满。", image: "/game-assets/kongming/checkin/03-zhaohundan.jpg" },
+  { item: "招魂丹", count: 1, desc: "招回一名阵亡武将，至多补充 4000 兵力。", image: "/game-assets/kongming/checkin/03-zhaohundan.jpg" },
   { item: "银仙丹", count: 1, desc: "高级回复丹药，一次回复大量兵力。", image: "/game-assets/kongming/checkin/04-yinxiandan.jpg" },
   { item: "野营帐", count: 1, desc: "扎营休整，令全队兵力与 SP 一并回满。", image: "/game-assets/kongming/checkin/05-yeyingzhang.jpg" },
   { item: "智复丹", count: 1, desc: "回复全队谋略点 SP，计策连发不中断。", image: "/game-assets/kongming/checkin/06-zhifudan.jpg" },
@@ -493,6 +499,7 @@ function captureRunFields(
     towerSeason: s.towerSeason,
     towerFloor: s.towerFloor,
     towerBest: s.towerBest,
+    towerResetDate: s.towerResetDate ?? "",
     ytCampaign: s.ytCampaign ?? null,
     ytSeason: s.ytSeason,
     hanju: s.hanju,
@@ -581,8 +588,8 @@ function towerBonusForFloor(floor: number) {
   const hpMul = 1 + Math.min(1, (f - 1) * 0.01);
   const atkMul = 1 + Math.min(0.9, (f - 1) * 0.009) + equipLevel * 0.02;
   const defMul = 1 + Math.min(0.4, (f - 1) * 0.004) + equipLevel * 0.01;
-  const crit = Math.min(45, 5 + Math.floor(f * 0.4) + equipLevel * 1.5);
-  const dodge = Math.min(32, 3 + Math.floor(f * 0.3) + equipLevel);
+  const crit = Math.min(20, 2 + Math.floor(f * 0.18) + equipLevel * 0.7);
+  const dodge = Math.max(0, Math.min(14, Math.floor(f * 0.1 + equipLevel * 0.45)));
   return { equipLevel, hpMul, atkMul, defMul, crit, dodge };
 }
 /** 千层塔敌方等级：从第 1 层的 1 级开始，每层 +1，最高 100 层 / 100 级。 */
@@ -679,12 +686,13 @@ function towerCasterKit(
   c: CharacterData | undefined,
   towerCap: { skills: string[]; formations: string[] } | null,
   enemySkillSet: EnemySkillData | undefined,
+  strictCap = false,
 ) {
   const intel = Math.max(0, Number(c?.stats?.[5] ?? 0));
   const learnedSkills = (towerCap?.skills ?? []).filter((n) => d.skills.has(n));
   const learnedForms = (towerCap?.formations ?? []).filter((n) => d.formations.has(n));
-  const baseSkills = (enemySkillSet?.skills ?? []).filter((sk) => d.skills.has(sk) && (!towerCap || learnedSkills.includes(sk)));
-  const baseForms = (enemySkillSet?.formations ?? []).filter((f) => d.formations.has(f) && (!towerCap || learnedForms.includes(f)));
+  const baseSkills = (enemySkillSet?.skills ?? []).filter((sk) => d.skills.has(sk) && (!strictCap || !towerCap || learnedSkills.includes(sk)));
+  const baseForms = (enemySkillSet?.formations ?? []).filter((f) => d.formations.has(f) && (!strictCap || !towerCap || learnedForms.includes(f)));
   if (intel < 100) {
     return { skills: baseSkills, formations: baseForms, mp: enemySkillSet?.maxMp ?? 0 };
   }
@@ -811,6 +819,15 @@ interface BattleUnit {
   step?: boolean;
   /** 星级 1–5（敌我通用）：基础属性按此折算，敌方每次战斗随机。 */
   star?: number;
+  /** 非伤害计策状态（按回合结算，`>= 当前回合` 有效）。 */
+  attackSealUntil?: number;
+  spellSealUntil?: number;
+  spellGuardUntil?: number;
+  dodgeBuffUntil?: number;
+  dodgeBuff?: number;
+  reflectCharges?: number;
+  skipUntil?: number;
+  poisonImmune?: boolean;
 }
 
 interface NpcWalkState {
@@ -1518,6 +1535,8 @@ interface SavePayload {
   towerSeason?: string;
   towerFloor?: number;
   towerBest?: number;
+  /** 千层塔每日重置日期（YYYY-MM-DD，每日一次，仅重置层数不结算赛季奖励）。 */
+  towerResetDate?: string;
   /** 黄巾起义 · 乱世浮沉：战役态（统一赛季：到期结算按章节发档位奖励并清空，新赛季重开）。 */
   ytCampaign?: YtCampaignState | null;
   /** 最近进入活动时的期号（统一赛季结算时用于识别旧期并防重复结算）。 */
@@ -1582,6 +1601,7 @@ interface Snap {
   towerSeason: string;
   towerFloor: number;
   towerBest: number;
+  towerResetDate: string;
   ytCampaign: YtCampaignState | null;
   ytSeason: string;
   hanju: HanjuState | null;
@@ -1632,8 +1652,9 @@ interface Saves {
 
 /** 旧版所有账号共用的存档键；现在按登录用户分前缀，读到旧档时顺手迁移一次。 */
 const LEGACY_SAVE_PREFIX = "kongming.save.";
-/** 原版编成上限 5 人。 */
-const PARTY_LIMIT = 5;
+/** 队伍 7 人：前 5 人为战斗位，后 2 人为待机位。 */
+const PARTY_LIMIT = 7;
+const BATTLE_LIMIT = 5;
 /** 剧情临时客将：朱灵、路昭，袁术战后即回城缴令，不应占住后续入队名额。 */
 const GUEST_ROLE_IDS = [129, 130];
 /** 杀车胄后入队的陈登。 */
@@ -1804,6 +1825,7 @@ function makeSavePayload(
     towerSeason: s.towerSeason,
     towerFloor: s.towerFloor,
     towerBest: s.towerBest,
+    towerResetDate: s.towerResetDate ?? "",
     ytCampaign: s.ytCampaign ?? null,
     ytSeason: s.ytSeason,
     ...(ytReturn ? { ytReturn } : {}),
@@ -1877,6 +1899,7 @@ function restoreSaveFromYtParked(base: SavePayload, parked: YtParkedMain): SaveP
     towerSeason: typeof parked.towerSeason === "string" ? parked.towerSeason : "",
     towerFloor: clampTowerFloor(parked.towerFloor),
     towerBest: Math.min(TOWER_MAX_FLOOR, Math.max(0, Math.floor(Number(parked.towerBest) || 0))),
+    towerResetDate: typeof parked.towerResetDate === "string" ? parked.towerResetDate : "",
     hanju: (parked.hanju as HanjuState | null | undefined) ?? null,
     storage: Array.isArray(parked.storage) ? parked.storage as BagSlot[] : [],
   };
@@ -2011,10 +2034,12 @@ function isIndoorScene(name: string) {
 function frameForDir(dir: [number, number], phase = 0) {
   const [dx, dy] = dir;
   let base = 0;
-  if (dy > 0) base = 2;
+  // 条带帧序：0–1 正面（下）、2–3 背面（上）、4–5 左、6–7 右。
+  // 此前上下写反，竖向移动时整队（含部分外观差异明显的武将）会朝反方向。
+  if (dy > 0) base = 0;
+  else if (dy < 0) base = 2;
   else if (dx > 0) base = 6;
   else if (dx < 0) base = 4;
-  else if (dy < 0) base = 0;
   return base + (phase % 2);
 }
 
@@ -2305,6 +2330,7 @@ const EMPTY_SNAP: Snap = {  ready: false,
   towerSeason: "",
   towerFloor: 1,
   towerBest: 0,
+  towerResetDate: "",
   ytCampaign: null,
   ytSeason: "",
   hanju: null,
@@ -3196,6 +3222,7 @@ export default function KongmingGame({
   }, [sceneLoading]);
   const dataRef = useRef<GameData | null>(null);
   const savesRef = useRef<Saves>({ 0: null, 1: null, 2: null });
+  const activeSlotRef = useRef(0);
   const [, setSavesRev] = useState(0);
   const dialogResolve = useRef<((value: boolean) => void) | null>(null);
   const battleResolve = useRef<((value: BattleAction) => void) | null>(null);
@@ -3458,6 +3485,8 @@ export default function KongmingGame({
       profile: c.profile ?? name,
       model: c.modelTexture,
       level,
+      exp: 0,
+      kills: 0,
       hp: maxHp,
       maxHp,
       equipment: {},
@@ -3524,13 +3553,16 @@ export default function KongmingGame({
     const eq = equipmentStats(m);
     const st = m.star ?? 1;
     const baseSpd = c?.stats[6] ?? 50;
+    // 职位加成按该武将累计对敌最后一击击杀数计算；黄巾主角的职位加成已固化进角色数据，避免重复叠加。
+    const isYtHero = m.id === YT_HERO_ID || (!!snapRef.current.ytCampaign && snapRef.current.ytCampaign.heroName === m.name);
+    const positionBonus = isYtHero ? 0 : ytRankOf(ytRankForKills(m.kills)).bonus;
     return {
       maxHp: Math.max(1, scaleByStar(memberBaseHp(c, d, level) * HP_MULT, st)),
-      atk: scaleByStar(c?.stats[2] ?? 0, st) + eq.atk,
-      def: scaleByStar(c?.stats[3] ?? 0, st) + eq.def,
-      str: scaleByStar(c?.stats[4] ?? 60, st) + eq.str,
-      ler: scaleByStar(c?.stats[5] ?? 40, st) + eq.ler,
-      spd: scaleByStar(baseSpd, st) + eq.spd,
+      atk: scaleByStar(c?.stats[2] ?? 0, st) + eq.atk + positionBonus,
+      def: scaleByStar(c?.stats[3] ?? 0, st) + eq.def + positionBonus,
+      str: scaleByStar(c?.stats[4] ?? 60, st) + eq.str + positionBonus,
+      ler: scaleByStar(c?.stats[5] ?? 40, st) + eq.ler + positionBonus,
+      spd: scaleByStar(baseSpd, st) + eq.spd + positionBonus,
       // 暴击率原版默认 10%；闪避基础值随速度成长（5 + 速度/30），装备另加。
       crit: Math.round((c?.critRate ?? 10) + eq.crit),
       dodge: Math.max(0, Math.round(5 + Math.floor(baseSpd / 30) + eq.dodge)),
@@ -4191,28 +4223,61 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
   }, [blockedAt]);
 
   /**
-   * 旧版「黄巾起义」没把返回点写进存档：读档后再退出时找不到进入前坐标，
-   * 第二章会被丢到大地图默认起点 (5,71)（长安旁）。没有返回点时按主线进度兜底：
-   * 尚未完成冀州袁绍对话回冀州宫殿，已过则回大地图当前第二章主线剧情点。
+   * 第二章主线锚点：旧版「黄巾起义」没把返回点写进存档，读档后再退出时找不到
+   * 进入前坐标，第二章会被丢到大地图默认起点 (5,71)（长安旁），且无法回到冀州
+   * 主线。这里按第二章当前进度返回正确位置：
+   * - 还没和袁绍对话（12001）→ 冀州宫殿（level 24）；
+   * - 去白马坡/回冀州阶段按主线顺序优先取大地图当前可见的事件：
+   *   12002 去白马坡的船 → 12006 颜良/文丑战 → 12003 回冀州的船，
+   *   不再按“战斗数最多”排序（否则会跳过 12002 船直接把人丢到河对岸 12006）；
+   * - 颜良战毕需先回冀州宫殿复命（12006_1T），文丑战毕需回宫殿完成 12008；
+   * - 其余阶段取当前可见的第二章事件（12100 船、21 张飞战、13000 关定村），
+   *   找不到时兜底回冀州宫殿，避免继续滞留在长安/石阵附近。
    */
-  const legacyYtChapter2Return = useCallback((state: Snap, flags: Record<string, true> = state.flags): YtReturnPoint | null => {
-    if (state.chapter !== 2) return null;
+  const chapter2ReturnTarget = useCallback((chapter: number, flags: Record<string, true>): YtReturnPoint | null => {
+    if (chapter !== 2) return null;
     const d = currentData();
     if (!d) return null;
-    if (!flags["12001"]) {
-      const palace = d.scenes.find((sc) => sc.level === 24 && sc.map);
+    const palace = d.scenes.find((sc) => sc.level === 24 && sc.map);
+    const palacePoint = (): YtReturnPoint | null => {
       if (!palace) return null;
       const sp = spawnFor(palace);
       return { level: palace.level, x: Math.round(sp.x), y: Math.round(sp.y), dir: sp.dir };
-    }
+    };
+    if (!flags["12001"] || (flags["12006_1"] && !flags["12006_1T"])) return palacePoint();
     const world = d.scenes.find((sc) => sc.level === 3);
-    const goal = world?.events
+    if (!world) return palacePoint();
+    const mainlineRank = (e: SceneEvent): number => {
+      if (e.id === "12002") return 0; // 去白马坡的船
+      const battle = (e.battles ?? []).join(" ");
+      if (battle.includes("魏续")) return 10;
+      if (battle.includes("乐进")) return 11;
+      if (e.id === "12006") return 12; // 颜良 / 文丑战
+      if (e.id === "12003") return 13; // 回冀州的船
+      if (battle.includes("孔秀")) return 20;
+      if (battle.includes("韩福")) return 21;
+      if (battle.includes("秦琪")) return 22;
+      if (e.id === "12100") return 23; // 过五关后回冀州的船
+      if (battle.includes("夏侯惇")) return 24;
+      if (battle.includes("周仓")) return 25;
+      if (battle.includes("张飞") && !battle.includes("蔡阳")) return 26;
+      if (battle.includes("蔡阳")) return 27;
+      if (battle.includes("郭图")) return 30;
+      if (e.id === "13000") return 40;
+      return 35;
+    };
+    const goal = world.events
       .filter((e) => e.id && e.when === 3 && e.chapter === "第二章"
         && eventVisible(e, flags, "第二章")
         && !blockedAt(world, e.pos[0], e.pos[1], { flags, chapter: 2 }))
-      .sort((a, b) => (b.battles?.length ?? 0) - (a.battles?.length ?? 0))[0];
-    return world && goal ? { level: 3, x: goal.pos[0], y: goal.pos[1], dir: [0, -1] } : null;
+      .sort((a, b) => mainlineRank(a) - mainlineRank(b) || (b.battles?.length ?? 0) - (a.battles?.length ?? 0))[0];
+    if (goal) return { level: 3, x: Math.round(goal.pos[0]), y: Math.round(goal.pos[1]), dir: [0, -1] };
+    return palacePoint();
   }, [blockedAt, currentData, spawnFor]);
+
+  const legacyYtChapter2Return = useCallback((state: Snap, flags: Record<string, true> = state.flags): YtReturnPoint | null => (
+    chapter2ReturnTarget(state.chapter, flags)
+  ), [chapter2ReturnTarget]);
 
   const chooseScene = useCallback((name: string, tag?: string, preferredLevel?: number, previousLevel?: number) => {
     const d = currentData();
@@ -4574,12 +4639,13 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
     const ch = d.content.chapters.find((c) => c.id === s.chapter) ?? d.content.chapters[0];
     const battleStats = battleName ? d.content.enemyStats?.[battleName] : undefined;
     const ytRankPerk = s.ytCampaign?.active ? ytRankOf(s.ytCampaign.rank) : null;
-    const players: BattleUnit[] = s.party.filter((m) => !m.dead).map((m, index) => {
+    // 只有前 5 个战斗位参战；后 2 个待机位不上场，也不参与战斗胜利经验结算。
+    const players: BattleUnit[] = s.party.slice(0, BATTLE_LIMIT).filter((m) => !m.dead).map((m, index) => {
       const st = memberCombatStats(m);
       const c = d.characters.get(m.name);
       const weapon = m.equipment[0] ? d.equipment.get(m.equipment[0]) : null;
       const weaponType = weapon?.weaponType ?? c?.weapon ?? 1;
-      const skills = memberSkillsAtLevel(m, s.level);
+      const skills = memberSkillsAtLevel(m, m.level);
       const ytTalent = s.ytCampaign?.active && s.ytCampaign.heroName === m.name ? s.ytCampaign.identity : null;
       return {
         key: `p${index}`,
@@ -4613,8 +4679,9 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
     // 兵力 / 攻防由等级成长曲线 × 武将个体修正 × 星级 × 层数加成得到，伤害公式保持正常。
     const towerBonus = towerFloor > 0 ? towerBonusForFloor(towerFloor) : null;
     const towerLevel = towerFloor > 0 ? towerEnemyLevel(towerFloor) : null;
-    // 塔内计策与阵形限制在我方等级 +5 以内可习得的内容；智力 >100 的敌将会从该池补齐谋略与阵形。
-    const towerCap = towerFloor > 0 ? learnedAtLevel(d.content, s.level + 5) : null;
+    // 计策与阵形适配：所有战斗里智力 ≥100 的智将都会按「我方等级 +5」以内的
+    // 可习得池补齐谋略与阵形（千层塔额外限制原版敌将配表也不超过该池）。
+    const casterCap = learnedAtLevel(d.content, s.level + 5);
     const enemies: BattleUnit[] = configEnemies.map((name, index) => {
       const storyReal = battleStats?.[index] ?? null;
       // 千层塔没有 battleName，按姓名回查原版 enemyStats，补齐敌将攻防、模型、谋略点、计策与可摆阵形。
@@ -4643,20 +4710,35 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
       // EnemySkills 资产（含该敌将的谋略点与火 / 水 / 木 / 回复计策）。没有配表的
       // 杂兵才退回角色自身可学计策里等级最低的几手；千层塔智力 >100 的敌将统一走适配。
       const enemySkillSet = real?.enemySkills ? d.enemySkills.get(real.enemySkills) : undefined;
+      const intel = Math.max(0, Number(c?.stats?.[5] ?? 0));
+      const baseEnemySkills = enemySkillSet
+        ? enemySkillSet.skills.filter((sk) => d.skills.has(sk))
+        : (c?.skills ?? []).filter((sk) => (d.skills.get(sk)?.lv ?? 99) <= 3).slice(0, 4);
+      const baseEnemyForms = (enemySkillSet?.formations ?? (real as { formations?: string[] } | null)?.formations ?? [])
+        .filter((f) => d.formations.has(f));
       let skillNames: string[];
       let enemyForms: string[];
       let enemyMp: number;
       if (towerFloor > 0) {
-        const kit = towerCasterKit(d, c, towerCap, enemySkillSet);
+        const kit = towerCasterKit(d, c, casterCap, enemySkillSet, true);
+        skillNames = kit.skills;
+        enemyForms = kit.formations;
+        enemyMp = skillNames.length > 0 ? kit.mp : 0;
+      } else if (intel >= 100) {
+        // 智将适配不再局限于千层塔：所有战斗中智力 ≥100 的敌将都按等级池补齐计策与阵形，
+        // 并保留原版 EnemySkills 配表里已有的谋略（不被等级上限裁掉）。
+        const kit = towerCasterKit(d, c, casterCap, {
+          name: enemySkillSet?.name ?? characterName,
+          maxMp: enemySkillSet?.maxMp ?? (c?.stats[1] ?? 0),
+          skills: baseEnemySkills,
+          formations: baseEnemyForms,
+        });
         skillNames = kit.skills;
         enemyForms = kit.formations;
         enemyMp = skillNames.length > 0 ? kit.mp : 0;
       } else {
-        skillNames = enemySkillSet
-          ? enemySkillSet.skills.filter((sk) => d.skills.has(sk))
-          : (c?.skills ?? []).filter((sk) => (d.skills.get(sk)?.lv ?? 99) <= 3).slice(0, 4);
-        enemyForms = (enemySkillSet?.formations ?? (real as { formations?: string[] } | null)?.formations ?? [])
-          .filter((f) => d.formations.has(f));
+        skillNames = baseEnemySkills;
+        enemyForms = baseEnemyForms;
         enemyMp = skillNames.length > 0 ? (enemySkillSet?.maxMp ?? (c?.stats[1] ?? 0)) : 0;
       }
       const str = scaleByStar(c?.stats[4] ?? ch?.str ?? 55, star);
@@ -4694,9 +4776,13 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
         defending: false,
         attackTimes: ((c?.weapon ?? 0) & 16) !== 0 ? 2 : 1,
         hitRate: 92,
-        critRate: Math.min(60, (c?.critRate ?? 10) + (towerBonus?.crit ?? 0)),
+        critRate: towerFloor > 0
+          ? Math.min(36, (c?.critRate ?? 10) + (towerBonus?.crit ?? 0))
+          : Math.min(60, (c?.critRate ?? 10) + (towerBonus?.crit ?? 0)),
         critPower: c?.critPower ?? 1.2,
-        dodge: Math.min(50, Math.max(0, Math.round(5 + Math.floor((c?.stats[6] ?? 30) / 30) + (towerBonus?.dodge ?? 0)))),
+        dodge: towerFloor > 0
+          ? Math.min(30, Math.max(0, Math.round(5 + Math.floor((c?.stats[6] ?? 30) / 30) + (towerBonus?.dodge ?? 0))))
+          : Math.min(50, Math.max(0, Math.round(5 + Math.floor((c?.stats[6] ?? 30) / 30) + (towerBonus?.dodge ?? 0)))),
         towerFloor: towerFloor > 0 ? towerFloor : undefined,
         level: towerLevel ?? undefined,
         // 原版 `BattleCharacterData.cs:66`：EnemyFormations 优先取 enemySkills.formations，
@@ -4925,6 +5011,13 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
     let finished = false;
     let fled = false;
     let allOut = false;
+    // 本场战斗每次「我方对敌方造成最后一击」记到出手武将名下，结算时累计进 Member.kills 用于职位评级。
+    const killCounts = new Map<string, number>();
+    const creditKill = (attacker: BattleUnit, target: BattleUnit, hpBefore: number) => {
+      if (attacker.side !== "player" || target.side !== "enemy") return;
+      if (hpBefore <= 0 || target.hp > 0) return;
+      killCounts.set(attacker.name, (killCounts.get(attacker.name) ?? 0) + 1);
+    };
 
     const updateUnits = (nextUnits: BattleUnit[]) => {
       aliveCountsRef.current = {
@@ -5195,13 +5288,175 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
       setBattleFx(null);
     };
 
+    /**
+     * 全体伤害计策：逐个目标播放计策动画帧、逐次延时结算战况（命中/抵抗/减伤/策返/伤害），
+     * 前一个目标结算并更新血条后再播下一个。
+     */
+    const resolveSpellDamageSequentially = async (caster: BattleUnit, targets: BattleUnit[], sk: SkillData, groupFactor: number) => {
+      const speed = Math.max(0.5, snapRef.current.speed);
+      for (const t of targets) {
+        if (t.hp <= 0 || caster.hp <= 0) continue;
+        await playSpellFx([t], sk);
+        if (Math.random() >= skillSuccessRate(sk, caster.ler, t.ler)) {
+          addLog(`${caster.name} 施放 ${sk.name}，${t.name} 抵抗，计策落空`);
+          updateUnits(units);
+        } else {
+          let dmg = skillDamage(caster, t, sk, groupFactor);
+          // 减策计：2 回合内受到攻击类计策伤害减半。
+          if ((t.spellGuardUntil ?? 0) >= round) dmg = Math.max(1, Math.round(dmg * 0.5));
+          // 策返计：反弹一次攻击计策并消耗一次反弹次数。
+          if ((t.reflectCharges ?? 0) > 0) {
+            t.reflectCharges = (t.reflectCharges ?? 1) - 1;
+            const real = Math.min(caster.hp, dmg);
+            Object.assign(caster, hpAfter(caster, caster.hp - dmg));
+            addLog(`${t.name} 的策返计反弹 ${sk.name}，${caster.name} 损失 ${real}`);
+          } else {
+            const hpBefore = t.hp;
+            Object.assign(t, hpAfter(t, t.hp - dmg));
+            creditKill(caster, t, hpBefore);
+            addLog(`${caster.name} 施放 ${sk.name}，${t.name} 损失 ${dmg}`);
+            if (hpBefore > 0 && t.hp <= 0) addLog(`${caster.name} 击杀 ${t.name}`);
+          }
+          updateUnits(units);
+        }
+        await sleep(260 / speed);
+      }
+    };
+
+    /** 非伤害类计策的实际效果与持续回合（状态挂在 BattleUnit 上，避免只写战报不生效）。 */
+    const applyAuxSkill = async (caster: BattleUnit, targets: BattleUnit[], sk: SkillData) => {
+      const speed = Math.max(0.5, snapRef.current.speed);
+      const defFormation = dataRef.current?.content.start.defaultFormation ?? "散开阵";
+      const name = sk.name;
+      for (const t of targets) {
+        if (t.hp <= 0) continue;
+        if (sk.hitRate < 10000 && Math.random() >= skillSuccessRate(sk, caster.ler, t.ler)) {
+          addLog(`${caster.name} 使用 ${name}，${t.name} 抵抗，计策落空`);
+          continue;
+        }
+        switch (name) {
+          case "免击计": {
+            t.attackSealUntil = Math.max(t.attackSealUntil ?? 0, round + 1);
+            addLog(`${caster.name} 使用 免击计，${t.name} 的攻击 1 回合内无法奏效`);
+            break;
+          }
+          case "免策计": {
+            t.spellSealUntil = Math.max(t.spellSealUntil ?? 0, round + 1);
+            addLog(`${caster.name} 使用 免策计，${t.name} 的计策 1 回合内无法奏效`);
+            break;
+          }
+          case "减策计": {
+            t.spellGuardUntil = Math.max(t.spellGuardUntil ?? 0, round + 2);
+            addLog(`${caster.name} 使用 减策计，${t.name} 2 回合内受攻击计策伤害减半`);
+            break;
+          }
+          case "烟遁计": {
+            t.dodgeBuff = Math.max(t.dodgeBuff ?? 0, 20);
+            t.dodgeBuffUntil = Math.max(t.dodgeBuffUntil ?? 0, round + 2);
+            addLog(`${caster.name} 使用 烟遁计，${t.name} 2 回合内闪避 +20`);
+            break;
+          }
+          case "策返计": {
+            t.reflectCharges = (t.reflectCharges ?? 0) + 1;
+            addLog(`${caster.name} 使用 策返计，${t.name} 可反弹 1 次攻击类计策`);
+            break;
+          }
+          case "杀毒计": {
+            t.poisonImmune = true;
+            addLog(`${caster.name} 使用 杀毒计，${t.name} 获得百毒不侵`);
+            break;
+          }
+          case "解策计":
+          case "血路计": {
+            t.attackSealUntil = 0;
+            t.spellSealUntil = 0;
+            t.skipUntil = 0;
+            addLog(`${caster.name} 使用 ${name}，${t.name} 所中计策已解除`);
+            break;
+          }
+          case "缩地计": {
+            t.dodgeBuff = Math.max(t.dodgeBuff ?? 0, 30);
+            t.dodgeBuffUntil = Math.max(t.dodgeBuffUntil ?? 0, round + 1);
+            addLog(`${caster.name} 使用 缩地计，${t.name} 1 回合内闪避 +30`);
+            break;
+          }
+          case "伪退计": {
+            t.skipUntil = Math.max(t.skipUntil ?? 0, round + 1);
+            addLog(`${caster.name} 使用 伪退计，${t.name} 被引诱出城，1 回合无法行动`);
+            break;
+          }
+          case "叛离计": {
+            creditKill(caster, t, t.hp);
+            Object.assign(t, hpAfter(t, 0));
+            addLog(`${caster.name} 使用 叛离计，${t.name} 已叛离出队伍`);
+            break;
+          }
+          case "嘲骂计": {
+            t.skipUntil = Math.max(t.skipUntil ?? 0, round + 1);
+            addLog(`${caster.name} 使用 嘲骂计，${t.name} 被激怒冲出，1 回合无法行动`);
+            break;
+          }
+          case "心乱计": {
+            const lost = Math.min(t.mp, Math.max(0, Math.round(sk.damageCoef)));
+            t.mp = Math.max(0, t.mp - lost);
+            addLog(`${caster.name} 使用 心乱计，${t.name} 谋略点下降 ${lost}`);
+            break;
+          }
+          case "暗杀计": {
+            creditKill(caster, t, t.hp);
+            Object.assign(t, hpAfter(t, 0));
+            addLog(`${caster.name} 使用 暗杀计，${t.name} 被暗杀`);
+            break;
+          }
+          case "疑心计": {
+            t.skipUntil = Math.max(t.skipUntil ?? 0, round + 1);
+            addLog(`${caster.name} 使用 疑心计，${t.name} 起疑，1 回合无法行动`);
+            break;
+          }
+          case "离间计": {
+            t.skipUntil = Math.max(t.skipUntil ?? 0, round + 1);
+            addLog(`${caster.name} 使用 离间计，${t.name} 被离间，1 回合无法行动`);
+            break;
+          }
+          case "缚杀计": {
+            t.skipUntil = Math.max(t.skipUntil ?? 0, round + 1);
+            addLog(`${caster.name} 使用 缚杀计，${t.name} 被束缚，1 回合无法行动`);
+            break;
+          }
+          case "解阵计": {
+            if (t.side === "enemy") {
+              mutate((prev) => prev.battle ? { ...prev, battle: { ...prev.battle, enemyFormation: defFormation } } : prev);
+            } else {
+              mutate((prev) => ({ ...prev, formation: defFormation }));
+            }
+            addLog(`${caster.name} 使用 解阵计，${t.side === "enemy" ? "敌方" : "我方"}阵形被解除，退回${defFormation}`);
+            break;
+          }
+          default: {
+            // 其余辅助计策（含未在数据表中列出的状态）至少写入实际战报，不再只显示「受到效果」。
+            addLog(`${caster.name} 使用 ${name}，${t.name} 受到效果`);
+            break;
+          }
+        }
+      }
+      updateUnits(units);
+      await sleep(260 / speed);
+    };
+
     /** 原版 AttackExecuteCommand：按武器 AttackTimes 连击，92% 命中、暴击、防御减半。 */
     const performAttack = async (attacker: BattleUnit, target: BattleUnit) => {
+      const speed = Math.max(0.5, snapRef.current.speed);
+      if ((attacker.attackSealUntil ?? 0) >= round) {
+        addLog(`${attacker.name} 受免击计影响，攻击无法奏效`);
+        await sleep(220 / speed);
+        return;
+      }
       const attackTimes = Math.max(1, attacker.attackTimes);
       for (let hitIndex = 0; hitIndex < attackTimes; hitIndex++) {
         if (finished || !target || target.hp <= 0) break;
         await playAttackFx(attacker, target);
-        const isMiss = Math.random() * 100 >= Math.max(20, attacker.hitRate - (target.dodge ?? 0));
+        const dodge = (target.dodge ?? 0) + ((target.dodgeBuffUntil ?? 0) >= round ? (target.dodgeBuff ?? 0) : 0);
+        const isMiss = Math.random() * 100 >= Math.max(20, attacker.hitRate - dodge);
         if (isMiss) {
           gameAudio.play("miss");
           addLog(`${attacker.name} 攻击 ${target.name}，${(target.dodge ?? 0) > 0 ? `${target.name}闪避` : "失败"}`);
@@ -5211,12 +5466,15 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
         const isCrit = Math.random() * 100 < attacker.critRate;
         const dmg = damageOf(attacker, target, { crit: isCrit, hitIndex });
         const real = Math.min(dmg, target.hp);
+        const hpBefore = target.hp;
         Object.assign(target, hpAfter(target, target.hp - dmg));
+        creditKill(attacker, target, hpBefore);
         gameAudio.play(isCrit ? "crit" : "hit");
         if (target.hp <= 0) gameAudio.play("down");
         updateUnits(units);
         await playHurtFx(target);
         addLog(`${attacker.name}${isCrit ? (attacker.side === "player" ? "奋战" : "苦战") : ""} 攻击 ${target.name}，歼敌 ${real}`);
+        if (hpBefore > 0 && target.hp <= 0) addLog(`${attacker.name} 击杀 ${target.name}`);
         updateUnits(units);
         await sleep(220 / Math.max(0.5, snapRef.current.speed));
       }
@@ -5253,6 +5511,11 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
         for (const current of selectable) {
           if (finished) break;
           updateUnits(units);
+          if ((current.skipUntil ?? 0) >= round) {
+            addLog(`${current.name} 受计策影响，1 回合无法行动`);
+            commands.set(current.key, { type: "defend" });
+            continue;
+          }
           setBattleStage("select", `${current.name} R${round}`);
           const action = await battlePrompt(current, "command");
           if (action.type === "offensive") {
@@ -5297,6 +5560,12 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
           if (retreatAttempted) continue;
           const action: BattleAction | undefined = allOut ? { type: "attack" } : commands.get(current.key);
           if (!action) continue;
+          if ((current.skipUntil ?? 0) >= round) {
+            addLog(`${current.name} 无法行动`);
+            updateUnits(units);
+            await sleep(220 / Math.max(0.5, snapRef.current.speed));
+            continue;
+          }
           // 原版 ExecuteCommand.MoveToFront：非总攻执行指令前也先站到 Front。
           if (!allOut && current.hp > 0 && !current.step) {
             current.step = true;
@@ -5318,11 +5587,16 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
               const ytNow = snapRef.current.ytCampaign;
               // 黄巾起义「符水」天赋：道童出身的战役主角施计 SP 消耗 -15%。
               const cost = ytHeroSkillCost(ytNow, current.name, sk.cost);
-              if (snapRef.current.mp >= cost) {
+              if ((current.spellSealUntil ?? 0) >= round) {
+                addLog(`${current.name} 的计策被免策计封印，无法施展`);
+              } else if (snapRef.current.mp >= cost) {
                 mutate((prev) => ({ ...prev, mp: prev.mp - cost }));
                 const ourSide = !!(sk.heal || sk.resurrect);
                 const isResurrect = !!sk.resurrect;
                 const isHealSpell = sk.property === 16 && !isResurrect;
+                // 免击 / 免策 / 心乱 / 暗杀 / 缚杀 / 解阵等也属于 property=32；
+                // 陷阱计虽同为 32 但是伤害计策，仍走伤害公式与逐目标演出。
+                const isAuxSpell = sk.property === 32 && !isResurrect && sk.name !== "陷阱计";
                 const pool = units.filter((u) => {
                   if (isResurrect) return u.side === "player" && u.hp <= 0;
                   return u.side === (ourSide ? "player" : "enemy") && u.hp > 0;
@@ -5331,36 +5605,27 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
                   ? pool
                   : [units.find((u) => u.key === action.target)].filter(Boolean) as BattleUnit[];
                 const groupFactor = skillGroupFactor(targets.length, !!action.all);
-                await playSpellFx(targets, sk);
-                if (ourSide) {
-                  if (!isHealSpell && !isResurrect) {
-                    // property 32 的辅助计策（减策 / 杀毒 / 血路 / 解策等）只借用了 heal 标记做友方目标，
-                    // 不是回复计策，不能按回复公式给目标回血。
-                    for (const t of targets) addLog(`${current.name} 使用 ${sk.name}，${t.name} 受到效果`);
-                  } else {
-                    const heal = skillHeal(current, sk, groupFactor);
-                    for (const t of targets) {
-                      if (Math.random() >= skillSuccessRate(sk, current.ler, t.ler)) {
-                        addLog(`${current.name} 使用 ${sk.name}，${t.name} 抵抗，计策落空`);
-                        continue;
-                      }
-                      const amount = Math.min(heal, t.maxHp - t.hp);
-                      Object.assign(t, hpAfter(t, isResurrect ? t.maxHp : t.hp + heal));
-                      addLog(isResurrect
-                        ? `${current.name} 使用 ${sk.name}，${t.name} 复归`
-                        : `${current.name} 使用 ${sk.name}，${t.name} 恢复 ${Math.max(0, amount)}`);
-                    }
-                  }
-                } else {
+                if (isAuxSpell) {
+                  await playSpellFx(targets, sk);
+                  await applyAuxSkill(current, targets, sk);
+                } else if (isHealSpell || isResurrect) {
+                  await playSpellFx(targets, sk);
+                  const heal = skillHeal(current, sk, groupFactor);
                   for (const t of targets) {
                     if (Math.random() >= skillSuccessRate(sk, current.ler, t.ler)) {
-                      addLog(`${current.name} 施放 ${sk.name}，${t.name} 抵抗，计策落空`);
+                      addLog(`${current.name} 使用 ${sk.name}，${t.name} 抵抗，计策落空`);
+                      updateUnits(units);
                       continue;
                     }
-                    const dmg = skillDamage(current, t, sk, groupFactor);
-                    Object.assign(t, hpAfter(t, t.hp - dmg));
-                    addLog(`${current.name} 施放 ${sk.name}，${t.name} 损失 ${dmg}`);
+                    const amount = Math.min(heal, t.maxHp - t.hp);
+                    Object.assign(t, hpAfter(t, isResurrect ? t.maxHp : t.hp + heal));
+                    addLog(isResurrect
+                      ? `${current.name} 使用 ${sk.name}，${t.name} 复归`
+                      : `${current.name} 使用 ${sk.name}，${t.name} 恢复 ${Math.max(0, amount)}`);
+                    updateUnits(units);
                   }
+                } else {
+                  await resolveSpellDamageSequentially(current, targets, sk, groupFactor);
                 }
                 updateUnits(units);
               } else {
@@ -5390,24 +5655,34 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
               addLog(`${current.name} 使用 ${itemName}，全队恢复 ${Math.max(0, after - before)} 谋略点`);
               consumeInventory(itemName);
             } else {
-              const target = units.find((u) => u.key === action.target && u.side === "player")
-                ?? players.find((u) => (kind === "revive" ? u.hp <= 0 : u.hp > 0));
-              if (target) {
-                const revives = kind === "revive";
-                const before = target.hp;
-                if (revives && target.hp > 0) {
-                  addLog(`${target.name} 尚未阵亡，无需招魂`);
-                } else if (!revives && target.hp >= target.maxHp) {
-                  addLog(`${target.name} 兵力已满，无需使用`);
-                } else {
-                  const heal = revives
-                    ? target.maxHp
-                    : Math.max(1, it && it.damageCoef > 0 ? it.damageCoef : 90 + snapRef.current.level * 12) * HP_MULT;
-                  Object.assign(target, hpAfter(target, revives ? target.maxHp : target.hp + heal));
-                  addLog(revives
-                    ? `${current.name} 使用 ${itemName}，${target.name} 复归！兵力 ${target.maxHp}`
-                    : `${current.name} 使用 ${itemName}，${target.name} 恢复 ${Math.max(0, target.hp - before)} 士兵`);
-                  consumeInventory(itemName);
+              const chosen = units.find((u) => u.key === action.target && u.side === "player");
+              if (chosen && kind !== "revive" && chosen.hp <= 0) {
+                addLog(`${chosen.name} 已阵亡，只有招魂丹可以复活阵亡武将`);
+              } else {
+                const target = kind === "revive"
+                  ? (chosen ?? players.find((u) => u.hp <= 0))
+                  : (chosen && chosen.hp > 0 ? chosen : chosen ? undefined : players.find((u) => u.hp > 0));
+                if (target) {
+                  const revives = kind === "revive";
+                  const before = target.hp;
+                  if (revives && target.hp > 0) {
+                    addLog(`${target.name} 尚未阵亡，无需招魂`);
+                  } else if (!revives && target.hp >= target.maxHp) {
+                    addLog(`${target.name} 兵力已满，无需使用`);
+                  } else if (!revives && target.hp <= 0) {
+                    addLog(`${target.name} 已阵亡，只有招魂丹可以复活阵亡武将`);
+                  } else {
+                    const heal = revives
+                      ? target.maxHp
+                      : Math.max(1, it && it.damageCoef > 0 ? it.damageCoef : 90 + snapRef.current.level * 12) * HP_MULT;
+                    // 招魂丹最多复活并补充 4000 兵力；其他丹药/回复计策只作用存活武将。
+                    const revivedHp = Math.min(target.maxHp, 4000);
+                    Object.assign(target, hpAfter(target, revives ? revivedHp : target.hp + heal));
+                    addLog(revives
+                      ? `${current.name} 使用 ${itemName}，${target.name} 复归！兵力 ${target.hp}`
+                      : `${current.name} 使用 ${itemName}，${target.name} 恢复 ${Math.max(0, target.hp - before)} 士兵`);
+                    consumeInventory(itemName);
+                  }
                 }
               }
             }
@@ -5424,6 +5699,13 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
             // 下一回合对着一队 0 血单位无限空转，表现为「战斗胜利 / 战斗触发后卡死」。
             finished = true;
             break;
+          }
+          if ((current.skipUntil ?? 0) >= round) {
+            addLog(`${current.name} 受计策影响，1 回合无法行动`);
+            current.step = false;
+            updateUnits(units);
+            await sleep(240 / Math.max(0.5, snapRef.current.speed));
+            continue;
           }
           // 原版 `AttackAI.Select`：`Character.EnemyPriorityAttackTargets` 非空时，先在
           // `playerTeamData.Characters` 里找第一个「在列表内且没阵亡」的，改打他
@@ -5442,7 +5724,7 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
           const defaultFormation = data?.content.start.defaultFormation ?? "散开阵";
           let chosenSkill: string | null = null;
           let chosenFormation: string | null = null;
-          if (current.mp > 0 && Math.random() * (current.str + current.ler) >= current.str) {
+          if (current.mp > 0 && (current.spellSealUntil ?? 0) < round && Math.random() * (current.str + current.ler) >= current.str) {
             const affordable = (name: string) => (data?.skills.get(name)?.cost ?? 999) <= current.mp;
             const formations = (current.formations ?? [])
               .filter((f) => (data?.formations.get(f)?.cost ?? 999) <= current.mp);
@@ -5500,47 +5782,52 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
           } else if (chosenSkill) {
             const sk = data?.skills.get(chosenSkill);
             if (sk) {
-              current.mp = Math.max(0, current.mp - sk.cost);
-              updateUnits(units);
-              if (sk.property === 16 && !sk.resurrect) {
-                const livingAllies = units.filter((u) => u.side === "enemy" && u.hp > 0);
-                const injured = livingAllies.filter((u) => u.hp < u.maxHp);
-                const pool = injured.length > 0 ? injured : livingAllies;
-                const lowest = pool.slice().sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
-                const healTargets = ((sk.targetScope & 1) !== 0 && pool.length > 1)
-                  ? pool
-                  : (lowest ? [lowest] : []);
-                if (healTargets.length > 0) {
-                  const groupFactor = skillGroupFactor(healTargets.length, healTargets.length > 1);
-                  await playSpellFx(healTargets, sk);
-                  const heal = skillHeal(current, sk, groupFactor);
-                  for (const enemy of healTargets) {
-                    if (Math.random() >= skillSuccessRate(sk, current.ler, enemy.ler)) {
-                      addLog(`${current.name} 施放 ${sk.name}，${enemy.name} 抵抗，计策落空`);
-                      continue;
-                    }
-                    const amount = Math.min(heal, enemy.maxHp - enemy.hp);
-                    Object.assign(enemy, hpAfter(enemy, enemy.hp + heal));
-                    addLog(`${current.name} 使用 ${sk.name}，${enemy.name} 恢复 ${Math.max(0, amount)}`);
-                  }
-                }
-              } else if (sk.property === 32) {
-                // 敌方辅助 / 控制计策暂未实现具体增益，不能误走回复分支给敌人回血。
-                addLog(`${current.name} 使用 ${sk.name}`);
+              if ((current.spellSealUntil ?? 0) >= round) {
+                addLog(`${current.name} 的计策被免策计封印，无法施展`);
               } else {
-                const groupTargets = ((sk.targetScope & 1) !== 0 && alivePlayers.length > 1)
-                  ? alivePlayers
-                  : [target];
-                const groupFactor = skillGroupFactor(groupTargets.length, groupTargets.length > 1);
-                await playSpellFx(groupTargets, sk);
-                for (const t of groupTargets) {
-                  if (Math.random() >= skillSuccessRate(sk, current.ler, t.ler)) {
-                    addLog(`${current.name} 施放 ${sk.name}，${t.name} 抵抗，计策落空`);
-                    continue;
+                current.mp = Math.max(0, current.mp - sk.cost);
+                updateUnits(units);
+                if (sk.property === 16 && !sk.resurrect) {
+                  const livingAllies = units.filter((u) => u.side === "enemy" && u.hp > 0);
+                  const injured = livingAllies.filter((u) => u.hp < u.maxHp);
+                  const pool = injured.length > 0 ? injured : livingAllies;
+                  const lowest = pool.slice().sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+                  const healTargets = ((sk.targetScope & 1) !== 0 && pool.length > 1)
+                    ? pool
+                    : (lowest ? [lowest] : []);
+                  if (healTargets.length > 0) {
+                    const groupFactor = skillGroupFactor(healTargets.length, healTargets.length > 1);
+                    await playSpellFx(healTargets, sk);
+                    const heal = skillHeal(current, sk, groupFactor);
+                    for (const enemy of healTargets) {
+                      if (Math.random() >= skillSuccessRate(sk, current.ler, enemy.ler)) {
+                        addLog(`${current.name} 施放 ${sk.name}，${enemy.name} 抵抗，计策落空`);
+                        continue;
+                      }
+                      const amount = Math.min(heal, enemy.maxHp - enemy.hp);
+                      Object.assign(enemy, hpAfter(enemy, enemy.hp + heal));
+                      addLog(`${current.name} 使用 ${sk.name}，${enemy.name} 恢复 ${Math.max(0, amount)}`);
+                      updateUnits(units);
+                    }
                   }
-                  const dmg = skillDamage(current, t, sk, groupFactor);
-                  Object.assign(t, hpAfter(t, t.hp - dmg));
-                  addLog(`${current.name} 施放 ${sk.name}，${t.name} 损失 ${dmg}`);
+                } else if (sk.property === 32 && sk.name !== "陷阱计") {
+                  // 敌方辅助 / 控制计策：heal 标记表示作用在己方（增益），否则作用在我方（封印/减益）。
+                  const auxOnAlly = !!sk.heal;
+                  const rawPool = auxOnAlly
+                    ? units.filter((u) => u.side === "enemy" && u.hp > 0)
+                    : alivePlayers;
+                  const allShape = sk.name === "解阵计" || sk.name === "伪退计" || (sk.targetScope & 1) !== 0;
+                  const auxTargets = (allShape && rawPool.length > 1)
+                    ? rawPool
+                    : [auxOnAlly ? (rawPool[0] ?? current) : target];
+                  await playSpellFx(auxTargets, sk);
+                  await applyAuxSkill(current, auxTargets, sk);
+                } else {
+                  const groupTargets = ((sk.targetScope & 1) !== 0 && alivePlayers.length > 1)
+                    ? alivePlayers
+                    : [target];
+                  const groupFactor = skillGroupFactor(groupTargets.length, groupTargets.length > 1);
+                  await resolveSpellDamageSequentially(current, groupTargets, sk, groupFactor);
                 }
               }
             }
@@ -5588,12 +5875,18 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
     gameAudio.play(escaped ? "flee" : won ? "win" : "lose");
     const partyAfter = snapRef.current.party.map((m) => {
       const u = units.find((x) => x.side === "player" && x.name === m.name);
-      if (!u) return m;
-      return { ...m, hp: u.hp, maxHp: u.maxHp, dead: u.hp <= 0 };
+      const gainedKills = killCounts.get(m.name) ?? 0;
+      const withKills = gainedKills > 0 ? { ...m, kills: (m.kills ?? 0) + gainedKills } : m;
+      if (!u) return withKills;
+      return { ...withKills, hp: u.hp, maxHp: u.maxHp, dead: u.hp <= 0 };
     });
     const towerReward = towerFloor > 0 ? towerRewardForFloor(towerFloor, snapRef.current.level) : null;
     const ytWin = snapRef.current.ytCampaign?.active ? snapRef.current.ytCampaign : null;
-    const ytRankWin = ytWin ? ytRankOf(ytWin.rank) : null;
+    // 黄巾主角职位只看其对敌方造成最后一击的累计击杀数；本场击杀入账后立即同步位阶。
+    const ytHeroMember = ytWin ? partyAfter.find((m) => m.name === ytWin.heroName) : undefined;
+    const ytRankNext = ytWin ? ytRankForKills(ytHeroMember?.kills ?? 0) : undefined;
+    const ytRankWin = ytWin ? ytRankOf(ytRankNext ?? ytWin.rank) : null;
+    const ytRankUp = !!(ytWin && ytRankNext && ytRankNext !== ytWin.rank && ytRankIndex(ytRankNext) > ytRankIndex(ytWin.rank));
     const rewardMoneyBase = won ? (towerReward
       ? towerReward.money
       : Math.max(20, (config?.money && config.money > 0 ? config.money : 0) + 30 + snapRef.current.level * 4)) : 0;
@@ -5607,14 +5900,34 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
     const rewardExp = ytRankWin && ytRankWin.victoryExpPct > 0
       ? Math.round(rewardExpBase * (1 + ytRankWin.victoryExpPct / 100))
       : rewardExpBase;
-    const leveled = rewardExp > 0
-      ? addExp(rewardExp, snapRef.current.level, snapRef.current.exp)
-      : { level: snapRef.current.level, exp: snapRef.current.exp, skills: [] as string[], formations: [] as string[] };
-    const learned = [...leveled.skills, ...leveled.formations].filter((name, i, all) => all.indexOf(name) === i);
-    const partyLevel = partyAfter.map((m) => {
-      const updated = recalcHp(m, leveled.level);
-      return { ...updated, level: leveled.level, skills: memberSkillsAtLevel(updated, leveled.level) };
+    // 各武将经验独立结算：只有前 5 个战斗位在胜利时获得经验并升级；第 6/7 位待机位及后备不升级。
+    const expResults: { member: Member; learned: string[] }[] = partyAfter.map((m, idx) => {
+      if (!(won && rewardExp > 0) || idx >= BATTLE_LIMIT) {
+        return { member: { ...m, exp: m.exp ?? 0 }, learned: [] as string[] };
+      }
+      const res = addExp(rewardExp, m.level, m.exp ?? 0);
+      const leveledMember = recalcHp(m, res.level);
+      return {
+        member: {
+          ...leveledMember,
+          level: res.level,
+          exp: res.exp,
+          skills: memberSkillsAtLevel(leveledMember, res.level),
+        },
+        learned: [...res.skills, ...res.formations],
+      };
     });
+    const learned = expResults
+      .flatMap((r) => r.learned)
+      .filter((name, i, all) => all.indexOf(name) === i);
+    const partyLevel = expResults.map((r) => r.member);
+    const leaderAfter = partyLevel[0];
+    const leveled = {
+      level: leaderAfter?.level ?? snapRef.current.level,
+      exp: leaderAfter?.exp ?? snapRef.current.exp,
+      skills: [] as string[],
+      formations: [] as string[],
+    };
     // 千层塔胜利：层数前进、记录本期最高层、每 5 层掉金仙丹、每 10 层掉剧情武将元神 ×5，并概率掉护腕 / 战靴 / 佩饰 1 档碎片。
     let soulsAfter = snapRef.current.souls;
     let soulFragmentsAfter = snapRef.current.soulFragments ?? {};
@@ -5715,6 +6028,9 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
     const outcomeTitle = towerFloor > 0
       ? `千层塔 · 第 ${towerFloor} 层`
       : config?.name?.replace(/^\d+-/, "") || "遭遇战";
+    if (ytRankUp && ytRankNext) {
+      drops.push(`职位晋升「${ytRankOf(ytRankNext).name}」（对敌最后一击 ${ytHeroMember?.kills ?? 0}）`);
+    }
     const ended = new Promise<void>((resolve) => { battleEndResolve.current = resolve; });
         mutate((prev) => ({
       ...prev,
@@ -5732,8 +6048,14 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
         return { maxMp: nextLevelMax, mp: clamp(Math.round(nextMax * ratio), 0, nextMax) };
       })(),
       money: prev.money + rewardMoney,
-      ...(ytHeroShardGain > 0 && prev.ytCampaign
-        ? { ytCampaign: { ...prev.ytCampaign, heroShards: (prev.ytCampaign.heroShards ?? 0) + ytHeroShardGain } }
+      ...(ytWin && prev.ytCampaign
+        ? {
+            ytCampaign: {
+              ...prev.ytCampaign,
+              rank: (ytRankNext ?? prev.ytCampaign.rank) as YtCampaignState["rank"],
+              heroShards: (prev.ytCampaign.heroShards ?? 0) + ytHeroShardGain,
+            },
+          }
         : {}),
       souls: soulsAfter,
       soulFragments: soulFragmentsAfter,
@@ -5751,6 +6073,10 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
       } : null,
       log: [...prev.log, `${outcomeTitle}${escaped ? "撤退" : won ? "胜利" : "失败"}`].slice(-30),
     }));
+    if (ytRankUp && ytWin && ytRankNext && d) {
+      registerYtHero(d, { ...ytWin, rank: ytRankNext });
+      toast(`职位晋升「${ytRankOf(ytRankNext).name}」 · 对敌最后一击 ${ytHeroMember?.kills ?? 0}`);
+    }
     await ended;
     // 原版 BattleSystem.BattleEnd：胜利 1、撤退成功 -2、战败 0；
     // Lua 里常用 `if Battle() ~= 0 then`（如 11013 徐州失散），撤退也算非 0。
@@ -5895,7 +6221,7 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
       mutate((prev) => ({ ...prev, meetStep: 0 }));
       const d = currentData();
       const ch = d.content.chapters.find((c) => c.id === s.chapter) ?? d.content.chapters[0];
-      const alive = Math.max(1, s.party.filter((m) => !m.dead).length);
+      const alive = Math.max(1, s.party.slice(0, BATTLE_LIMIT).filter((m) => !m.dead).length);
       const roll = Math.floor(Math.random() * 100);
       let offset = -2;
       if (roll >= 85) offset = 2;
@@ -6053,7 +6379,7 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
         chapterName: chapterName(s.chapter),
         party: s.party.map((m) => ({
           name: m.name, id: m.id, hp: m.hp, maxHp: m.maxHp, dead: m.dead, star: m.star ?? 1,
-          bag: m.bag, equipment: m.equipment, level: m.level,
+          bag: m.bag, equipment: m.equipment, level: m.level, exp: m.exp ?? 0, kills: m.kills ?? 0,
         })),
         reserve: s.reserve.map((m) => ({ name: m.name, star: m.star ?? 1, bag: m.bag, equipment: m.equipment })),
         money: s.money,
@@ -6075,6 +6401,7 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
         towerSeason: s.towerSeason,
         towerFloor: s.towerFloor,
         towerBest: s.towerBest,
+        towerResetDate: s.towerResetDate ?? "",
         souls: s.souls,
         soulFragments: s.soulFragments ?? {},
         equipFragments: s.equipFragments ?? {},
@@ -6366,6 +6693,40 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
           case "Talk": {
             const role = dialogueRole(Number(args[0]), ev);
             let content = String(args[1] ?? "");
+            // 役所：分别报告前 7 位在编武将（5 战斗位 + 2 待机位）的独立升级经验，
+            // 随后询问是否继续：否→保存存档并退出到初始入口画面；是→提示保存存档并继续。
+            if (content.includes("水平提高一档尚需")) {
+              const rows = d.content.exp.levels;
+              const members = snapRef.current.party.slice(0, PARTY_LIMIT);
+              const lines = members.map((m, idx) => {
+                const row = rows[Math.min(Math.max(1, m.level), rows.length - 1)];
+                const next = row?.next ?? 0;
+                const cur = Math.max(0, m.exp ?? 0);
+                const need = next > 0 ? Math.max(0, next - cur) : 0;
+                const slotName = idx < BATTLE_LIMIT ? "战斗位" : "待机位";
+                return `${idx + 1}.${m.name} Lv${m.level}〔${slotName}〕${need > 0 ? `距升级尚需 ${need} 经验（${cur}/${next}）` : "已达经验表上限"}`;
+              });
+              for (let i = members.length; i < PARTY_LIMIT; i++) {
+                lines.push(`${i + 1}.空位〔${i < BATTLE_LIMIT ? "战斗位" : "待机位"}〕`);
+              }
+              await talk(role.name, role.profile, `役所 · 前 ${PARTY_LIMIT} 位在编武将升级经验\n${lines.join("\n")}`, false);
+              const keepGoing = await talk(role.name, role.profile, "是否继续？\n选「否」将保存存档并退出到初始游戏入口画面；\n选「是」将提示保存存档并继续。", true);
+              const payload = makeSavePayload(snapRef.current, prevSceneRef.current, ytReturnRef.current);
+              if (payload) {
+                const slot = activeSlotRef.current ?? 0;
+                localStorage.setItem(savePrefix + slot, JSON.stringify(payload));
+                savesRef.current = { ...savesRef.current, [slot]: payload };
+                setSavesRev((v) => v + 1);
+                if (userId) void pushCloudSave(slot, payload, true);
+              }
+              if (keepGoing) {
+                toast("已保存存档，继续游戏");
+              } else {
+                toast("已保存存档，退出到标题画面");
+                await host.call("BackToTitle", []);
+              }
+              return true;
+            }
             // 道具店 / 武器店欢迎语后补充本店在售价目，宿与训练场则沿用原版 Lua 文本里的价格。
             const st = snapRef.current;
             if (st.scene && content.includes("欢迎光临") && (content.includes("道具店") || content.includes("武器店"))) {
@@ -6423,7 +6784,9 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
             const st = cur.ytCampaign;
             if (!st?.active || lastBattleResult === 0) return false;
             if (!YT_CHAPTER_MAP[cid]) return false;
-            const res = ytCompleteChapter(st, cid as YtChapterId, true);
+            const heroMemberNow = snapRef.current.party.find((m) => m.name === st.heroName);
+            const res = ytCompleteChapter(st, cid as YtChapterId, true, heroMemberNow?.kills ?? 0);
+            const prevRankIdx = ytRankIndex(st.rank);
             let nextState = res.state;
             let rewardNote = "";
             if (res.reward && res.firstTime && nextState.parked) {
@@ -6453,9 +6816,13 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
               });
               return { ...prev, party, ytCampaign: nextState };
             });
-            if (res.advanced || res.firstTime) {
+            if (ytRankIndex(nextState.rank) > prevRankIdx || res.firstTime) {
               const rankName = ytRankOf(nextState.rank).name;
-              toast(rewardNote ? `晋升「${rankName}」 · ${rewardNote}` : `晋升「${rankName}」`);
+              const rankUp = ytRankIndex(nextState.rank) > prevRankIdx;
+              const head = rankUp
+                ? `职位晋升「${rankName}」（对敌最后一击 ${heroMemberNow?.kills ?? 0}）`
+                : `完成章节 · 当前职位「${rankName}」`;
+              toast(rewardNote ? `${head} · ${rewardNote}` : head);
             }
             return true;
           }
@@ -7274,6 +7641,7 @@ const openShop = useCallback(async () => {
   const saveGame = useCallback((slot: number) => {
     const payload = makeSavePayload(snapRef.current, prevSceneRef.current, ytReturnRef.current);
     if (!payload) return;
+    activeSlotRef.current = slot;
     localStorage.setItem(savePrefix + slot, JSON.stringify(payload));
     savesRef.current = { ...savesRef.current, [slot]: payload };
     setSavesRev((v) => v + 1);
@@ -7282,6 +7650,7 @@ const openShop = useCallback(async () => {
   }, [mutate, toast, savePrefix, pushCloudSave, userId]);
 
   const loadSave = useCallback(async (rawSave: SavePayload, slot?: number) => {
+    if (slot !== undefined) activeSlotRef.current = slot;
     const d = currentData();
     let save: SavePayload = rawSave;
     const loadNow = new Date();
@@ -7338,7 +7707,7 @@ const openShop = useCallback(async () => {
         loadSeasonSettled = { ...loadSeasonSettled, tower: rec };
         loadSeasonRecords.push(rec);
       }
-      save = { ...save, towerSeason: "", towerFloor: 1, towerBest: 0 };
+      save = { ...save, towerSeason: "", towerFloor: 1, towerBest: 0, towerResetDate: "" };
     }
     // 半熟英雄：按本期占据城池数（九城一统直接最高档）结算。
     const loadRawHanju = normalizeHanjuState(save.hanju);
@@ -7401,16 +7770,24 @@ const openShop = useCallback(async () => {
     const legacyYtScene = save.sceneLevel === 900 && !rawYtCampaign;
     const legacyBackLevel = legacyYtScene && save.previousLevel && save.previousLevel !== 900 ? save.previousLevel : null;
     // 旧版退出活动曾在读档后丢失内存返回点，把玩家丢到大地图默认起点 (5,71)（长安旁）。
-    // 留下 ytSeason 的第二章旧档可据此识别：未完成冀州袁绍对话的送回冀州宫殿，其余送回大地图主线点。
-    const legacyYtStranded = typeof save.ytSeason === "string" && save.ytSeason.length > 0
-      && save.chapter === 2 && save.sceneLevel === 3
-      && Math.abs(save.x - 5) <= 1.5 && Math.abs(save.y - 71) <= 1.5;
-    const legacyEarlyCh2 = legacyYtStranded && !save.flags?.["12001"];
-    const legacyTargetLevel = legacyYtStranded ? (legacyEarlyCh2 ? 24 : 3) : null;
-    const scene = (legacyEarlyCh2 ? d.scenes.find((x) => x.level === 24 && x.map) : undefined)
+    // 统一赛季结算会清空 ytSeason，旧扫描又只认 (5,71) 精确坐标，玩家挪一步或赛季
+    // 结束后自愈就失效；因此按“第二章存档落在长安城周边区域（含误入长安/石阵/五丈原）”
+    // 识别，并按当前主线进度送回冀州宫殿或下一主线事件点。
+    const loadFlags = (save.flags && typeof save.flags === "object" && !Array.isArray(save.flags)
+      ? save.flags
+      : {}) as Record<string, true>;
+    const legacyYtStranded = Number(save.chapter) === 2 && (
+      (save.sceneLevel === 3
+        && Math.abs((Number(save.x) || 0) - 5) <= 20
+        && Math.abs((Number(save.y) || 0) - 71) <= 20)
+      || save.sceneLevel === 157 || save.sceneLevel === 164 || save.sceneLevel === 167
+    );
+    const legacyReturnTarget = legacyYtStranded
+      ? chapter2ReturnTarget(Number(save.chapter), loadFlags)
+      : null;
+    const scene = (legacyReturnTarget ? d.scenes.find((x) => x.level === legacyReturnTarget.level && x.map) : undefined)
+      ?? (legacyBackLevel != null ? d.scenes.find((x) => x.level === legacyBackLevel && x.map) : undefined)
       ?? d.scenes.find((x) => x.level === save.sceneLevel && x.map)
-?? (legacyBackLevel != null ? d.scenes.find((x) => x.level === legacyBackLevel && x.map) : undefined)
-      ?? (legacyTargetLevel != null ? d.scenes.find((x) => x.level === legacyTargetLevel && x.map) : undefined)
       ?? d.scenes.find((x) => x.level === 11 && x.map)
       ?? d.scenes.find((x) => x.map)
       ?? d.scenes.find((x) => x.level === save.sceneLevel)
@@ -7510,8 +7887,17 @@ const openShop = useCallback(async () => {
       || (save.x >= sceneMap.x && save.x <= sceneMap.x + sceneMap.w - 1
         && save.y >= sceneMap.y && save.y <= sceneMap.y + sceneMap.h - 1);
     let positionFixed = false;
-    let legacyYtReturned: boolean = legacyEarlyCh2;
-if (legacyYtScene || legacyYtStranded || !savedInMap || blockedAt(scene, save.x, save.y, { flags: save.flags, chapter: save.chapter })) {
+    let legacyYtReturned = false;
+    if (legacyYtStranded && legacyReturnTarget && scene.level === legacyReturnTarget.level) {
+      save = {
+        ...save,
+        x: legacyReturnTarget.x,
+        y: legacyReturnTarget.y,
+        dir: legacyReturnTarget.dir,
+      };
+      positionFixed = true;
+      legacyYtReturned = true;
+    } else if (legacyYtScene || legacyYtStranded || !savedInMap || blockedAt(scene, save.x, save.y, { flags: save.flags, chapter: save.chapter })) {
       const placedSafe = spawnFor(scene);
       save = {
         ...save,
@@ -7528,19 +7914,15 @@ if (legacyYtScene || legacyYtStranded || !savedInMap || blockedAt(scene, save.x,
       ),
       save.sceneLevel,
     );
-    // 第二章旧档若已过冀州袁绍对话，就送回大地图上当前可见的主线剧情点。
-    if (legacyYtStranded && !legacyEarlyCh2 && scene.level === 3) {
-      const world = d.scenes.find((sc) => sc.level === 3);
-      const chapter2Goal = world?.events
-        .filter((e) => e.id && e.when === 3 && e.chapter === "第二章"
-          && eventVisible(e, repairedFlags, "第二章")
-          && !blockedAt(world, e.pos[0], e.pos[1], { flags: repairedFlags, chapter: 2 }))
-        .sort((a, b) => (b.battles?.length ?? 0) - (a.battles?.length ?? 0))[0];
-      if (chapter2Goal) {
-        save = { ...save, x: chapter2Goal.pos[0], y: chapter2Goal.pos[1], dir: [0, -1] };
-        positionFixed = true;
-        legacyYtReturned = true;
-      }
+    // 旗标经过合法性修复后再按最新进度校准一次第二章主线落点，避免仍停在长安/石阵。
+    const legacyTargetRepaired = legacyYtStranded
+      ? chapter2ReturnTarget(Number(save.chapter), repairedFlags)
+      : null;
+    if (legacyTargetRepaired && scene.level === legacyTargetRepaired.level
+      && (save.x !== legacyTargetRepaired.x || save.y !== legacyTargetRepaired.y)) {
+      save = { ...save, x: legacyTargetRepaired.x, y: legacyTargetRepaired.y, dir: legacyTargetRepaired.dir };
+      positionFixed = true;
+      legacyYtReturned = true;
     }
     const zhoucangFix = repairStuckZhoucangSave({ ...save, flags: repairedFlags });
     const flagsChanged = Object.keys(zhoucangFix.save.flags).length !== Object.keys(save.flags).length;
@@ -7577,6 +7959,8 @@ if (legacyYtScene || legacyYtStranded || !savedInMap || blockedAt(scene, save.x,
         profile: typeof m.profile === "string" && m.profile ? m.profile : (c?.profile || m.name),
         model: typeof m.model === "string" ? m.model : (c?.modelTexture ?? null),
         level,
+        exp: Math.max(0, Math.floor(Number(m.exp) || 0)),
+        kills: Math.max(0, Math.floor(Number(m.kills) || 0)),
         hp: Number.isFinite(Number(m.hp)) ? Math.max(0, Number(m.hp)) : 0,
         maxHp: Number.isFinite(Number(m.maxHp)) ? Math.max(1, Number(m.maxHp)) : 1,
         equipment: safeEquipment,
@@ -7656,8 +8040,23 @@ if (legacyYtScene || legacyYtStranded || !savedInMap || blockedAt(scene, save.x,
     const loadTowerFloor = clampTowerFloor(save.towerFloor);
     const loadTowerBest = Math.min(TOWER_MAX_FLOOR, Math.max(0, Math.floor(Number(save.towerBest) || 0)));
     const levelMaxMp = maxMpForLevel(save.level);
-    const ytActiveHero = rawYtCampaign?.active
-      ? party.find((m) => m.name === rawYtCampaign.heroName) ?? null
+    // 职位按对敌最后一击击杀数评级：读档时用主角当前击杀数校准战役位阶（兼容旧档按章节晋升的数据）。
+    const ytLoaded = rawYtCampaign;
+    if (ytLoaded?.active) {
+      const heroForRank = party.find((m) => m.name === ytLoaded.heroName);
+      let ytForRegister = ytLoaded;
+      if (heroForRank) {
+        const syncedRank = ytRankForKills(heroForRank.kills ?? 0);
+        if (syncedRank !== ytLoaded.rank) {
+          ytForRegister = { ...ytLoaded, rank: syncedRank };
+          rawYtCampaign = ytForRegister;
+        }
+      }
+      registerYtHero(d, ytForRegister);
+    }
+    const ytCurrent = rawYtCampaign;
+    const ytActiveHero = ytCurrent?.active
+      ? party.find((m) => m.name === ytCurrent.heroName) ?? null
       : null;
     // 战役主角自动担任军师（兼容旧档未设军师 / 因 B 级智力 < 100 被清空的存档）。
     const loadAdviser = ytActiveHero
@@ -7703,6 +8102,7 @@ if (legacyYtScene || legacyYtStranded || !savedInMap || blockedAt(scene, save.x,
       towerSeason: typeof save.towerSeason === "string" ? save.towerSeason : "",
       towerFloor: loadTowerFloor,
       towerBest: Math.min(TOWER_MAX_FLOOR, Math.max(loadTowerBest, loadTowerFloor - 1)),
+      towerResetDate: typeof save.towerResetDate === "string" ? save.towerResetDate : "",
       ytCampaign: rawYtCampaign,
       ytSeason: typeof save.ytSeason === "string" ? save.ytSeason : "",
       hanju: normalizeHanjuState(save.hanju),
@@ -7759,7 +8159,7 @@ if (legacyYtScene || legacyYtStranded || !savedInMap || blockedAt(scene, save.x,
       // 极端损坏的云存档 / 手改存档不能让读档点击静默失败或留下白屏。
       toast("读取存档失败：存档数据异常");
     }
-  }, [adviserMaxMpOf, autoEquip, blockedAt, currentData, deliverSeasonRewards, giveItemToParty, makeMember, mutate, pushCloudSave, recalcHp, repairStoryParty, runAutoEvents, savePrefix, seedVisiblePartyTrail, spawnFor, toast, userId]);
+  }, [adviserMaxMpOf, autoEquip, blockedAt, chapter2ReturnTarget, currentData, deliverSeasonRewards, giveItemToParty, makeMember, mutate, pushCloudSave, recalcHp, repairStoryParty, runAutoEvents, savePrefix, seedVisiblePartyTrail, spawnFor, toast, userId]);
 
   // 页面被移动端系统回收到后台并重载时，从 sessionStorage 的实时快照恢复探索画面；
   // 只在首次数据加载完成、仍停在标题时尝试一次，正常进游戏 / 主动回标题后不再触发。
@@ -7847,10 +8247,11 @@ if (legacyYtScene || legacyYtStranded || !savedInMap || blockedAt(scene, save.x,
         if (!target.dead) { problem = `${target.name} 尚未阵亡，无需招魂`; return prev; }
         const res = takeItemFromParty(prev.party, name, 1);
         if (!res.taken) { problem = `没有 ${name}`; return prev; }
-        effectText = `${target.name} 复归！兵力恢复 ${target.maxHp}/${target.maxHp}`;
+        const revivedHp = Math.min(target.maxHp, 4000);
+        effectText = `${target.name} 复归！兵力恢复 ${revivedHp}/${target.maxHp}`;
         return {
           ...prev,
-          party: res.party.map((m) => m.key === target.key ? { ...m, hp: m.maxHp, dead: false } : m),
+          party: res.party.map((m) => m.key === target.key ? { ...m, hp: revivedHp, dead: false } : m),
         };
       }
       if (target.dead) { problem = "阵亡的武将需要「招魂丹」才能复活"; return prev; }
@@ -8473,6 +8874,20 @@ const forgeEquipSlot = useCallback((row: number) => {
     void runBattle(lineup, { towerFloor: floor });
   }, [currentData, mutate, runBattle, toast]);
 
+  /** 千层塔每日一次免费重置：仅把挑战层数重置到第 1 层，不触发赛季结算、保留本期最高通关层数。 */
+  const resetTowerFloor = useCallback(() => {
+    seasonSettleRef.current?.();
+    const s = snapRef.current;
+    const season = towerSeasonNow(new Date(), gameActivitiesRef.current.tower);
+    if (season.status !== "active") { toast(`千层塔${season.closedText}`); return; }
+    const floor = towerFloorInSeason(s, season.id);
+    const today = localDateKey(new Date());
+    if (floor <= 1) { toast("当前已在第 1 层，无需重置"); return; }
+    if ((s.towerResetDate ?? "") === today) { toast("今日已重置过千层塔，明日再来"); return; }
+    mutate((prev) => ({ ...prev, towerFloor: 1, towerResetDate: today }));
+    toast("千层塔已重置到第 1 层（每日一次，不结算赛季奖励）");
+  }, [mutate, toast]);
+
   /** 把冻结的运行态字段还原到 Snap（场景与坐标由随后的 loadScene 落地）。 */
   const ytRunFields = useCallback((run: YtCampaignSnapshot | YtParkedMain): Partial<Snap> => {
     const d = currentData();
@@ -8504,6 +8919,7 @@ const forgeEquipSlot = useCallback((row: number) => {
       towerSeason: run.towerSeason ?? "",
       towerFloor: run.towerFloor ?? 1,
       towerBest: run.towerBest ?? 0,
+      towerResetDate: run.towerResetDate ?? "",
       ytSeason: run.ytSeason ?? "",
       hanju: (run.hanju as HanjuState | null | undefined) ?? null,
       seasonSettled: normalizeSeasonSettled(run.seasonSettled),
@@ -8627,6 +9043,7 @@ const forgeEquipSlot = useCallback((row: number) => {
         towerSeason: "",
         towerFloor: 1,
         towerBest: 0,
+        towerResetDate: "",
         ytCampaign: null,
         ytSeason: "",
         hanju: null,
@@ -8677,6 +9094,7 @@ const forgeEquipSlot = useCallback((row: number) => {
       towerSeason: towerExpired ? "" : prev.towerSeason,
       towerFloor: towerExpired ? 1 : prev.towerFloor,
       towerBest: towerExpired ? 0 : prev.towerBest,
+      towerResetDate: towerExpired ? "" : prev.towerResetDate,
       ytCampaign: ytExpired ? null : prev.ytCampaign,
       ytSeason: ytExpired ? "" : prev.ytSeason,
       hanju: hanjuExpired ? null : prev.hanju,
@@ -8766,6 +9184,7 @@ const forgeEquipSlot = useCallback((row: number) => {
         towerSeason: "",
         towerFloor: 1,
         towerBest: 0,
+        towerResetDate: "",
         defeatedEnemies: [],
         activityRechargeGold: 0,
         activityConsumeGold: 0,
@@ -12040,6 +12459,7 @@ const useSkillInfo = useCallback((name: string) => {
                 const soulFloor = Math.ceil(floor / 10) * 10;
                 const soulName = data ? towerStorySoulForFloor(data, soulFloor) : null;
                 const { money, exp } = towerRewardForFloor(floor, s.level);
+                const resetUsedToday = (s.towerResetDate ?? "") === localDateKey(new Date());
                 return (
                   <div className={`${styles.panelBody} ${styles.towerBody}`} data-km-scroll="1">
                     <div className={styles.towerHero}>
@@ -12131,7 +12551,15 @@ const useSkillInfo = useCallback((name: string) => {
                       <button type="button" className={styles.towerStartBtn} onClick={startTowerFloor} disabled={season.status !== "active"}>
                         <Swords size="1.05em" /> {season.status === "active" ? `挑战第 ${floor} 层` : `千层塔${season.closedText}`} <b>J</b>
                       </button>
-                      <span className={styles.towerHint}>战斗失败将返回当前区域皇宫，层数不下降</span>
+                      <button
+                        type="button"
+                        className={styles.towerResetBtn}
+                        onClick={resetTowerFloor}
+                        disabled={season.status !== "active" || floor <= 1 || resetUsedToday}
+                      >
+                        {resetUsedToday ? "今日已重置" : "重置到第 1 层（每日一次）"}
+                      </button>
+                      <span className={styles.towerHint}>每天可重置一次到第 1 层（不结算赛季奖励）；不重置则继续当前层；战斗失败返回当前区域皇宫，层数不下降</span>
                     </div>
                   </div>
                 );
@@ -12231,9 +12659,12 @@ const useSkillInfo = useCallback((name: string) => {
                 }
                 const inParty = s.party.some((x) => x.key === m.key);
                 const combat = memberCombatStats(m, s.level);
-                const skills = memberSkillsAtLevel(m, s.level);
+                const skills = memberSkillsAtLevel(m, m.level);
                 const face = faceForProfile(m.profile);
                 const rarity = rarityOfStats(data.characters.get(m.name)?.stats);
+                const memberKills = Math.max(0, Math.floor(Number(m.kills) || 0));
+                const positionRank = ytRankOf(ytRankForKills(memberKills));
+                const nextPosition = ytKillsToNextRank(memberKills);
                 const rows: [string, number, string?][] = [
                   ["武力", combat.str], ["智力", combat.ler], ["速度", combat.spd], ["兵力", combat.maxHp],
                   ["攻击", combat.atk], ["防御", combat.def],
@@ -12296,6 +12727,11 @@ const useSkillInfo = useCallback((name: string) => {
                           </div>
                         ))}
                       </div>
+                    </div>
+                    <div className={styles.positionLine}>
+                      <b>职位 {positionRank.name}</b>
+                      <span>对敌最后一击 {memberKills} 次{nextPosition ? ` · 距「${nextPosition.next.name}」还差 ${nextPosition.need} 次` : " · 已至最高职位"}</span>
+                      {positionRank.bonus > 0 && <small>职位加成：全属性 +{positionRank.bonus}（下列属性为加成后数值）</small>}
                     </div>
                     <div className={styles.generalColumns}>
                       <section>

@@ -50,7 +50,7 @@
 
 .heroCard {
   display: flex;
-  align-items: stretch;
+  align-items: center;
   gap: 0.85em;
   padding: 0.65em 0.8em;
   border: 1px solid rgba(226, 187, 92, 0.36);
@@ -64,7 +64,9 @@
 .portraitBox {
   position: relative;
   flex: 0 0 auto;
+  align-self: center;
   width: clamp(64px, 5.8vw, 96px);
+  height: clamp(64px, 5.8vw, 96px);
   aspect-ratio: 1;
   border: 1px solid rgba(240, 196, 82, 0.55);
   border-radius: 0.36em;

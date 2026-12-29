@@ -932,7 +932,7 @@
      7
     ],
     "type": 0,
-    "scene": "黄巾前哨",
+    "scene": "涿郡北道",
     "tag": "south",
     "destTag": 0,
     "when": 1
@@ -972,6 +972,166 @@
    -7
   ],
   "previous": "楼桑村",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "hasBoat": false,
+  "bgm": "Forest"
+ },
+ {
+  "level": 915,
+  "id": "level915",
+  "name": "涿郡北道",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level915.png",
+   "x": -13,
+   "y": -8,
+   "w": 26,
+   "h": 16,
+   "scale": 32
+  },
+  "blockedMask": "///PBxABGDIBZAYAoQEAQAYAAFggQmgiiJCBAAAGAACcAPhgReCjA4APDhQ+Gqj65Of//w==",
+  "boxes": [],
+  "events": [],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     -8,
+     -8
+    ],
+    "type": 0,
+    "scene": "涿郡官道",
+    "tag": "north",
+    "destTag": 0,
+    "when": 1
+   },
+   {
+    "pos": [
+     8,
+     7
+    ],
+    "type": 0,
+    "scene": "幽州古道",
+    "tag": "south",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "south",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     8,
+     6
+    ],
+    "tag": "north",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -8,
+   -7
+  ],
+  "previous": "涿郡官道",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "hasBoat": false,
+  "bgm": "Forest"
+ },
+ {
+  "level": 916,
+  "id": "level916",
+  "name": "幽州古道",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level916.png",
+   "x": -13,
+   "y": -8,
+   "w": 26,
+   "h": 16,
+   "scale": 32
+  },
+  "blockedMask": "/3/+f3j4/+Hh/wEAgAcAAL7P8R8AAGAAAIAHAPAfzvl/AOB/AAD8j3PwP84J+Djn4Of//w==",
+  "boxes": [],
+  "events": [],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     -8,
+     -8
+    ],
+    "type": 0,
+    "scene": "涿郡北道",
+    "tag": "north",
+    "destTag": 0,
+    "when": 1
+   },
+   {
+    "pos": [
+     2,
+     7
+    ],
+    "type": 0,
+    "scene": "黄巾前哨",
+    "tag": "south",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "south",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     2,
+     6
+    ],
+    "tag": "north",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -8,
+   -7
+  ],
+  "previous": "涿郡北道",
   "isWorld": false,
   "isCave": false,
   "terrain": 256,
@@ -1122,7 +1282,7 @@
      -10
     ],
     "type": 0,
-    "scene": "涿郡官道",
+    "scene": "幽州古道",
     "tag": "north",
     "destTag": 0,
     "when": 1
@@ -1172,7 +1332,7 @@
    -8,
    -9
   ],
-  "previous": "涿郡官道",
+  "previous": "幽州古道",
   "isWorld": false,
   "isCave": false,
   "terrain": 256,

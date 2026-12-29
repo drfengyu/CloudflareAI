@@ -751,8 +751,10 @@
   position: absolute;
   left: 8%;
   top: 11%;
-  width: 13%;
+  /* 按高度取正方形，避免宽屏/超宽屏下头像框被拉扁、人脸被裁掉。 */
   height: 23%;
+  width: auto;
+  aspect-ratio: 1 / 1;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -930,8 +932,10 @@
   position: absolute;
   left: 12.8%;
   bottom: 6.5%;
-  width: 13.5%;
+  /* 头像框固定为正方形：只按高度取宽，避免 16:9 / 超宽屏下被压扁导致头像显示不完整。 */
   height: 20%;
+  width: auto;
+  aspect-ratio: 1 / 1;
   z-index: 9;
   display: flex;
   align-items: flex-end;
@@ -951,8 +955,9 @@
   position: absolute;
   right: 12.8%;
   bottom: 6.5%;
-  width: 13.5%;
   height: 20%;
+  width: auto;
+  aspect-ratio: 1 / 1;
   z-index: 9;
   display: flex;
   flex-direction: column;
@@ -2154,6 +2159,33 @@
   padding: 0.45em 0.55em;
   border: 1px solid rgba(185, 161, 109, 0.22);
   background: rgba(0, 0, 0, 0.18);
+}
+
+.positionLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25em 0.7em;
+  margin: 0 0 0.55em;
+  padding: 0.28em 0.55em;
+  border: 1px solid rgba(226, 187, 92, 0.24);
+  background: rgba(70, 52, 22, 0.18);
+  font-size: clamp(10px, 0.88vw, 12px);
+}
+
+.positionLine b {
+  color: #f2d48a;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.positionLine span {
+  color: #b8ac90;
+}
+
+.positionLine small {
+  color: #8fbf8a;
+  font-size: 0.92em;
 }
 
 .generalPortrait {
@@ -4478,6 +4510,9 @@
 .towerStartBtn { display: inline-flex; align-items: center; justify-content: center; gap: 0.45em; padding: 0.6em 1.4em; border: 1px solid #f0b25e; border-radius: 0.35em; background: linear-gradient(145deg, #8a4b1e, #2d170a); color: #fff1d0; font: inherit; font-size: clamp(14px, 1.2vw, 19px); letter-spacing: 0.12em; cursor: pointer; box-shadow: 0 0.3em 0.9em rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 220, 170, 0.24); transition: filter 0.15s, transform 0.15s; }
 .towerStartBtn b { padding: 0 0.4em; border: 1px solid rgba(255, 214, 150, 0.55); border-radius: 0.2em; color: #ffe2a8; font-size: 0.72em; font-weight: 600; }
 .towerStartBtn:hover { filter: brightness(1.14); transform: translateY(-1px); }
+.towerResetBtn { display: inline-flex; align-items: center; justify-content: center; padding: 0.42em 1em; border: 1px solid #8f7b52; border-radius: 0.35em; background: linear-gradient(145deg, #3e3524, #1a1610); color: #e7d8b4; font: inherit; font-size: clamp(12px, 1vw, 15px); letter-spacing: 0.06em; cursor: pointer; transition: filter 0.15s, transform 0.15s; }
+.towerResetBtn:hover:not(:disabled) { filter: brightness(1.16); transform: translateY(-1px); }
+.towerResetBtn:disabled { opacity: 0.45; cursor: not-allowed; }
 .towerHint { color: #8f8673; font-size: clamp(10px, 0.82vw, 12px); letter-spacing: 0.04em; }
 
 /* 召唤结果与千层塔紧凑排版：1440×900 下无需滚动即可看到底部操作按钮 */
