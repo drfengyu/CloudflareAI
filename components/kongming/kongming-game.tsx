@@ -1341,6 +1341,13 @@ interface CouponVendorState {
   dailyGoldLeft: number;
 }
 
+interface YtReturnPoint {
+  level: number;
+  x: number;
+  y: number;
+  dir: [number, number];
+}
+
 interface SavePayload {
   version: 1;
   savedAt: number;
@@ -1385,6 +1392,8 @@ interface SavePayload {
   towerBest?: number;
   /** 限时活动「黄巾起义」本期期号；过期后本期事件旗标重置。 */
   ytSeason?: string;
+  /** 进入黄巾起义前的主线返回点（读档 / 刷新后仍能原样返回）。 */
+  ytReturn?: YtReturnPoint | null;
   /** 限时活动「半熟英雄」当前对局（含期号，跨期自动失效可重开）。 */
   hanju?: HanjuState | null;
   /** 券房寄存处的物品。 */
@@ -1628,6 +1637,7 @@ function isSaveLike(value: unknown): value is SavePayload {
 function makeSavePayload(
   s: Snap,
   previousScene: SavePayload["previousScene"],
+  ytReturn: YtReturnPoint | null = null,
 ): SavePayload | null {
   if (!s.scene) return null;
   return {
@@ -1660,6 +1670,7 @@ function makeSavePayload(
     towerFloor: s.towerFloor,
     towerBest: s.towerBest,
     ytSeason: s.ytSeason,
+    ...(ytReturn ? { ytReturn } : {}),
     hanju: s.hanju,
     storage: s.storage,
     money: s.money,
@@ -1675,6 +1686,21 @@ function makeSavePayload(
     formation: s.formation,
     chapter: s.chapter,
   };
+}
+
+/** 校验存档里记录的活动返回点，过滤手改 / 旧数据里的非法值。 */
+function normalizeYtReturn(raw: unknown): YtReturnPoint | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Partial<YtReturnPoint>;
+  const level = Number(r.level);
+  const x = Number(r.x);
+  const y = Number(r.y);
+  if (!Number.isFinite(level) || !Number.isFinite(x) || !Number.isFinite(y) || level <= 0 || level === YELLOW_TURBAN_LEVEL) return null;
+  const dir = Array.isArray(r.dir) && r.dir.length >= 2
+    && (Number(r.dir[0]) !== 0 || Number(r.dir[1]) !== 0)
+    ? [Number(r.dir[0]) || 0, Number(r.dir[1]) || 0] as [number, number]
+    : [0, -1] as [number, number];
+  return { level: Math.floor(level), x: Math.round(x), y: Math.round(y), dir };
 }
 
 /**
@@ -3567,9 +3593,11 @@ export default function KongmingGame({
     return bytes;
   }, []);
 
-  const blockedAt = useCallback((scene: Scene, x: number, y: number) => {
+  const blockedAt = useCallback((scene: Scene, x: number, y: number, ctx?: { flags?: Record<string, true>; chapter?: number }) => {
     if (!scene.map) return false;
     const map = scene.map;
+    const curFlags = ctx?.flags ?? snapRef.current.flags;
+    const curChapter = ctx?.chapter ?? snapRef.current.chapter;
     // 城门在原版 TilemapCollider 里仍是整排墙；只要贴着通往大地图的出口，
     // 就放行这一格，让玩家能从任意一个门走出去再触发切场景。
     // 裁边后城门触发点常在地图边界外 0.4~0.5 格，必须放在 bounds 判定之前，
@@ -3587,7 +3615,7 @@ export default function KongmingGame({
     // 事件触发的桥：未解锁时仍由水面挡住，解锁后才放行桥面格。
     if (scene.level === 3) {
       const bridge = WORLD_BRIDGES.find((b) => b.cells.includes(`${x},${y}`));
-      if (bridge) return !bridge.unlocked(snapRef.current.flags, snapRef.current.chapter);
+      if (bridge) return !bridge.unlocked(curFlags, curChapter);
     }
     if (x < map.x || x > map.x + map.w - 1 || y < map.y || y > map.y + map.h - 1) return true;
     for (const box of scene.boxes) {
@@ -3602,7 +3630,7 @@ export default function KongmingGame({
     // 事件 `Refresh()` 关掉（章节不符 / hide / show 条件未满足）后 GameObject 不激活，
     // 原版那里仍是纯水面；放行也必须跟着可见性走，否则会出现「能站上去却没有船」。
     if (scene.events.some((e) => e.id && e.when === 3
-      && eventVisible(e, snapRef.current.flags, chapterName(snapRef.current.chapter))
+      && eventVisible(e, curFlags, chapterName(curChapter))
       && Math.abs(e.pos[0] - x) + Math.abs(e.pos[1] - y) <= 1.05)) return false;
     // 徐州宫殿御座前的台阶在原始 TilemapCollider 中被整排标成实心，
     // 但原版可以从中央台阶走下。这里对这段台阶做通行修正。
@@ -3924,6 +3952,30 @@ export default function KongmingGame({
     }
     return { ...base, dir, perm };
   }, [blockedAt]);
+
+  /**
+   * 旧版「黄巾起义」没把返回点写进存档：读档后再退出时找不到进入前坐标，
+   * 第二章会被丢到大地图默认起点 (5,71)（长安旁）。没有返回点时按主线进度兜底：
+   * 尚未完成冀州袁绍对话回冀州宫殿，已过则回大地图当前第二章主线剧情点。
+   */
+  const legacyYtChapter2Return = useCallback((state: Snap, flags: Record<string, true> = state.flags): YtReturnPoint | null => {
+    if (state.chapter !== 2) return null;
+    const d = currentData();
+    if (!d) return null;
+    if (!flags["12001"]) {
+      const palace = d.scenes.find((sc) => sc.level === 24 && sc.map);
+      if (!palace) return null;
+      const sp = spawnFor(palace);
+      return { level: palace.level, x: Math.round(sp.x), y: Math.round(sp.y), dir: sp.dir };
+    }
+    const world = d.scenes.find((sc) => sc.level === 3);
+    const goal = world?.events
+      .filter((e) => e.id && e.when === 3 && e.chapter === "第二章"
+        && eventVisible(e, flags, "第二章")
+        && !blockedAt(world, e.pos[0], e.pos[1], { flags, chapter: 2 }))
+      .sort((a, b) => (b.battles?.length ?? 0) - (a.battles?.length ?? 0))[0];
+    return world && goal ? { level: 3, x: goal.pos[0], y: goal.pos[1], dir: [0, -1] } : null;
+  }, [blockedAt, currentData, spawnFor]);
 
   const chooseScene = useCallback((name: string, tag?: string, preferredLevel?: number, previousLevel?: number) => {
     const d = currentData();
@@ -5436,7 +5488,7 @@ export default function KongmingGame({
       if (inYellowTurban) {
         // 活动战斗战败：退回进入活动前的场景休整（避免退回入口后开场自动事件立刻重复触发），
         // 活动内已平定的幕次旗标保留，可从活动面板重新进入继续挑战。
-        const back = ytReturnRef.current;
+        const back = ytReturnRef.current ?? legacyYtChapter2Return(st);
         const targetLevel = back && back.level !== YELLOW_TURBAN_LEVEL
           ? back.level
           : st.previousLevel && st.previousLevel !== YELLOW_TURBAN_LEVEL
@@ -5509,7 +5561,7 @@ export default function KongmingGame({
       setBattleStartWipe(false);
       setBattleLoading(null);
     }
-  }, [addExp, adviserMaxMpOf, arrangeStoryParty, autoEquip, battlePrompt, consumeInventory, finishBattle, giveItemToParty, loadScene, makeBattleUnits, memberSkillsAtLevel, mutate, recalcHp, setBattleStage, toast]);
+  }, [addExp, adviserMaxMpOf, arrangeStoryParty, autoEquip, battlePrompt, consumeInventory, finishBattle, giveItemToParty, legacyYtChapter2Return, loadScene, makeBattleUnits, memberSkillsAtLevel, mutate, recalcHp, setBattleStage, toast]);
 
   /**
    * 原版 TeamMove.CheckMeetEnemy：每走一格 MeetStep++；超过 30 格后按
@@ -6863,7 +6915,7 @@ const openShop = useCallback(async () => {
   const closePanel = useCallback(() => mutate((prev) => ({ ...prev, panel: null })), [mutate]);
 
   const saveGame = useCallback((slot: number) => {
-    const payload = makeSavePayload(snapRef.current, prevSceneRef.current);
+    const payload = makeSavePayload(snapRef.current, prevSceneRef.current, ytReturnRef.current);
     if (!payload) return;
     localStorage.setItem(savePrefix + slot, JSON.stringify(payload));
     savesRef.current = { ...savesRef.current, [slot]: payload };
@@ -6909,7 +6961,16 @@ const openShop = useCallback(async () => {
     setSceneLoading(null);
     setBattleLoading(null);
     // 旧档 / 云存档可能缺字段或记录了没有地图的场景；读档前先补齐可安全渲染的基础结构，避免整页黑屏或卡住。
-    const scene = d.scenes.find((x) => x.level === save.sceneLevel && x.map)
+    // 旧版退出活动曾在读档后丢失内存返回点，把玩家丢到大地图默认起点 (5,71)（长安旁）。
+    // 留下 ytSeason 的第二章旧档可据此识别：未完成冀州袁绍对话的送回冀州宫殿，其余送回大地图主线点。
+    const legacyYtStranded = typeof save.ytSeason === "string" && save.ytSeason.length > 0
+      && save.chapter === 2 && save.sceneLevel === 3
+      && Math.abs(save.x - 5) <= 1.5 && Math.abs(save.y - 71) <= 1.5;
+    const legacyEarlyCh2 = legacyYtStranded && !save.flags?.["12001"];
+    const legacyTargetLevel = legacyYtStranded ? (legacyEarlyCh2 ? 24 : 3) : null;
+    const scene = (legacyEarlyCh2 ? d.scenes.find((x) => x.level === 24 && x.map) : undefined)
+      ?? d.scenes.find((x) => x.level === save.sceneLevel && x.map)
+      ?? (legacyTargetLevel != null ? d.scenes.find((x) => x.level === legacyTargetLevel && x.map) : undefined)
       ?? d.scenes.find((x) => x.level === 11 && x.map)
       ?? d.scenes.find((x) => x.map)
       ?? d.scenes.find((x) => x.level === save.sceneLevel)
@@ -6961,8 +7022,11 @@ const openShop = useCallback(async () => {
       await Promise.race([preloadSceneMapImage(loadMapSrc).catch(() => {}), sleep(2500)]);
     }
     try {
+    const originalSceneLevel = save.sceneLevel;
     save = {
       ...save,
+      sceneLevel: scene.level,
+      sceneName: scene.name,
       party: Array.isArray(save.party) ? save.party.filter((m) => m && typeof m === "object" && typeof m.name === "string" && m.name.trim()) : [],
       reserve: Array.isArray(save.reserve) ? save.reserve.filter((m) => m && typeof m === "object" && typeof m.name === "string" && m.name.trim()) : [],
       archived: Array.isArray(save.archived) ? save.archived.filter((m) => m && typeof m === "object" && typeof m.name === "string" && m.name.trim()) : [],
@@ -7006,7 +7070,8 @@ const openShop = useCallback(async () => {
       || (save.x >= sceneMap.x && save.x <= sceneMap.x + sceneMap.w - 1
         && save.y >= sceneMap.y && save.y <= sceneMap.y + sceneMap.h - 1);
     let positionFixed = false;
-    if (!savedInMap || blockedAt(scene, save.x, save.y)) {
+    let legacyYtReturned: boolean = legacyEarlyCh2;
+    if (legacyYtStranded || !savedInMap || blockedAt(scene, save.x, save.y, { flags: save.flags, chapter: save.chapter })) {
       const placedSafe = spawnFor(scene);
       save = {
         ...save,
@@ -7023,9 +7088,24 @@ const openShop = useCallback(async () => {
       ),
       save.sceneLevel,
     );
+    // 第二章旧档若已过冀州袁绍对话，就送回大地图上当前可见的主线剧情点。
+    if (legacyYtStranded && !legacyEarlyCh2 && scene.level === 3) {
+      const world = d.scenes.find((sc) => sc.level === 3);
+      const chapter2Goal = world?.events
+        .filter((e) => e.id && e.when === 3 && e.chapter === "第二章"
+          && eventVisible(e, repairedFlags, "第二章")
+          && !blockedAt(world, e.pos[0], e.pos[1], { flags: repairedFlags, chapter: 2 }))
+        .sort((a, b) => (b.battles?.length ?? 0) - (a.battles?.length ?? 0))[0];
+      if (chapter2Goal) {
+        save = { ...save, x: chapter2Goal.pos[0], y: chapter2Goal.pos[1], dir: [0, -1] };
+        positionFixed = true;
+        legacyYtReturned = true;
+      }
+    }
     const zhoucangFix = repairStuckZhoucangSave({ ...save, flags: repairedFlags });
     const flagsChanged = Object.keys(zhoucangFix.save.flags).length !== Object.keys(save.flags).length;
-    const saveChanged = flagsChanged || zhoucangFix.repaired || positionFixed;
+    const sceneChanged = scene.level !== originalSceneLevel;
+    const saveChanged = flagsChanged || zhoucangFix.repaired || positionFixed || sceneChanged;
     const repaired = saveChanged ? { ...zhoucangFix.save, savedAt: Date.now() } : zhoucangFix.save;
     if (slot !== undefined && saveChanged) {
       localStorage.setItem(savePrefix + slot, JSON.stringify(repaired));
@@ -7033,6 +7113,7 @@ const openShop = useCallback(async () => {
       setSavesRev((v) => v + 1);
     }
     save = repaired;
+    ytReturnRef.current = normalizeYtReturn(save.ytReturn);
     trailRef.current = seedVisiblePartyTrail(scene, save.x, save.y, save.dir, Math.max(0, save.party.length - 1));
     followPosRef.current = trailRef.current.map((p) => ({ ...p }));
     prevSceneRef.current = save.previousScene ?? null;
@@ -7192,9 +7273,9 @@ const openShop = useCallback(async () => {
       banner: null,
       shake: false,
       gameoverReason: "",
-      toast: zhoucangFix.repaired ? "已重置周仓战，可回大地图重新触发" : "读档完成",
+      toast: legacyYtReturned ? "已定位回第二章主线剧情点" : zhoucangFix.repaired ? "已重置周仓战，可回大地图重新触发" : "读档完成",
     }));
-    toast(zhoucangFix.repaired ? "已重置周仓战，可回大地图重新触发" : "读档完成");
+    toast(legacyYtReturned ? "已定位回第二章主线剧情点" : zhoucangFix.repaired ? "已重置周仓战，可回大地图重新触发" : "读档完成");
     setSceneLoading(null);
     setBattleStartWipe(false);
     setBattleLoading(null);
@@ -7949,8 +8030,8 @@ const forgeEquipSlot = useCallback((row: number) => {
 
   /** 离开活动地图，回到进入前所在场景与坐标。 */
   const exitYellowTurban = useCallback(async () => {
-    const back = ytReturnRef.current;
     const cur = snapRef.current;
+    const back = ytReturnRef.current ?? legacyYtChapter2Return(cur);
     if (panelTransitionRef.current) return;
     const targetLevel = back && back.level !== YELLOW_TURBAN_LEVEL
       ? back.level
@@ -7970,7 +8051,7 @@ const forgeEquipSlot = useCallback((row: number) => {
     } finally {
       panelTransitionRef.current = false;
     }
-  }, [loadScene, mutate, toast]);
+  }, [legacyYtChapter2Return, loadScene, mutate, toast]);
 
   /* ------------------ 限时活动「半熟英雄」：地图场景（v2：实时行军 + 战斗/庆典/内政） ------------------ */
 
@@ -8216,6 +8297,7 @@ const useSkillInfo = useCallback((name: string) => {
     // 原版 GameConfig.adviserIndex：开局可以直接指定军师，-1 表示空。
     const startAdviser = start.adviserIndex >= 0 ? equipped.party[start.adviserIndex]?.id ?? null : null;
     const startSpMax = adviserMaxMpOf(equipped.party, startAdviser, start.maxMp);
+    ytReturnRef.current = null;
     mutate((prev) => ({
       ...prev,
       screen: "prologue",
@@ -9593,7 +9675,7 @@ const useSkillInfo = useCallback((name: string) => {
     const persistLive = () => {
       const s = snapRef.current;
       if (!s.ready || !s.scene || (s.screen !== "field" && s.screen !== "battle")) return;
-      const payload = makeSavePayload(s, prevSceneRef.current);
+      const payload = makeSavePayload(s, prevSceneRef.current, ytReturnRef.current);
       if (!payload) return;
       try {
         sessionStorage.setItem(liveKey, JSON.stringify({ savedAt: Date.now(), save: payload }));
