@@ -1,0 +1,1266 @@
+[
+ {
+  "level": 901,
+  "id": "level901",
+  "name": "长社流民营",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level901.png",
+   "x": -10,
+   "y": -8,
+   "w": 20,
+   "h": 16,
+   "scale": 32
+  },
+  "blockedMask": "//M/AIADAPg//3nAmwe8AQAcAIA94NkDngEAOACAAQEYAKABAPj//w==",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93051",
+    "when": 0,
+    "pos": [
+     -1,
+     -4
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93053",
+    "when": 2,
+    "pos": [
+     -4,
+     -4
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "老流民",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false,
+    "model": "npc-老人"
+   },
+   {
+    "id": "93052",
+    "when": 1,
+    "pos": [
+     0,
+     4
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "黄巾督队",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [
+     "黄巾序-流民逃营"
+    ],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [],
+  "destinations": [
+   {
+    "pos": [
+     -1,
+     -4
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -1,
+   -4
+  ],
+  "previous": "",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "hasBoat": false,
+  "bgm": "Cave1"
+ },
+ {
+  "level": 902,
+  "id": "level902",
+  "name": "巨鹿道坛",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level902.png",
+   "x": -9,
+   "y": -8,
+   "w": 18,
+   "h": 16,
+   "scale": 32
+  },
+  "blockedMask": "//8HAFjcYnKTAQAGwHsB7wegAQAGABgAYACABUAGABgA4H//",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93061",
+    "when": 0,
+    "pos": [
+     0,
+     -4
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93064",
+    "when": 2,
+    "pos": [
+     0,
+     5
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "张角",
+      "profile": "张角"
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false
+   },
+   {
+    "id": "93065",
+    "when": 2,
+    "pos": [
+     2,
+     1
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "李符",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false,
+    "model": "npc-青年"
+   },
+   {
+    "id": "93063",
+    "when": 3,
+    "pos": [
+     -6,
+     2
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93062",
+    "when": 1,
+    "pos": [
+     0,
+     -6
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "狂热道众",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [
+     "黄巾序-道童辞坛"
+    ],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [],
+  "destinations": [
+   {
+    "pos": [
+     0,
+     -4
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   0,
+   -4
+  ],
+  "previous": "",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "hasBoat": false,
+  "bgm": "Temple"
+ },
+ {
+  "level": 903,
+  "id": "level903",
+  "name": "洛阳北寺门",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level903.png",
+   "x": -10,
+   "y": -8,
+   "w": 20,
+   "h": 16,
+   "scale": 32
+  },
+  "blockedMask": "//vfn//98B8AgBGAGACAAUAYAIQdANgBvAHAGwCAAQCYALABAPj//w==",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93071",
+    "when": 0,
+    "pos": [
+     2,
+     -4
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93073",
+    "when": 2,
+    "pos": [
+     3,
+     -1
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "小贩",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false,
+    "model": "npc-中年"
+   },
+   {
+    "id": "93072",
+    "when": 1,
+    "pos": [
+     -4,
+     -2
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "巡捕兵士",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [
+     "黄巾序-游侠脱身"
+    ],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [],
+  "destinations": [
+   {
+    "pos": [
+     2,
+     -4
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   2,
+   -4
+  ],
+  "previous": "",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "hasBoat": false,
+  "bgm": "City"
+ },
+ {
+  "level": 910,
+  "id": "level910",
+  "name": "楼桑村",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level910.png",
+   "x": -11,
+   "y": -9,
+   "w": 22,
+   "h": 18,
+   "scale": 32
+  },
+  "blockedMask": "//9/AAAYAAAWCJB7gHce+B0QBgYAwD0Abw/AOzgABh6/AcBvAPAbAAAUAKABAOD//w8=",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93001",
+    "when": 0,
+    "pos": [
+     -2,
+     -1
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "刘老伯",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93002",
+    "when": 1,
+    "pos": [
+     7,
+     -6
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "黄巾游骑",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [
+     "黄巾序-村口游骑"
+    ],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93003",
+    "when": 2,
+    "pos": [
+     -2,
+     1
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "刘备",
+      "profile": "刘备"
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false
+   },
+   {
+    "id": "93004",
+    "when": 2,
+    "pos": [
+     -1,
+     1
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "关羽",
+      "profile": "关羽"
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false
+   },
+   {
+    "id": "93005",
+    "when": 2,
+    "pos": [
+     0,
+     1
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "张飞",
+      "profile": "张飞"
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false
+   },
+   {
+    "id": "93010",
+    "when": 2,
+    "pos": [
+     -6,
+     1
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "刘老伯",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false,
+    "model": "npc-老人"
+   },
+   {
+    "id": "93011",
+    "when": 2,
+    "pos": [
+     -5,
+     -2
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "张婶",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false,
+    "model": "npc-女子"
+   },
+   {
+    "id": "93012",
+    "when": 2,
+    "pos": [
+     -4,
+     1
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "赵伯",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false,
+    "model": "npc-中年"
+   },
+   {
+    "id": "93013",
+    "when": 3,
+    "pos": [
+     -9,
+     2
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93007",
+    "when": 3,
+    "pos": [
+     9,
+     -6
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "YT_P0_MEET",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     10,
+     -6
+    ],
+    "type": 0,
+    "scene": "涿郡官道",
+    "tag": "south",
+    "destTag": 0,
+    "when": 1
+   },
+   {
+    "pos": [
+     5,
+     2
+    ],
+    "type": 0,
+    "scene": "刘家草庐",
+    "tag": "door",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -2,
+     -1
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     -9,
+     -6
+    ],
+    "tag": "west",
+    "destTag": 0,
+    "dir": [
+     1,
+     0
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     9,
+     -6
+    ],
+    "tag": "east",
+    "destTag": 0,
+    "dir": [
+     -1,
+     0
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     5,
+     1
+    ],
+    "tag": "caolu",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -2,
+   -1
+  ],
+  "previous": "",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "hasBoat": false,
+  "bgm": "Village"
+ },
+ {
+  "level": 911,
+  "id": "level911",
+  "name": "刘家草庐",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level911.png",
+   "x": -7,
+   "y": -5,
+   "w": 14,
+   "h": 10,
+   "scale": 32
+  },
+  "blockedMask": "////3yAGgAF5ABgABoCP/+EP",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93006",
+    "when": 3,
+    "pos": [
+     2,
+     1
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     -3,
+     -5
+    ],
+    "type": 0,
+    "scene": "楼桑村",
+    "tag": "caolu",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -3,
+     -4
+    ],
+    "tag": "door",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -3,
+   -4
+  ],
+  "previous": "楼桑村",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "hasBoat": false,
+  "bgm": "Village"
+ },
+ {
+  "level": 912,
+  "id": "level912",
+  "name": "涿郡官道",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level912.png",
+   "x": -13,
+   "y": -8,
+   "w": 26,
+   "h": 16,
+   "scale": 32
+  },
+  "blockedMask": "///z/48C+R8E6H8g0P8BAP4QAPwDAOgAAMAFAAAGAAAYABBgAQCAAQAABgAAOCAV6vP//w==",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93101",
+    "when": 0,
+    "pos": [
+     -8,
+     -6
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "刘备",
+      "profile": "刘备"
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93102",
+    "when": 2,
+    "pos": [
+     -5,
+     -3
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "刘备",
+      "profile": "刘备"
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false
+   },
+   {
+    "id": "93103",
+    "when": 2,
+    "pos": [
+     2,
+     -3
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "货郎",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false,
+    "model": "npc-男子"
+   },
+   {
+    "id": "93104",
+    "when": 2,
+    "pos": [
+     0,
+     -4
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "老周",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false,
+    "model": "npc-老人"
+   },
+   {
+    "id": "93105",
+    "when": 1,
+    "pos": [
+     9,
+     -4
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "黄巾斥候",
+      "profile": null
+     },
+     {
+      "name": "赵大牛",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [
+     "黄巾1-官道斥候"
+    ],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93110",
+    "when": 3,
+    "pos": [
+     6,
+     6
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "YT_C1_SCOUT",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     -8,
+     -8
+    ],
+    "type": 0,
+    "scene": "楼桑村",
+    "tag": "east",
+    "destTag": 0,
+    "when": 1
+   },
+   {
+    "pos": [
+     6,
+     7
+    ],
+    "type": 0,
+    "scene": "黄巾前哨",
+    "tag": "south",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "south",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     6,
+     5
+    ],
+    "tag": "north",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -8,
+   -7
+  ],
+  "previous": "楼桑村",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "hasBoat": false,
+  "bgm": "Forest"
+ },
+ {
+  "level": 913,
+  "id": "level913",
+  "name": "黄巾前哨",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level913.png",
+   "x": -12,
+   "y": -10,
+   "w": 24,
+   "h": 20,
+   "scale": 32
+  },
+  "blockedMask": "////////BzzAA3zIgwDAEwDAAwDPAwDPAwDQewDAewDAAwDABwDAA0DeAwDeAwDAAwDAAwDA5///5///",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93120",
+    "when": 0,
+    "pos": [
+     -8,
+     -8
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93121",
+    "when": 2,
+    "pos": [
+     -6,
+     -6
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "张飞",
+      "profile": "张飞"
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false
+   },
+   {
+    "id": "93125",
+    "when": 3,
+    "pos": [
+     -4,
+     -4
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "YT_C1_ZF",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93123",
+    "when": 2,
+    "pos": [
+     -7,
+     1
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "李婶",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false,
+    "model": "npc-女子"
+   },
+   {
+    "id": "93122",
+    "when": 1,
+    "pos": [
+     -1,
+     1
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "黄巾哨长",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [
+     "黄巾1-前哨哨战"
+    ],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93124",
+    "when": 3,
+    "pos": [
+     0,
+     5
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "YT_C1_CAMP",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     -8,
+     -10
+    ],
+    "type": 0,
+    "scene": "涿郡官道",
+    "tag": "north",
+    "destTag": 0,
+    "when": 1
+   },
+   {
+    "pos": [
+     0,
+     5
+    ],
+    "type": 0,
+    "scene": "前哨帐内",
+    "tag": "tent",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -8,
+     -9
+    ],
+    "tag": "south",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     0,
+     4
+    ],
+    "tag": "tent",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -8,
+   -9
+  ],
+  "previous": "涿郡官道",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "hasBoat": false,
+  "bgm": "Mount"
+ },
+ {
+  "level": 914,
+  "id": "level914",
+  "name": "前哨帐内",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level914.png",
+   "x": -7,
+   "y": -6,
+   "w": 15,
+   "h": 13,
+   "scale": 32
+  },
+  "blockedMask": "////////xn5vP4YfwA/gB/AD+I//x//jBw==",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93130",
+    "when": 0,
+    "pos": [
+     0,
+     -4
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "程远志",
+      "profile": "程远志"
+     },
+     {
+      "name": "邓茂",
+      "profile": "邓茂"
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [
+     "黄巾1-程远志邓茂"
+    ],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     0,
+     -6
+    ],
+    "type": 0,
+    "scene": "黄巾前哨",
+    "tag": "tent",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     0,
+     -5
+    ],
+    "tag": "tent",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   0,
+   -5
+  ],
+  "previous": "黄巾前哨",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "hasBoat": false,
+  "bgm": "Temple"
+ }
+]

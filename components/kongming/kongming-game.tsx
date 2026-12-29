@@ -88,6 +88,30 @@ import {
 } from "@/lib/kongming/hanju";
 import { HanjuStage } from "./hanju-stage";
 import {
+  YT_ARCS,
+  YT_CHAPTERS,
+  YT_CHAPTER_MAP,
+  YT_IDENTITIES,
+  YT_IDENTITY_MAP,
+  YT_RANKS,
+  normalizeYtCampaign,
+  ytCompleteChapter,
+  ytCreateCampaign,
+  ytHasOpenNext,
+  ytHeroCharacterStats,
+  ytOpenChaptersDone,
+  ytProgressLabel,
+  ytRankIndex,
+  ytRankOf,
+  ytRollIdentity,
+  type YtCampaignSnapshot,
+  type YtCampaignState,
+  type YtChapterId,
+  type YtIdentityId,
+  type YtParkedMain,
+} from "@/lib/kongming/yt-campaign";
+import { YtCampaignPanel } from "./yt-campaign-panel";
+import {
   EXTRA_EQUIP_SLOTS,
   EXTRA_FORGE_GOLD,
   EXTRA_FORGE_PARTS,
@@ -364,17 +388,100 @@ function towerFloorInSeason(s: { towerSeason: string; towerFloor: number }, seas
 function towerBestInSeason(s: { towerSeason: string; towerBest: number }, seasonId: string) {
   return s.towerSeason === seasonId ? Math.min(TOWER_MAX_FLOOR, Math.max(0, Math.floor(s.towerBest || 0))) : 0;
 }
-/** 限时活动「黄巾起义」：独立活动地图（level 900）与 4 段战斗事件；与千层塔共用 14 天一期轮换。 */
-const YELLOW_TURBAN_LEVEL = 900;
-const YELLOW_TURBAN_FLAGS = ["90001", "90002", "90003", "90004", "90005"] as const;
-const YELLOW_TURBAN_STAGES = [
-  { id: "90001", title: "第一幕 · 颍川前哨", desc: "程远志、邓茂率黄巾前哨拦路", enemies: ["程远志", "邓茂", "黄巾贼", "黄巾贼", "黄巾贼"], reward: "金 200 · 经验 25" },
-  { id: "90002", title: "第二幕 · 波才营寨", desc: "波才、彭脱据营死守", enemies: ["波才", "彭脱", "黄巾贼", "黄巾贼", "黄巾贼"], reward: "金 325 · 经验 45" },
-  { id: "90003", title: "第三幕 · 人公将军", desc: "张梁、张宝以妖术列阵", enemies: ["张梁", "张宝", "黄巾贼", "黄巾贼", "黄巾贼"], reward: "金 450 · 经验 65" },
-  { id: "90004", title: "第四幕 · 天公将军", desc: "张角亲率黄巾主力决战", enemies: ["张角", "张宝", "张梁", "马元义", "黄巾贼"], reward: "金 900 · 经验 120" },
-] as const;
-/** 黄巾起义全程通关奖励金（原 700，下调）。不设首通限制：每次四幕通关均可领取。 */
-const YELLOW_TURBAN_CLEAR_MONEY = 350;
+/** 黄巾起义 · 乱世浮沉（常驻长线真剧情线）：战役态用独立存档 `ytCampaign`，主档冻结进 parked。 */
+const YT_HERO_ID = 9801;
+const YT_DEFAULT_PALETTE: ModelPalette = {
+  first: [1, 1, 1, 1],
+  second: [0.8471, 0.251, 0.3765, 1],
+  use3: false,
+  three: [0, 0, 0, 0],
+};
+
+/** 把战役主角（B 级随机武将）注册进当前 GameData 的角色表与调色板表。 */
+function registerYtHero(data: GameData, st: Pick<YtCampaignState, "heroName" | "heroPortrait" | "heroModel" | "identity" | "statsRoll" | "rank">) {
+  const def = YT_IDENTITY_MAP[st.identity];
+  data.characters.set(st.heroName, {
+    id: YT_HERO_ID,
+    name: st.heroName,
+    style: "",
+    source: "yt",
+    critRate: 10,
+    critPower: 1.2,
+    fixedHp: 0,
+    weapon: 1,
+    terrain: 0,
+    readyX: 1,
+    stats: ytHeroCharacterStats(st),
+    hpLevel: null,
+    skills: def?.skills ?? [],
+    profile: st.heroPortrait,
+    modelTexture: st.heroModel,
+  });
+  if (!data.palettes.has(st.heroName)) {
+    const src = data.palettes.get(st.heroPortrait) ?? data.palettes.get(st.heroModel) ?? null;
+    data.palettes.set(st.heroName, src ? { ...src } : { ...YT_DEFAULT_PALETTE });
+  }
+}
+
+/** 黄巾起义「符水」：巨鹿道童出身的战役主角施计 SP 消耗 -15%（最低 1 点）。 */
+function ytHeroSkillCost(yt: YtCampaignState | null | undefined, unitName: string, base: number) {
+  if (yt?.active && yt.identity === "daotong" && unitName && yt.heroName === unitName) {
+    return Math.max(1, Math.floor(base * 0.85));
+  }
+  return base;
+}
+
+/** 记录当前运行态（主档或战役共用同一套可变字段），用于借壳冻结/还原。 */
+function captureRunFields(
+  s: Snap,
+  previousScene: { level: number; name: string; tag?: string } | null,
+): YtParkedMain {
+  return {
+    sceneLevel: s.scene?.level ?? 0,
+    sceneName: s.scene?.name ?? "",
+    previousLevel: s.previousLevel,
+    previousScene: previousScene ? { level: previousScene.level, name: previousScene.name, tag: previousScene.tag ?? "" } : null,
+    x: s.x,
+    y: s.y,
+    dir: s.dir,
+    chapter: s.chapter,
+    party: s.party,
+    reserve: s.reserve,
+    archived: s.archived,
+    money: s.money,
+    level: s.level,
+    exp: s.exp,
+    mp: s.mp,
+    maxMp: s.maxMp,
+    formation: s.formation,
+    adviser: s.adviser,
+    flags: s.flags,
+    openedChests: s.openedChests,
+    speed: s.speed,
+    shopTier: s.shopTier,
+    souls: s.souls,
+    gachaPity: s.gachaPity,
+    checkinDates: s.checkinDates,
+    soulShards: s.soulShards,
+    soulFragments: s.soulFragments,
+    equipFragments: s.equipFragments,
+    mallDate: s.mallDate,
+    mallFreeUsed: s.mallFreeUsed,
+    mallPaidCount: s.mallPaidCount,
+    mallSeed: s.mallSeed,
+    mallBought: s.mallBought,
+    towerSeason: s.towerSeason,
+    towerFloor: s.towerFloor,
+    towerBest: s.towerBest,
+    ytCampaign: s.ytCampaign ?? null,
+    ytSeason: s.ytSeason,
+    hanju: s.hanju,
+    storage: s.storage,
+    defeatedEnemies: s.defeatedEnemies,
+    activityRechargeGold: s.activityRechargeGold,
+    activityConsumeGold: s.activityConsumeGold,
+  };
+}
 const TOWER_STORY_SOULS = ["刘备", "关羽", "张飞", "赵云", "诸葛亮", "庞统", "黄忠", "马超", "魏延", "姜维", "徐庶", "法正"];
 function towerStorySoulForFloor(d: GameData, floor: number): string | null {
   if (floor <= 0 || floor % 10 !== 0) return null;
@@ -1383,7 +1490,9 @@ interface SavePayload {
   towerSeason?: string;
   towerFloor?: number;
   towerBest?: number;
-  /** 限时活动「黄巾起义」本期期号；过期后本期事件旗标重置。 */
+  /** 黄巾起义 · 乱世浮沉：战役态（常驻，不随赛季重置；含主档借壳冻结）。 */
+  ytCampaign?: YtCampaignState | null;
+  /** 最近进入活动时的期号（仅记录用，不再驱动重置）。 */
   ytSeason?: string;
   /** 限时活动「半熟英雄」当前对局（含期号，跨期自动失效可重开）。 */
   hanju?: HanjuState | null;
@@ -1441,6 +1550,7 @@ interface Snap {
   towerSeason: string;
   towerFloor: number;
   towerBest: number;
+  ytCampaign: YtCampaignState | null;
   ytSeason: string;
   hanju: HanjuState | null;
   /** 半熟英雄地图场景是否打开（不写存档；打开时屏蔽大地图键盘/操作）。 */
@@ -1659,6 +1769,7 @@ function makeSavePayload(
     towerSeason: s.towerSeason,
     towerFloor: s.towerFloor,
     towerBest: s.towerBest,
+    ytCampaign: s.ytCampaign ?? null,
     ytSeason: s.ytSeason,
     hanju: s.hanju,
     storage: s.storage,
@@ -2085,6 +2196,7 @@ const EMPTY_SNAP: Snap = {  ready: false,
   towerSeason: "",
   towerFloor: 1,
   towerBest: 0,
+  ytCampaign: null,
   ytSeason: "",
   hanju: null,
   hanjuScene: false,
@@ -2926,8 +3038,8 @@ export default function KongmingGame({
   const snapRef = useRef<Snap>(EMPTY_SNAP);
   /** 进室内 / 洞窟前在场景中的落脚点；type 3 出口按原版回到这扇门口。 */
   const returnPosRef = useRef<{ level: number; x: number; y: number; dir: [number, number] } | null>(null);
-  /** 进入黄巾起义活动地图前的所在地，离开活动时原路送回。 */
-  const ytReturnRef = useRef<{ level: number; x: number; y: number; dir: [number, number] } | null>(null);
+  /** 黄巾起义面板当前预览的随机入世武将（键盘 J 直接开局时取用，保证与面板预览一致）。 */
+  const ytDraftRef = useRef<YtCampaignState | null>(null);
   /**
    * 原版 `SceneManager.PreviousSceneName / PreviousSceneTag`：每次转场前把
    * 「离开的场景名 + 本次用的入口门 tag」记下来，`transitionType=3`（原版
@@ -3350,10 +3462,15 @@ export default function KongmingGame({
    * 原版 TeamManager.AdviserMaxMp：有军师时按军师智力折算 SP 上限，
    * 没有军师时退回等级上限。
    */
+  /** 黄巾战役进行中：主角无论智力是否满 100，都由本人自动担任军师并享有完整 SP 上限。 */
+  const isYtHeroAdviser = useCallback((snap: Snap, m: Member | null | undefined) =>
+    !!m && !!snap.ytCampaign?.active && snap.ytCampaign.heroName === m.name, []);
+
   const adviserMaxMpOf = useCallback((party: Member[], adviser: number | null, maxMp: number) => {
     const m = adviserMemberOf(party, adviser);
+    if (m && isYtHeroAdviser(snapRef.current, m)) return maxMp;
     return adviserMaxMpFor(maxMp, m ? memberCombatStats(m).ler : null);
-  }, [adviserMemberOf, memberCombatStats]);
+  }, [adviserMemberOf, isYtHeroAdviser, memberCombatStats]);
 
   /**
    * 原版谋略入口的统一判定：未设军师 / 军师已战死都不许用计。
@@ -3371,6 +3488,10 @@ export default function KongmingGame({
    * 已是军师再点则卸任。任命/卸任都按 MpRatio 重算当前 SP（TeamManager.Adviser setter）。
    */
   const appointAdviser = useCallback((member: Member) => {
+    if (isYtHeroAdviser(snapRef.current, member)) {
+      toast(`${member.name} 是黄巾战役主角，已自动担任军师`);
+      return;
+    }
     if (memberCombatStats(member).ler < ADVISER_MIN_LER) {
       toast(`${member.name}无法成为军师`);
       return;
@@ -3382,7 +3503,7 @@ export default function KongmingGame({
       const nextMax = adviserMaxMpOf(prev.party, nextAdviser, prev.maxMp);
       return { ...prev, adviser: nextAdviser, mp: clamp(Math.trunc(nextMax * ratio), 0, nextMax) };
     });
-  }, [adviserMaxMpOf, memberCombatStats, mutate, toast]);
+  }, [adviserMaxMpOf, isYtHeroAdviser, memberCombatStats, mutate, toast]);
 
   const autoEquip = useCallback((party: Member[], onlyLeader = false, targetIds?: Set<number>) => {
     const d = dataRef.current;
@@ -3567,9 +3688,11 @@ export default function KongmingGame({
     return bytes;
   }, []);
 
-  const blockedAt = useCallback((scene: Scene, x: number, y: number) => {
+  const blockedAt = useCallback((scene: Scene, x: number, y: number, ctx?: { flags?: Record<string, true>; chapter?: number }) => {
     if (!scene.map) return false;
     const map = scene.map;
+    const stateFlags = ctx?.flags ?? snapRef.current.flags;
+    const stateChapter = ctx?.chapter ?? snapRef.current.chapter;
     // 城门在原版 TilemapCollider 里仍是整排墙；只要贴着通往大地图的出口，
     // 就放行这一格，让玩家能从任意一个门走出去再触发切场景。
     // 裁边后城门触发点常在地图边界外 0.4~0.5 格，必须放在 bounds 判定之前，
@@ -3587,7 +3710,7 @@ export default function KongmingGame({
     // 事件触发的桥：未解锁时仍由水面挡住，解锁后才放行桥面格。
     if (scene.level === 3) {
       const bridge = WORLD_BRIDGES.find((b) => b.cells.includes(`${x},${y}`));
-      if (bridge) return !bridge.unlocked(snapRef.current.flags, snapRef.current.chapter);
+      if (bridge) return !bridge.unlocked(stateFlags, stateChapter);
     }
     if (x < map.x || x > map.x + map.w - 1 || y < map.y || y > map.y + map.h - 1) return true;
     for (const box of scene.boxes) {
@@ -3602,7 +3725,7 @@ export default function KongmingGame({
     // 事件 `Refresh()` 关掉（章节不符 / hide / show 条件未满足）后 GameObject 不激活，
     // 原版那里仍是纯水面；放行也必须跟着可见性走，否则会出现「能站上去却没有船」。
     if (scene.events.some((e) => e.id && e.when === 3
-      && eventVisible(e, snapRef.current.flags, chapterName(snapRef.current.chapter))
+      && eventVisible(e, stateFlags, chapterName(stateChapter))
       && Math.abs(e.pos[0] - x) + Math.abs(e.pos[1] - y) <= 1.05)) return false;
     // 徐州宫殿御座前的台阶在原始 TilemapCollider 中被整排标成实心，
     // 但原版可以从中央台阶走下。这里对这段台阶做通行修正。
@@ -4290,6 +4413,7 @@ export default function KongmingGame({
       const weapon = m.equipment[0] ? d.equipment.get(m.equipment[0]) : null;
       const weaponType = weapon?.weaponType ?? c?.weapon ?? 1;
       const skills = memberSkillsAtLevel(m, s.level);
+      const ytTalent = s.ytCampaign?.active && s.ytCampaign.heroName === m.name ? s.ytCampaign.identity : null;
       return {
         key: `p${index}`,
         side: "player",
@@ -4302,7 +4426,7 @@ export default function KongmingGame({
         maxHp: m.maxHp,
         str: st.str,
         ler: st.ler,
-        spd: st.spd,
+        spd: ytTalent === "youxia" ? Math.round(st.spd * 1.05) : st.spd,
         atk: st.atk,
         def: st.def,
         mp: c?.stats[1] ?? 0,
@@ -4336,12 +4460,18 @@ export default function KongmingGame({
         ? hpList[Math.floor(Math.random() * (hpList.length - 1))]
         : (hpList[0] ?? 180);
       // 敌方部将星级：野外遭遇随机 1–ENEMY_MAX_STAR；
-      // 非野外剧情战固定当前最高星级；千层塔从 1★ 起步，随层数提升至 15★。
+      // 黄巾战役等低起点剧情战若在 enemyStats 指定了 star 则优先采用；
+      // 其余非野外剧情战固定当前最高星级；千层塔从 1★ 起步，随层数提升至 15★。
+      const storyStar = !wild && !towerFloor && storyReal && Number.isFinite(Number(storyReal.star))
+        ? Math.max(1, Math.min(ENEMY_MAX_STAR, Math.round(Number(storyReal.star))))
+        : 0;
       const star = towerFloor > 0
         ? towerEnemyStarForFloor(towerFloor)
-        : !wild
-          ? ENEMY_MAX_STAR
-          : 1 + Math.floor(Math.random() * ENEMY_MAX_STAR);
+        : storyStar > 0
+          ? storyStar
+          : !wild
+            ? ENEMY_MAX_STAR
+            : 1 + Math.floor(Math.random() * ENEMY_MAX_STAR);
       // 原版敌方谋略不是从角色可学表里挑的：BattleCharacterData.enemySkills 指向
       // EnemySkills 资产（含该敌将的谋略点与火 / 水 / 木 / 回复计策）。没有配表的
       // 杂兵才退回角色自身可学计策里等级最低的几手；千层塔智力 >100 的敌将统一走适配。
@@ -4777,6 +4907,15 @@ export default function KongmingGame({
       return { attack: mag?.attack ?? 1, getHurt: mag?.getHurt ?? 1 };
     };
 
+    /** 黄巾起义「守土」天赋：乡土少年为护乡里而战，战役主角受伤 -5%。 */
+    const applyYtGuard = (defender: BattleUnit, dmg: number) => {
+      const yt = snapRef.current.ytCampaign;
+      if (yt?.active && yt.identity === "xiangyong" && defender.side === "player" && defender.name === yt.heroName) {
+        return Math.max(1, Math.floor(dmg * 0.95));
+      }
+      return dmg;
+    };
+
     /** 原版 Hit.AttackDamage：离散 0.8/0.9/1.0/1.1/1.2，暴击倍率，防御减半。 */
     const damageOf = (attacker: BattleUnit, defender: BattleUnit, opts?: { crit?: boolean; hitIndex?: number }) => {
       const level = snapRef.current.level;
@@ -4792,7 +4931,7 @@ export default function KongmingGame({
       const base = attacker.side === "player"
         ? (atk * str * hp) * 20 / def * (1 + level / 100)
         : (atk * str * hp) * 10 / (def + level);
-      return Math.max(1, Math.floor((base * variance * critPower * attackMag * hurtMag * guard) / 10000));
+      return applyYtGuard(defender, Math.max(1, Math.floor((base * variance * critPower * attackMag * hurtMag * guard) / 10000)));
     };
 
     const skillDamage = (attacker: BattleUnit, defender: BattleUnit, sk: SkillData, groupFactor = 1) => {
@@ -4802,7 +4941,7 @@ export default function KongmingGame({
         const raw = (sk.damageCoef * attacker.ler * HP_MULT) / 3200 * groupFactor;
         let dmg = raw * (0.85 + Math.random() * 0.3) * (1 + attacker.hp / Math.max(1, attacker.maxHp));
         // 千层塔与剧情 / 野外一致：计策伤害按正常公式结算，通过限制可用计策等级控制强度。
-        return Math.max(1, Math.round(dmg));
+        return applyYtGuard(defender, Math.max(1, Math.round(dmg)));
       }
       return damageOf(attacker, defender, { crit: false });
     };
@@ -5009,7 +5148,9 @@ export default function KongmingGame({
           } else if (action.type === "skill" && action.skill) {
             const sk = dataRef.current?.skills.get(action.skill);
             if (sk) {
-              const cost = sk.cost;
+              const ytNow = snapRef.current.ytCampaign;
+              // 黄巾起义「符水」天赋：道童出身的战役主角施计 SP 消耗 -15%。
+              const cost = ytHeroSkillCost(ytNow, current.name, sk.cost);
               if (snapRef.current.mp >= cost) {
                 mutate((prev) => ({ ...prev, mp: prev.mp - cost }));
                 const ourSide = !!(sk.heal || sk.resurrect);
@@ -5381,6 +5522,12 @@ export default function KongmingGame({
         }
       }
     }
+    // 黄巾起义「识途」天赋：胜利后全队存活武将回复 5% 兵力（不超过上限）。
+    if (won && snapRef.current.ytCampaign?.active && snapRef.current.ytCampaign.identity === "liumin") {
+      partyFinal = partyFinal.map((m) => (
+        !m.dead && m.hp > 0 ? { ...m, hp: Math.min(m.maxHp, m.hp + Math.ceil(m.maxHp * 0.05)) } : m
+      ));
+    }
     const outcomeTitle = towerFloor > 0
       ? `千层塔 · 第 ${towerFloor} 层`
       : config?.name?.replace(/^\d+-/, "") || "遭遇战";
@@ -5422,10 +5569,34 @@ export default function KongmingGame({
     // Lua 里常用 `if Battle() ~= 0 then`（如 11013 徐州失散），撤退也算非 0。
     const result = escaped ? -2 : won ? 1 : 0;
     if (result === 0) {
-      // 战败：回到当前区域皇宫休整。刘备等关键人物直接复活满血；
+      // 黄巾起义战役战败：全员兵力回满、原地重来，战役进度（旗标/章节/队伍）完整保留。
+      if (snapRef.current.ytCampaign?.active) {
+        const st = snapRef.current;
+        const retryLevel = st.scene?.level ?? 910;
+        const retryTag = retryLevel === 914 ? "tent" : undefined;
+        mutate((prev) => ({
+          ...prev,
+          screen: "field",
+          battle: null,
+          gameoverReason: "",
+          party: prev.party.map((m) => ({ ...m, hp: m.maxHp, dead: false })),
+          toast: null,
+        }));
+        await sleep(200);
+        await loadScene(retryLevel, retryTag, false);
+        prevSceneRef.current = null;
+        returnPosRef.current = null;
+        mutate((prev) => ({
+          ...prev,
+          toast: "兵败！兵力已回复，可重新挑战——战役进度保留",
+        }));
+        await sleep(300);
+        locked.current = false;
+        finishBattle(result);
+        return result;
+      }
+      // 普通主线战败：回到当前区域皇宫休整。刘备等关键人物直接复活满血；
       // 其余阵亡武将保持阵亡状态，需在军帐中使用「招魂」类道具复活。
-      const st = snapRef.current;
-      const inYellowTurban = st.scene?.level === YELLOW_TURBAN_LEVEL;
       mutate((prev) => ({
         ...prev,
         screen: "field",
@@ -5433,24 +5604,8 @@ export default function KongmingGame({
         gameoverReason: "",
         party: prev.party.map((m) => (m.dead ? (DEFEAT_REVIVE_NAMES.has(m.name) ? { ...m, hp: m.maxHp, dead: false } : m) : m)),
       }));
-      if (inYellowTurban) {
-        // 活动战斗战败：退回进入活动前的场景休整（避免退回入口后开场自动事件立刻重复触发），
-        // 活动内已平定的幕次旗标保留，可从活动面板重新进入继续挑战。
-        const back = ytReturnRef.current;
-        const targetLevel = back && back.level !== YELLOW_TURBAN_LEVEL
-          ? back.level
-          : st.previousLevel && st.previousLevel !== YELLOW_TURBAN_LEVEL
-            ? st.previousLevel
-            : 11;
-        const targetScene = dataRef.current?.scenes.find((sc) => sc.level === targetLevel);
-        const at = back && back.level === targetLevel ? { x: back.x, y: back.y, dir: back.dir } : undefined;
-        ytReturnRef.current = null;
-        await loadScene(targetLevel, undefined, false, at);
-        mutate((prev) => ({
-          ...prev,
-          toast: `兵败！退回${targetScene?.name ?? "原场景"}休整——当前活动进度保留`,
-        }));
-      } else {
+      {
+        const st = snapRef.current;
         const palace = palaceForDefeat(dataRef.current, st.scene, st.chapter);
         if (palace) {
           // 必须等宫殿底图与加载动画走完再结束战斗：否则剧情战会带着旧场景继续执行后续脚本，
@@ -5697,6 +5852,20 @@ export default function KongmingGame({
         })),
         reserve: s.reserve.map((m) => ({ name: m.name, star: m.star ?? 1, bag: m.bag, equipment: m.equipment })),
         money: s.money,
+        mp: s.mp,
+        maxMp: s.maxMp,
+        adviser: s.adviser,
+        ytCampaign: s.ytCampaign ? {
+          identity: s.ytCampaign.identity,
+          active: s.ytCampaign.active,
+          chapter: s.ytCampaign.chapter,
+          heroName: s.ytCampaign.heroName,
+          rank: s.ytCampaign.rank,
+          companions: s.ytCampaign.companions,
+          chapterRewards: s.ytCampaign.chapterRewards,
+          clearCount: s.ytCampaign.clearCount,
+          flags: s.ytCampaign.flags,
+        } : null,
         towerSeason: s.towerSeason,
         towerFloor: s.towerFloor,
         towerBest: s.towerBest,
@@ -6024,31 +6193,63 @@ export default function KongmingGame({
             if (ev?.id) addFlag(ev.id);
             return undefined;
           }
-          case "CompleteYellowTurban": {
-            // 黄巾起义全程奖励：每次四幕通关发放（不设首通/每期仅一次限制）；战败不触发。
-            if (lastBattleResult === 0) return false;
-            const cur = snapRef.current;
-            if (cur.flags["90005"]) return true;
-            let party = cur.party;
-            const gains: string[] = [];
-            let leftCount = 0;
-            for (const [itemName, count] of [["金仙丹", 2], ["招魂丹", 3], ["银仙丹", 2]] as const) {
-              const res = giveItemToParty(party, itemName, count);
-              party = res.party;
-              const got = count - res.left;
-              if (got > 0) gains.push(`${itemName}×${got}`);
-              leftCount += res.left;
-            }
+          case "YtIdentity":
+            return snapRef.current.ytCampaign?.identity ?? "";
+          case "YtBanner": {
+            const text = String(args[0] ?? "").trim();
+            if (text) banner(text);
+            return true;
+          }
+          case "YtCompanion": {
+            const who = String(args[0] ?? "").trim();
+            if (!who) return false;
             mutate((prev) => {
-              if (prev.flags["90005"]) return prev;
-              return {
-                ...prev,
-                party,
-                money: prev.money + YELLOW_TURBAN_CLEAR_MONEY,
-                flags: { ...prev.flags, "90005": true },
-              };
+              const yt = prev.ytCampaign;
+              if (!yt || yt.companions.includes(who)) return prev;
+              return { ...prev, ytCampaign: { ...yt, companions: [...yt.companions, who] } };
             });
-            toast(`黄巾起义通关奖励：金 ${YELLOW_TURBAN_CLEAR_MONEY}${gains.length > 0 ? ` · ${gains.join("、")}` : ""}${leftCount > 0 ? `（物品栏已满，${leftCount} 件未发放）` : ""}`);
+            return true;
+          }
+          case "YtChapterDone": {
+            const cid = String(args[0] ?? "");
+            const cur = snapRef.current;
+            const st = cur.ytCampaign;
+            if (!st?.active || lastBattleResult === 0) return false;
+            if (!YT_CHAPTER_MAP[cid]) return false;
+            const res = ytCompleteChapter(st, cid as YtChapterId, true);
+            let nextState = res.state;
+            let rewardNote = "";
+            if (res.reward && res.firstTime && nextState.parked) {
+              const parked = nextState.parked;
+              let mainParty = (parked.party ?? []) as Member[];
+              const gains: string[] = [`金 ${res.reward.money}`];
+              for (const it of res.reward.items ?? []) {
+                const given = giveItemToParty(mainParty, it.name, it.count);
+                mainParty = given.party;
+                const got = it.count - given.left;
+                if (got > 0) gains.push(`${it.name}×${got}`);
+              }
+              nextState = {
+                ...nextState,
+                parked: { ...parked, money: (parked.money ?? 0) + res.reward.money, party: mainParty },
+              };
+              rewardNote = `章节主档奖励已发：${gains.join("、")}`;
+            }
+            // 位阶变化 → 主角攻防/三围更新，战役队伍里的主角按新上限回满。
+            registerYtHero(d, nextState);
+            mutate((prev) => {
+              const heroName = nextState.heroName;
+              const party = prev.party.map((m) => {
+                if (m.name !== heroName) return m;
+                const nm = recalcHp(m);
+                return { ...nm, hp: nm.maxHp, dead: false };
+              });
+              return { ...prev, party, ytCampaign: nextState };
+            });
+            if (res.advanced || res.firstTime) {
+              const rankName = ytRankOf(nextState.rank).name;
+              toast(rewardNote ? `晋升「${rankName}」 · ${rewardNote}` : `晋升「${rankName}」`);
+            }
             return true;
           }
           case "FinishEvents":
@@ -6874,6 +7075,9 @@ const openShop = useCallback(async () => {
 
   const loadSave = useCallback(async (save: SavePayload, slot?: number) => {
     const d = currentData();
+    // 黄巾起义战役主角是运行时注册的随机武将：读档时先把角色/调色板补回数据表，再校验队伍。
+    const rawYtCampaign = normalizeYtCampaign((save as SavePayload).ytCampaign);
+    if (rawYtCampaign) registerYtHero(d, rawYtCampaign);
     // 若正好有切场在途，先等它收尾再读档，避免静默 return 后读档面板毫无反应；
     // 超过 8 秒仍未结束则强制解除切场锁并清掉加载遮罩，保证读档入口永远可用。
     for (let i = 0; i < 160 && sceneSwitchingRef.current; i++) await sleep(50);
@@ -6902,14 +7106,29 @@ const openShop = useCallback(async () => {
     shopResolve.current = null;
     navToken.current += 1;
     suppressInteractUntil.current = 0;
-    ytReturnRef.current = null;
+    ytDraftRef.current = null;
     arrivalGuardRef.current = null;
     sceneSwitchingRef.current = false;
     setBattleStartWipe(false);
     setSceneLoading(null);
     setBattleLoading(null);
     // 旧档 / 云存档可能缺字段或记录了没有地图的场景；读档前先补齐可安全渲染的基础结构，避免整页黑屏或卡住。
-    const scene = d.scenes.find((x) => x.level === save.sceneLevel && x.map)
+    // 旧版限时活动场景 900 已随《黄巾起义·乱世浮沉》移除：旧档若还停在 900，
+    // 优先回主档记录的前一场景（安全落点），避免落到不相干城镇、卡住主线。
+    const legacyYtScene = save.sceneLevel === 900 && !rawYtCampaign;
+    const legacyBackLevel = legacyYtScene && save.previousLevel && save.previousLevel !== 900 ? save.previousLevel : null;
+    // 旧版退出活动曾在读档后丢失内存返回点，把玩家丢到大地图默认起点 (5,71)（长安旁）。
+    // 无新战役快照、却留下 ytSeason 的第二章旧档可据此识别：未完成冀州袁绍对话的送回冀州宫殿，其余送回大地图主线点。
+    const legacyYtStranded = !rawYtCampaign
+      && typeof save.ytSeason === "string" && save.ytSeason.length > 0
+      && save.chapter === 2 && save.sceneLevel === 3
+      && Math.abs(save.x - 5) <= 1.5 && Math.abs(save.y - 71) <= 1.5;
+    const legacyEarlyCh2 = legacyYtStranded && !save.flags?.["12001"];
+    const legacyTargetLevel = legacyYtStranded ? (legacyEarlyCh2 ? 24 : 3) : null;
+    const scene = (legacyEarlyCh2 ? d.scenes.find((x) => x.level === 24 && x.map) : undefined)
+      ?? d.scenes.find((x) => x.level === save.sceneLevel && x.map)
+      ?? (legacyBackLevel != null ? d.scenes.find((x) => x.level === legacyBackLevel && x.map) : undefined)
+      ?? (legacyTargetLevel != null ? d.scenes.find((x) => x.level === legacyTargetLevel && x.map) : undefined)
       ?? d.scenes.find((x) => x.level === 11 && x.map)
       ?? d.scenes.find((x) => x.map)
       ?? d.scenes.find((x) => x.level === save.sceneLevel)
@@ -7006,7 +7225,8 @@ const openShop = useCallback(async () => {
       || (save.x >= sceneMap.x && save.x <= sceneMap.x + sceneMap.w - 1
         && save.y >= sceneMap.y && save.y <= sceneMap.y + sceneMap.h - 1);
     let positionFixed = false;
-    if (!savedInMap || blockedAt(scene, save.x, save.y)) {
+    let legacyYtReturned: boolean = legacyEarlyCh2;
+    if (legacyYtScene || legacyYtStranded || !savedInMap || blockedAt(scene, save.x, save.y, { flags: save.flags, chapter: save.chapter })) {
       const placedSafe = spawnFor(scene);
       save = {
         ...save,
@@ -7023,6 +7243,20 @@ const openShop = useCallback(async () => {
       ),
       save.sceneLevel,
     );
+    // 第二章旧档若已过冀州袁绍对话，就送回大地图上当前可见的主线剧情点。
+    if (legacyYtStranded && !legacyEarlyCh2 && scene.level === 3) {
+      const world = d.scenes.find((sc) => sc.level === 3);
+      const chapter2Goal = world?.events
+        .filter((e) => e.id && e.when === 3 && e.chapter === "第二章"
+          && eventVisible(e, repairedFlags, "第二章")
+          && !blockedAt(world, e.pos[0], e.pos[1], { flags: repairedFlags, chapter: 2 }))
+        .sort((a, b) => (b.battles?.length ?? 0) - (a.battles?.length ?? 0))[0];
+      if (chapter2Goal) {
+        save = { ...save, x: chapter2Goal.pos[0], y: chapter2Goal.pos[1], dir: [0, -1] };
+        positionFixed = true;
+        legacyYtReturned = true;
+      }
+    }
     const zhoucangFix = repairStuckZhoucangSave({ ...save, flags: repairedFlags });
     const flagsChanged = Object.keys(zhoucangFix.save.flags).length !== Object.keys(save.flags).length;
     const saveChanged = flagsChanged || zhoucangFix.repaired || positionFixed;
@@ -7126,8 +7360,14 @@ const openShop = useCallback(async () => {
     const loadTowerFloor = clampTowerFloor(save.towerFloor);
     const loadTowerBest = Math.min(TOWER_MAX_FLOOR, Math.max(0, Math.floor(Number(save.towerBest) || 0)));
     const levelMaxMp = maxMpForLevel(save.level);
-    const loadAdviser = Number.isFinite(Number(save.adviser)) ? Number(save.adviser) : null;
-    const spMax = adviserMaxMpOf(party, loadAdviser, levelMaxMp);
+    const ytActiveHero = rawYtCampaign?.active
+      ? party.find((m) => m.name === rawYtCampaign.heroName) ?? null
+      : null;
+    // 战役主角自动担任军师（兼容旧档未设军师 / 因 B 级智力 < 100 被清空的存档）。
+    const loadAdviser = ytActiveHero
+      ? ytActiveHero.id
+      : Number.isFinite(Number(save.adviser)) ? Number(save.adviser) : null;
+    const spMax = ytActiveHero ? levelMaxMp : adviserMaxMpOf(party, loadAdviser, levelMaxMp);
     setNpcWalk({});
     npcWalkRef.current = {};
     mutate((prev) => ({
@@ -7160,6 +7400,7 @@ const openShop = useCallback(async () => {
       towerSeason: typeof save.towerSeason === "string" ? save.towerSeason : "",
       towerFloor: loadTowerFloor,
       towerBest: Math.min(TOWER_MAX_FLOOR, Math.max(loadTowerBest, loadTowerFloor - 1)),
+      ytCampaign: rawYtCampaign,
       ytSeason: typeof save.ytSeason === "string" ? save.ytSeason : "",
       hanju: normalizeHanjuState(save.hanju),
       hanjuScene: false,
@@ -7192,9 +7433,13 @@ const openShop = useCallback(async () => {
       banner: null,
       shake: false,
       gameoverReason: "",
-      toast: zhoucangFix.repaired ? "已重置周仓战，可回大地图重新触发" : "读档完成",
+      toast: legacyYtReturned
+        ? "已定位回第二章主线剧情点"
+        : zhoucangFix.repaired ? "已重置周仓战，可回大地图重新触发" : "读档完成",
     }));
-    toast(zhoucangFix.repaired ? "已重置周仓战，可回大地图重新触发" : "读档完成");
+    toast(legacyYtReturned
+      ? "已定位回第二章主线剧情点"
+      : zhoucangFix.repaired ? "已重置周仓战，可回大地图重新触发" : "读档完成");
     setSceneLoading(null);
     setBattleStartWipe(false);
     setBattleLoading(null);
@@ -7909,68 +8154,273 @@ const forgeEquipSlot = useCallback((row: number) => {
     void runBattle(lineup, { towerFloor: floor });
   }, [currentData, mutate, runBattle, toast]);
 
-  /** 进入限时活动「黄巾起义」：新一期清空上期事件旗标，记录原场景供离开时返回。 */
-  const startYellowTurban = useCallback(async () => {
+  /** 把冻结的运行态字段还原到 Snap（场景与坐标由随后的 loadScene 落地）。 */
+  const ytRunFields = useCallback((run: YtCampaignSnapshot | YtParkedMain): Partial<Snap> => {
+    const d = currentData();
+    return {
+      party: (run.party ?? []) as Member[],
+      reserve: (run.reserve ?? []) as Member[],
+      archived: (run.archived ?? []) as Member[],
+      money: run.money ?? 0,
+      level: run.level ?? 1,
+      exp: run.exp ?? 0,
+      mp: run.mp ?? 10,
+      maxMp: run.maxMp ?? maxMpForLevel(run.level ?? 1),
+      formation: run.formation ?? d.content.start.defaultFormation ?? "散开阵",
+      adviser: run.adviser ?? null,
+      flags: run.flags ?? {},
+      openedChests: run.openedChests ?? {},
+      shopTier: run.shopTier ?? 1,
+      souls: run.souls ?? {},
+      gachaPity: run.gachaPity ?? 0,
+      checkinDates: run.checkinDates ?? [],
+      soulShards: run.soulShards ?? 0,
+      soulFragments: run.soulFragments ?? {},
+      equipFragments: run.equipFragments ?? {},
+      mallDate: run.mallDate ?? "",
+      mallFreeUsed: run.mallFreeUsed ?? 0,
+      mallPaidCount: run.mallPaidCount ?? 0,
+      mallSeed: run.mallSeed ?? 0,
+      mallBought: run.mallBought ?? [],
+      towerSeason: run.towerSeason ?? "",
+      towerFloor: run.towerFloor ?? 1,
+      towerBest: run.towerBest ?? 0,
+      ytSeason: run.ytSeason ?? "",
+      hanju: (run.hanju as HanjuState | null | undefined) ?? null,
+      hanjuScene: false,
+      storage: (run.storage ?? []) as BagSlot[],
+      defeatedEnemies: run.defeatedEnemies ?? [],
+      activityRechargeGold: run.activityRechargeGold ?? 0,
+      activityConsumeGold: run.activityConsumeGold ?? 0,
+      chapter: run.chapter ?? 1,
+      previousLevel: run.previousLevel ?? 0,
+      speed: run.speed ?? 1,
+      dialogue: null,
+      panel: null,
+      shop: null,
+      coupon: null,
+      room: null,
+      battle: null,
+      boat: null,
+      toast: null,
+    };
+  }, [currentData]);
+
+  /** 开启黄巾起义新周目：冻结主档 → 随机 B 级身份武将 → 初始装备 → 进入身份专属序幕（乡勇直接开在楼桑村）。 */
+  const startYtCampaign = useCallback(async (opts?: { identity?: YtIdentityId; draft?: YtCampaignState }) => {
     const s = snapRef.current;
-    if (s.scene?.level === YELLOW_TURBAN_LEVEL) {
-      mutate((prev) => ({ ...prev, panel: null }));
+    const d = currentData();
+    if (!d || panelTransitionRef.current) return;
+    const existing = s.ytCampaign;
+    const restarting = !!existing?.active;
+    if (!restarting && existing?.snapshot && !opts?.draft) return; // 已有暂离存档：应走继续征途（带 draft 表示明确重开）
+    const season = towerSeasonNow(new Date(), gameActivitiesRef.current.yellowTurban);
+    if (!restarting && season.status !== "active") {
+      toast(`黄巾起义${season.closedText}`);
       return;
     }
-    if (panelTransitionRef.current) return;
-    if (!s.party.some((m) => !m.dead)) { toast("没有可出战的武将"); return; }
-    const season = towerSeasonNow(new Date(), gameActivitiesRef.current.yellowTurban);
-    if (season.status !== "active") { toast(`黄巾起义${season.closedText}`); return; }
     panelTransitionRef.current = true;
-    ytReturnRef.current = s.scene ? { level: s.scene.level, x: s.x, y: s.y, dir: s.dir } : null;
+    // 切档期间锁住探索：主档/战役的 flags 与场景 field 会短暂不同步，避免自动事件按旧场景误触发。
+    locked.current = true;
     try {
-      // 面板先不关闭：等 loadScene 真正切到活动场景时再与地图、坐标一起原子关闭。
-      // 这样即使底图加载慢或排队等上一段切场收尾，也不会停留在「面板没了但仍是大地图」的状态。
-      mutate((prev) => {
-        let flags = prev.flags;
-        // 换期或已通关后再次进入：清空上轮旗标，允许反复挑战（不设首通限制）。
-        const replayCleared = prev.ytSeason === season.id && !!prev.flags["90005"];
-        if (prev.ytSeason !== season.id || replayCleared) {
-          flags = { ...prev.flags };
-          for (const id of YELLOW_TURBAN_FLAGS) delete flags[id];
-        }
-        return { ...prev, flags, ytSeason: season.id, toast: null };
-      });
-      await loadScene(YELLOW_TURBAN_LEVEL, "颍川黄巾寨", false, { x: -1, y: -13, dir: [0, 1] });
-      if (snapRef.current.scene?.level !== YELLOW_TURBAN_LEVEL) {
+      const created = opts?.draft
+        ? {
+            ...opts.draft,
+            season: season.id,
+            active: false,
+            parked: null,
+            snapshot: null,
+            startedAt: Date.now(),
+          }
+        : ytCreateCampaign(season.id, opts?.identity ?? ytRollIdentity(Math.random), Math.random, (n) => d.characters.has(n));
+      const parked = restarting && existing?.parked
+        ? existing.parked
+        : captureRunFields(s, prevSceneRef.current);
+      registerYtHero(d, created);
+      const hero = makeMember(created.heroName, 1, d);
+      if (!hero) { toast("创建武将失败，请重试"); return; }
+      let party: Member[] = [hero];
+      for (const itemName of YT_IDENTITY_MAP[created.identity].items) {
+        party = giveItemToParty(party, itemName, 1).party;
+      }
+      party = autoEquip(party, false).party;
+      // 战役主角 B 级（智力 < 100）无法走原版军师门槛，但面板已给初始计策与「符水」天赋：
+      // 战役内固定由主角本人自动担任军师，SP 上限不按智力折算，保证计策与天赋真正可用。
+      const mp = maxMpForLevel(1);
+      const nextState: YtCampaignState = { ...created, active: true, season: season.id, parked, snapshot: null };
+      const start = YT_IDENTITY_MAP[created.identity];
+      autoEventDone.current.clear();
+      autoEventRunning.current.clear();
+      returnPosRef.current = null;
+      mutate((prev) => ({
+        ...prev,
+        screen: "field",
+        party,
+        reserve: [],
+        archived: [],
+        money: 0,
+        level: 1,
+        exp: 0,
+        mp,
+        maxMp: mp,
+        formation: d.content.start.defaultFormation ?? "散开阵",
+        adviser: hero.id,
+        flags: {},
+        openedChests: {},
+        speed: 1,
+        shopTier: 1,
+        souls: {},
+        gachaPity: 0,
+        checkinDates: [],
+        soulShards: 0,
+        soulFragments: {},
+        equipFragments: {},
+        mallDate: "",
+        mallFreeUsed: 0,
+        mallPaidCount: 0,
+        mallSeed: 0,
+        mallBought: [],
+        towerSeason: "",
+        towerFloor: 1,
+        towerBest: 0,
+        defeatedEnemies: [],
+        activityRechargeGold: 0,
+        activityConsumeGold: 0,
+        hanju: null,
+        hanjuScene: false,
+        storage: [],
+        chapter: 1,
+        ytSeason: season.id,
+        ytCampaign: nextState,
+        dialogue: null,
+        panel: null,
+        shop: null,
+        coupon: null,
+        room: null,
+        battle: null,
+        boat: null,
+        toast: null,
+      }));
+      await loadScene(start.startScene, start.startTag, false, null);
+      if (!snapRef.current.ytCampaign?.active) {
         toast("进入黄巾起义失败，请重试");
+      } else {
+        // 进战役后把与原版剧情有关的"上一场景"引用清掉，避免战役内 PreviousScene 误回主档。
+        prevSceneRef.current = null;
+        toast(`黄巾起义 · 乱世浮沉：${YT_IDENTITY_MAP[created.identity].name}「${created.heroName}」`);
       }
     } catch (error) {
       console.error("进入黄巾起义失败", error);
       toast("进入黄巾起义失败，请重试");
     } finally {
+      locked.current = false;
       panelTransitionRef.current = false;
     }
-  }, [loadScene, mutate, toast]);
+  }, [autoEquip, currentData, giveItemToParty, loadScene, makeMember, mutate, toast]);
 
-  /** 离开活动地图，回到进入前所在场景与坐标。 */
-  const exitYellowTurban = useCallback(async () => {
-    const back = ytReturnRef.current;
-    const cur = snapRef.current;
-    if (panelTransitionRef.current) return;
-    const targetLevel = back && back.level !== YELLOW_TURBAN_LEVEL
-      ? back.level
-      : cur.previousLevel && cur.previousLevel !== YELLOW_TURBAN_LEVEL
-        ? cur.previousLevel
-        : 11;
-    const at = back && back.level === targetLevel ? { x: back.x, y: back.y, dir: back.dir } : undefined;
-    ytReturnRef.current = null;
+  /** 继续未激活的战役存档：再次冻结当前主档，还原战役快照并回到离开时的场景/坐标。 */
+  const continueYtCampaign = useCallback(async () => {
+    const s = snapRef.current;
+    const d = currentData();
+    if (!d || panelTransitionRef.current) return;
+    const existing = s.ytCampaign;
+    if (!existing) return;
+    if (existing.active) {
+      mutate((prev) => ({ ...prev, panel: null }));
+      return;
+    }
+    const snapRun = existing.snapshot;
+    if (!snapRun) {
+      // 存档不完整：退回开新周目。
+      const season = towerSeasonNow(new Date(), gameActivitiesRef.current.yellowTurban);
+      if (season.status !== "active") { toast(`黄巾起义${season.closedText}`); return; }
+      await startYtCampaign();
+      return;
+    }
     panelTransitionRef.current = true;
+    locked.current = true;
     try {
-      // 不先清面板：切场成功时 loadScene 会同时清掉 panel，避免加载期间露出旧场景像卡住。
-      await loadScene(targetLevel, undefined, false, at);
-      if (snapRef.current.scene?.level === YELLOW_TURBAN_LEVEL) toast("离开活动失败，请重试");
+      const parked = captureRunFields(s, prevSceneRef.current);
+      registerYtHero(d, existing);
+      const nextState: YtCampaignState = { ...existing, active: true, parked, snapshot: null };
+      const restored = ytRunFields(snapRun);
+      const ytHeroMember = (restored.party ?? []).find((m) => m.name === existing.heroName) ?? null;
+      autoEventDone.current.clear();
+      autoEventRunning.current.clear();
+      returnPosRef.current = null;
+      mutate((prev) => ({
+        ...prev,
+        ...restored,
+        ...(ytHeroMember ? { adviser: ytHeroMember.id } : {}),
+        scene: (d.scenes.find((sc) => sc.level === snapRun.sceneLevel) ?? prev.scene),
+        x: snapRun.x,
+        y: snapRun.y,
+        dir: snapRun.dir,
+        screen: "field",
+        ytCampaign: nextState,
+      }));
+      await loadScene(snapRun.sceneLevel, undefined, false, { x: snapRun.x, y: snapRun.y, dir: snapRun.dir });
+      prevSceneRef.current = snapRun.previousScene
+        ? { level: snapRun.previousScene.level, name: snapRun.previousScene.name, tag: snapRun.previousScene.tag ?? "" }
+        : null;
+      returnPosRef.current = null;
+      if (!snapRef.current.ytCampaign?.active) toast("继续战役失败，请重试");
+    } catch (error) {
+      console.error("继续黄巾起义失败", error);
+      toast("继续战役失败，请重试");
+    } finally {
+      locked.current = false;
+      panelTransitionRef.current = false;
+    }
+  }, [currentData, loadScene, mutate, startYtCampaign, toast, ytRunFields]);
+
+  /** 离开活动（中途离开可续）：把战役运行态存进 snapshot，还原主档场景与队伍，主档进度分毫不动。 */
+  const exitYtCampaign = useCallback(async () => {
+    const s = snapRef.current;
+    const existing = s.ytCampaign;
+    if (panelTransitionRef.current) return;
+    if (!existing?.active || !existing.parked) {
+      mutate((prev) => ({ ...prev, panel: null }));
+      return;
+    }
+    panelTransitionRef.current = true;
+    locked.current = true;
+    try {
+      const parked = existing.parked;
+      const snapRun = captureRunFields(s, prevSceneRef.current);
+      const nextState: YtCampaignState = { ...existing, active: false, parked: null, snapshot: snapRun };
+      autoEventDone.current.clear();
+      autoEventRunning.current.clear();
+      returnPosRef.current = null;
+      const backLevel = parked.sceneLevel || parked.previousLevel || 11;
+      mutate((prev) => ({
+        ...prev,
+        ...ytRunFields(parked),
+        x: parked.x,
+        y: parked.y,
+        dir: parked.dir,
+        screen: "field",
+        ytCampaign: nextState,
+      }));
+      await loadScene(backLevel, undefined, false, { x: parked.x, y: parked.y, dir: parked.dir });
+      prevSceneRef.current = parked.previousScene
+        ? { level: parked.previousScene.level, name: parked.previousScene.name, tag: parked.previousScene.tag ?? "" }
+        : null;
+      returnPosRef.current = null;
+      toast("已离开黄巾起义，战役进度已保留，可随时继续");
     } catch (error) {
       console.error("离开黄巾起义失败", error);
       toast("离开活动失败，请重试");
     } finally {
+      locked.current = false;
       panelTransitionRef.current = false;
     }
-  }, [loadScene, mutate, toast]);
+  }, [loadScene, mutate, toast, ytRunFields]);
+
+  /** 面板预览草稿同步给主引擎：键盘 J 开局时直接沿用面板展示的随机身份/姓名/三围。 */
+  const ytDraftChange = useCallback((draft: YtCampaignState | null) => {
+    ytDraftRef.current = draft;
+  }, []);
 
   /* ------------------ 限时活动「半熟英雄」：地图场景（v2：实时行军 + 战斗/庆典/内政） ------------------ */
 
@@ -8157,7 +8607,9 @@ const useSkillInfo = useCallback((name: string) => {
     const d = currentData();
     const sk = d.skills.get(name);
     if (!sk) { toast("尚未习得该计策"); return; }
-    toast(`${sk.name}　消耗 ${sk.cost} SP　${sk.text || ""}`);
+    const ytNow = snapRef.current.ytCampaign;
+    const shownCost = ytHeroSkillCost(ytNow, ytNow?.heroName ?? "", sk.cost);
+    toast(`${sk.name}　消耗 ${shownCost} SP　${sk.text || ""}`);
   }, [currentData, toast]);
 
   /** 原版 BattleSelectTargetGroup：全体 / 单体切换（键盘 A/D、鼠标右键或点提示条）。 */
@@ -8241,6 +8693,7 @@ const useSkillInfo = useCallback((name: string) => {
       towerSeason: "",
       towerFloor: 1,
       towerBest: 0,
+      ytCampaign: null,
       ytSeason: "",
       hanju: null,
       hanjuScene: false,
@@ -8930,8 +9383,10 @@ const useSkillInfo = useCallback((name: string) => {
           const skillName = skills[b.cursor];
           const sk = skillName ? dataRef.current?.skills.get(skillName) : undefined;
           if (sk) {
-            if (sk.cost > s.mp) {
-              toast(`SP 不足：${sk.name} 需要 ${sk.cost} SP`);
+            const castName = b.units.find((u) => u.key === b.pending)?.name ?? "";
+            const castCost = ytHeroSkillCost(snapRef.current.ytCampaign, castName, sk.cost);
+            if (castCost > s.mp) {
+              toast(`SP 不足：${sk.name} 需要 ${castCost} SP`);
               return;
             }
             if (sk.resurrect && !b.units.some((u) => u.side === "player" && u.hp <= 0)) {
@@ -9077,8 +9532,10 @@ const useSkillInfo = useCallback((name: string) => {
       if (p.kind === "yellowturban") {
         if (key === "KeyK") { closePanel(); return; }
         if (key === "KeyJ") {
-          if (snapRef.current.scene?.level === YELLOW_TURBAN_LEVEL) closePanel();
-          else void startYellowTurban();
+          const ytNow = snapRef.current.ytCampaign;
+          if (ytNow?.active) { closePanel(); return; }
+          if (ytNow?.snapshot) { void continueYtCampaign(); return; }
+          void startYtCampaign({ draft: ytDraftRef.current ?? undefined });
           return;
         }
         return;
@@ -9412,7 +9869,7 @@ const useSkillInfo = useCallback((name: string) => {
       else if (key === "KeyJ") void interact();
       else if (key === "KeyK") closePanel();
     }
-  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, claimDailyCheckin, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, forgeEquipSlot, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, refreshMallShelf, saveGame, sellShopItem, startNewGame, startTowerFloor, startYellowTurban, swapReserveWithParty, synthesizeMember, synthesizeSoulShard, toast, transferItem, unequipItem, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
+  }, [activateTitle, activity, adviserMemberOf, adviserProblemOf, appointAdviser, banner, beginInventoryItem, benchMember, buyShopItem, buyMallOffer, changeFormation, claimDailyCheckin, closeCouponVendor, closeGachaRolls, closePanel, closeShop, continueBattleOutcome, continueBattleDialog, currentData, deployMember, depositToStorage, equipItem, exchangeTcrAtVendor, finishDialogue, forgeEquipSlot, goldPerTcr, leaveGameOver, loadSave, loadScene, memberSkillsAtLevel, move, mutate, openPanel, proceedPrologue, pullGacha, refreshMallShelf, saveGame, sellShopItem, startNewGame, startTowerFloor, startYtCampaign, continueYtCampaign, swapReserveWithParty, synthesizeMember, synthesizeSoulShard, toast, transferItem, unequipItem, upgradeMemberStar, useInventoryItem, useSkillInfo, interact, withdrawFromStorage]);
 
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
@@ -9791,7 +10248,7 @@ const useSkillInfo = useCallback((name: string) => {
     checkin: "每日签到",
     summon: "常驻召唤",
     tower: "千层塔 · 限时试炼",
-    yellowturban: "黄巾起义 · 限时活动",
+    yellowturban: "黄巾起义 · 乱世浮沉",
     story: "剧情",
     save: "保存进度",
     load: "读取进度",
@@ -9802,6 +10259,17 @@ const useSkillInfo = useCallback((name: string) => {
   const checkedInToday = s.checkinDates.includes(todayKey);
   const towerSeason = towerSeasonNow(new Date(), gameActivities.tower);
   const ytSeason = towerSeasonNow(new Date(), gameActivities.yellowTurban);
+  const ytCampaignNow = s.ytCampaign ?? null;
+  const ytCampaignActive = !!ytCampaignNow?.active;
+  const ytCampaignCanContinue = !!ytCampaignNow && !ytCampaignNow.active && !!ytCampaignNow.snapshot;
+  const ytBtnTitle = ytCampaignActive
+    ? `黄巾起义 · 乱世浮沉 · 战役中：${ytProgressLabel(ytCampaignNow!)}`
+    : ytCampaignCanContinue
+      ? `黄巾起义 · 乱世浮沉 · 可继续：${ytProgressLabel(ytCampaignNow!)}`
+      : ytSeason.status === "active"
+        ? "黄巾起义 · 乱世浮沉 · 四身份随机入世"
+        : `黄巾起义${ytSeason.closedText}`;
+  const ytWindowText = `${gameActivities.yellowTurban.startAt} 至 ${gameActivities.yellowTurban.endAt}`;
   const hanjuSeason = towerSeasonNow(new Date(), gameActivities.hanju);
   const towerFloor = towerFloorInSeason(s, towerSeason.id);
   const towerBestFloor = towerBestInSeason(s, towerSeason.id);
@@ -10288,8 +10756,8 @@ const useSkillInfo = useCallback((name: string) => {
                         <button type="button" className={styles.fieldTowerBtn} title={`千层塔限时试炼 · ${towerSeason.status === "active" ? `第 ${towerFloor} 层` : towerSeason.closedText}`} onClick={() => openPanel("tower")}>
                           <Flame size="1.8em" /><span>{towerSeason.status === "active" ? `千层塔 ${towerFloor}` : "千层塔"}</span>
                         </button>
-                        <button type="button" className={styles.fieldYtBtn} title={`黄巾起义限时活动 · ${ytSeason.status === "active" ? `已推进 ${s.ytSeason === ytSeason.id ? YELLOW_TURBAN_STAGES.filter((st) => s.flags[st.id]).length : 0}/4` : ytSeason.closedText}`} onClick={() => openPanel("yellowturban")}>
-                          <Swords size="1.8em" /><span>黄巾起义</span>
+                        <button type="button" className={styles.fieldYtBtn} title={ytBtnTitle} onClick={() => openPanel("yellowturban")}>
+                          <Swords size="1.8em" /><span>{ytCampaignActive ? "黄巾·征战中" : ytCampaignCanContinue ? "黄巾·可继续" : "黄巾起义"}</span>
                         </button>
                         <button
                           type="button"
@@ -10679,7 +11147,8 @@ const useSkillInfo = useCallback((name: string) => {
                             data-km-cursor={battle.cursor === i ? "1" : undefined}
                             className={`${styles.battleSkillCell} ${battle.cursor === i ? styles.rowOn : ""}`}
                             onClick={() => {
-                              const cost = data.skills.get(name)?.cost ?? 0;
+                              const castName = battle.units.find((u) => u.key === battle.pending)?.name ?? "";
+                              const cost = ytHeroSkillCost(s.ytCampaign, castName, data.skills.get(name)?.cost ?? 0);
                               if (cost > s.mp) {
                                 toast(`SP 不足：${name} 需要 ${cost} SP`);
                                 return;
@@ -10689,13 +11158,13 @@ const useSkillInfo = useCallback((name: string) => {
                             }}
                           >
                             <span>{battle.cursor === i ? "◆ " : ""}{name}</span>
-                            <em>{sk?.cost ?? 0}</em>
+                            <em>{ytHeroSkillCost(s.ytCampaign, battle.units.find((u) => u.key === battle.pending)?.name ?? "", sk?.cost ?? 0)}</em>
                           </div>
                         );
                       })}
                     </div>
                     <div className={styles.battleSkillFoot}>
-                      <span>消耗 {data.skills.get(battleSkills[battle.cursor])?.cost ?? 0}</span>
+                      <span>消耗 {ytHeroSkillCost(s.ytCampaign, battle.units.find((u) => u.key === battle.pending)?.name ?? "", data.skills.get(battleSkills[battle.cursor])?.cost ?? 0)}</span>
                       <small>W/S 选择　J 使用　K 返回</small>
                     </div>
                   </div>
@@ -11050,93 +11519,27 @@ const useSkillInfo = useCallback((name: string) => {
                 );
               })()}
 
-              {panel.kind === "yellowturban" && (() => {
-                const season = towerSeasonNow(new Date(), gameActivities.yellowTurban);
-                const active = season.status === "active";
-                const inSeason = s.ytSeason === season.id;
-                const cleared = active && inSeason && !!s.flags["90005"];
-                const doneCount = active && inSeason ? YELLOW_TURBAN_STAGES.filter((st) => s.flags[st.id]).length : 0;
-                const inYt = s.scene?.level === YELLOW_TURBAN_LEVEL;
-                return (
-                  <div className={`${styles.panelBody} ${styles.towerBody} ${styles.ytBody}`} data-km-scroll="1">
-                    <div className={styles.towerHero}>
-                      <div className={styles.towerHeroIcon}><Swords size="1.9em" /></div>
-                      <div>
-                        <span className={styles.checkinKicker}>限时活动 · 第 {season.id.replace(/-/g, "")} 期 · {season.label}</span>
-                        <h3>黄巾起义 <em>{!active ? season.closedText : cleared ? "已通关" : `已破 ${doneCount}/4 幕`}</em></h3>
-                        <p>
-                          {active
-                            ? <>中平元年，张角号令黄巾三十六方起事，颍川黄巾寨聚集贼众。本期剩余 <b>{season.days} 天 {season.hours} 小时</b>，活动结束后进度与奖励自动重置。</>
-                            : <>黄巾起义{season.closedText}，活动开启时间内才可进入（北京时间 {gameActivities.yellowTurban.startAt} 至 {gameActivities.yellowTurban.endAt}）。</>}
-                        </p>
-                      </div>
-                      <div className={styles.towerFloorMark}>
-                        <small>活动进度</small>
-                        <strong>{doneCount}/4</strong>
-                        <span>{cleared ? "本期已通关" : active ? "限时进行中" : season.closedText}</span>
-                      </div>
-                    </div>
-                    <div className={styles.towerSection}>
-                      <h4>活动剧情 <small>颍川黄巾寨 · 四段战斗推进 · 不限当前章节</small></h4>
-                      <div className={styles.ytStages}>
-                        {YELLOW_TURBAN_STAGES.map((st, idx) => {
-                          const done = active && inSeason && !!s.flags[st.id];
-                          const isCurrent = active && !cleared && !done && idx === doneCount;
-                          const stateText = !active ? season.closedText : done ? "已平定" : isCurrent ? "当前目标" : "未解锁";
-                          return (
-                            <div key={st.id} className={`${styles.ytStage} ${done ? styles.ytStageDone : ""} ${isCurrent ? styles.ytStageCurrent : ""}`}>
-                              <div className={styles.ytStageHead}>
-                                <b>{st.title}</b>
-                                <em>{stateText}</em>
-                              </div>
-                              <p>{st.desc}</p>
-                              <div className={styles.ytStageFaces}>
-                                {st.enemies.map((name, i) => {
-                                  const c = data.characters.get(name);
-                                  const face = faceForProfile(c?.profile || name);
-                                  return face
-                                    ? <img key={`${name}-${i}`} src={face} alt={name} title={name} />
-                                    : <span key={`${name}-${i}`} title={name}>{name[0]}</span>;
-                                })}
-                              </div>
-                              <small>通关奖励：{st.reward}</small>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                    <div className={styles.towerSection}>
-                      <h4>全程通关奖励 <small>四幕全部平定后自动发放，不设首通限制（每次通关均可领取）</small></h4>
-                      <div className={styles.towerRewards}>
-                        <span><Coins size="1em" /> 金 <b>+{YELLOW_TURBAN_CLEAR_MONEY}</b></span>
-                        <span><Shield size="1em" /> 金仙丹 <b>×2</b></span>
-                        <span><Sparkles size="1em" /> 招魂丹 <b>×3</b></span>
-                        <span><Gem size="1em" /> 银仙丹 <b>×2</b></span>
-                      </div>
-                      <p className={styles.checkinNote}>四幕战斗各自结算金与经验（胜利货币与经验已下调）；战败会退回进入活动前的场景休整，已平定的幕次保留，可从活动面板重新进入继续挑战。再次进入已通关活动将重置四幕，可反复挑战领奖。</p>
-                    </div>
-                    <div className={styles.summonFoot}>
-                      {inYt ? (
-                        <>
-                          <button type="button" className={`${styles.towerStartBtn} ${styles.ytStartBtn}`} onClick={() => closePanel()}>
-                            <Swords size="1.05em" /> 返回战场
-                          </button>
-                          <button type="button" className={styles.ytLeaveBtn} onClick={() => void exitYellowTurban()}>
-                            离开活动地图
-                          </button>
-                        </>
-                      ) : (
-                        <button type="button" className={`${styles.towerStartBtn} ${styles.ytStartBtn}`} onClick={() => void startYellowTurban()} disabled={!active}>
-                          <Swords size="1.05em" /> {!active ? `黄巾起义${season.closedText}` : cleared ? "再次进入颍川黄巾寨（重置四幕）" : doneCount > 0 ? "继续黄巾起义" : "进入黄巾起义"} <b>J</b>
-                        </button>
-                      )}
-                      <span className={styles.towerHint}>
-                        {!active && !inYt ? `活动开启时间：${gameActivities.yellowTurban.startAt} 至 ${gameActivities.yellowTurban.endAt}` : inYt ? "靠近场景中的黄巾武将即可触发下一幕战斗" : cleared ? "不设首通限制：再次进入将重置四幕，可重新挑战并领取奖励" : "进入后从第一幕开始推进，四幕全部平定即可领取通关奖励"}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })()}
+              {panel.kind === "yellowturban" && (
+                <YtCampaignPanel
+                  data={data}
+                  campaign={ytCampaignNow}
+                  seasonId={ytSeason.id}
+                  seasonActive={ytSeason.status === "active"}
+                  seasonClosedText={ytSeason.closedText}
+                  windowText={ytWindowText}
+                  onStartNew={(draft) => {
+                    ytDraftRef.current = null;
+                    void startYtCampaign({ draft });
+                  }}
+                  onContinue={() => void continueYtCampaign()}
+                  onExit={() => void exitYtCampaign()}
+                  onRestart={(draft) => {
+                    ytDraftRef.current = null;
+                    void startYtCampaign({ draft });
+                  }}
+                  onDraftChange={ytDraftChange}
+                />
+              )}
 
               {panel.kind === "checkin" && (() => {
                 const now = new Date();

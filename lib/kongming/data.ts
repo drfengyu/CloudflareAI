@@ -208,6 +208,8 @@ export interface EnemyStat {
   skills: (string | null)[];
   /** 原版 `BattleCharacterData.attackTargets`：Character 优先攻击目标（神秘将军 → 颜良 / 文丑）。 */
   attackTargets?: { id: number; name: string }[];
+  /** 黄巾战役等低起点剧情线可指定本场敌军星级（缺省仍按原版规则固定最高星）。 */
+  star?: number;
 }
 
 export interface EnemySkillData {
@@ -327,18 +329,38 @@ async function fetchJsonAsset<T>(url: string, optional = false): Promise<T> {
   throw lastError instanceof Error ? lastError : new Error(`资源加载失败：${url}`);
 }
 
+interface YtContentPatch {
+  characters?: CharacterData[];
+  equipment?: EquipmentData[];
+  items?: ItemData[];
+  battles?: Content["battles"];
+  enemyStats?: Record<string, unknown>;
+  palettes?: Record<string, ModelPalette>;
+}
+
 export function loadGameData(): Promise<GameData> {
   if (cached) return cached;
   cached = (async () => {
-    const [content, sceneList, lua, palettesRaw, battleEventsRaw] = await Promise.all([
+    const [content, sceneListRaw, luaRaw, palettesRaw, battleEventsRaw, ytScenesRaw, ytLuaRaw, ytPatchRaw, ytBattleEventsRaw] = await Promise.all([
       fetchJsonAsset<Content>("/game-assets/kongming/content.json"),
       fetchJsonAsset<Scene[]>("/game-assets/kongming/scenes.json"),
       fetchJsonAsset<Record<string, string>>("/game-assets/kongming/lua.json"),
       fetchJsonAsset<Record<string, ModelPalette>>("/game-assets/kongming/palettes.json"),
       fetchJsonAsset<Record<string, BattleExtra>>("/game-assets/kongming/battle-events.json", true),
+      // 黄巾起义 · 乱世浮沉（真剧情线活动数据，独立目录，不改原版 JSON）
+      fetchJsonAsset<Scene[]>("/game-assets/kongming/yt/scenes.json"),
+      fetchJsonAsset<Record<string, string>>("/game-assets/kongming/yt/lua.json"),
+      fetchJsonAsset<YtContentPatch>("/game-assets/kongming/yt/content-patch.json"),
+      fetchJsonAsset<Record<string, BattleExtra>>("/game-assets/kongming/yt/battle-events.json", true),
     ]);
-    const scenes = patchSceneLinks(installCouponRoom(patchMissingStoryEvents(sceneList)));
+    // 旧「黄巾起义」限时活动（level 900 四幕连战）已下线：场景/脚本/战斗一并移除。
+    const sceneList = sceneListRaw.filter((s) => s.level !== 900);
+    const lua: Record<string, string> = {};
+    for (const [k, v] of Object.entries(luaRaw)) if (!/^9000[1-5]\.lua$/.test(k)) lua[k] = v;
+    for (const [k, v] of Object.entries(ytLuaRaw)) lua[k] = v;
+    const scenes = patchSceneLinks(installCouponRoom(patchMissingStoryEvents([...sceneList, ...ytScenesRaw])));
     const palettes = new Map(Object.entries(palettesRaw));
+    for (const [k, v] of Object.entries(ytPatchRaw.palettes ?? {})) palettes.set(k, v);
     const characters = new Map<string, CharacterData>();
     for (const s of scenes) {
       if (s.map?.src?.startsWith("/kongming/")) {
@@ -351,16 +373,38 @@ export function loadGameData(): Promise<GameData> {
     for (const c of content.characters) if (c.name && !characters.has(c.name)) characters.set(c.name, c);
     // Later entries from sharedassets0 win (they contain the playable leader data).
     for (const c of content.characters) if (c.name) characters.set(c.name, c);
+    // 黄巾起义活动补丁：角色 / 装备 / 物品 / 战斗 / 敌军配置。
+    for (const c of ytPatchRaw.characters ?? []) {
+      content.characters.push(c);
+      if (c.name && !characters.has(c.name)) characters.set(c.name, c);
+    }
     const equipment = new Map(content.equipment.map((e) => [e.name, e]));
     // 新增部位装备（护腕 / 战靴 / 佩饰）及其暴击、闪避加成。
     // 仅注册进装备表供背包 / 装备 / 打造使用；武器店与商城均不售卖这三个部位。
     content.equipment.push(...EXTRA_EQUIPMENT);
     for (const e of EXTRA_EQUIPMENT) equipment.set(e.name, e);
+    for (const e of ytPatchRaw.equipment ?? []) {
+      content.equipment.push(e);
+      equipment.set(e.name, e);
+    }
     const items = new Map(content.items.map((i) => [i.name, i]));
+    for (const it of ytPatchRaw.items ?? []) {
+      content.items.push(it);
+      items.set(it.name, it);
+    }
     const skills = new Map(content.skills.map((s) => [s.name, s]));
     const formations = new Map(content.formations.map((f) => [f.name, f]));
+    for (const key of Object.keys(content.enemyStats ?? {})) {
+      if (/^900[1-4]-/.test(key)) delete (content.enemyStats as Record<string, unknown>)[key];
+    }
+    content.battles = content.battles.filter((b) => !/^900[1-4]-/.test(b.name));
+    for (const b of ytPatchRaw.battles ?? []) content.battles.push(b);
+    for (const [k, v] of Object.entries(ytPatchRaw.enemyStats ?? {})) {
+      (content.enemyStats as Record<string, unknown>)[k] = v;
+    }
     const battles = new Map(content.battles.map((b) => [b.name, b]));
     const battleEvents = new Map<string, BattleExtra>(Object.entries(battleEventsRaw ?? {}));
+    for (const [k, v] of Object.entries(ytBattleEventsRaw ?? {})) battleEvents.set(k, v);
     const hpLevels = new Map(content.hpLevels.map((h) => [h.name, h]));
     const enemySkills = new Map((content.enemySkills ?? []).map((e) => [e.name, e]));
     const scenesByName = new Map<string, Scene[]>();

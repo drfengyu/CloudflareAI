@@ -1,0 +1,225 @@
+{
+ "黄巾序-流民逃营": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "站住！半夜三更，想溜？"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "……我本来不想惹事。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾序-道童辞坛": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "拿下这个叛徒！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "我只是想把符水送出去……"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾序-游侠脱身": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "站住！再跑就放箭了！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "那你们可得追得上。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾序-村口游骑": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "识相的把粮食交出来！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "楼桑村没你们抢的粮。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾1-官道斥候": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "这小子多管闲事，一起砍了！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "两个斥候，也敢在官道上拦人？"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾1-前哨哨战": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "什么人？敢闯前哨！"
+       },
+       {
+        "index": 2,
+        "name": "",
+        "our": true,
+        "text": "俺张飞来踹营了！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾1-程远志邓茂": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "哪来的乡勇，也敢闯爷爷的营寨！"
+       },
+       {
+        "index": -2,
+        "name": "",
+        "our": false,
+        "text": "程将军，外头好像只有两三个人……"
+       },
+       {
+        "index": 2,
+        "name": "",
+        "our": true,
+        "text": "两三个人？足够砍你两个脑袋！"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ }
+}
