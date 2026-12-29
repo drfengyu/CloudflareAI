@@ -35,12 +35,15 @@
   align-items: baseline;
   gap: 0.45em;
   margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  flex: 0 1 auto;
   font-size: clamp(13px, 1.5cqw, 19px);
   letter-spacing: 0.06em;
   color: #ffe6ad;
   white-space: nowrap;
 }
-.topTitle small { font-size: 0.68em; color: #8eead6; letter-spacing: 0.02em; font-weight: 400; }
+.topTitle small { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 0.68em; color: #8eead6; letter-spacing: 0.02em; font-weight: 400; }
 .topStats { display: flex; align-items: center; gap: 0.5em; margin-left: 0.3em; font-size: clamp(10.5px, 1.05cqw, 13.5px); white-space: nowrap; }
 .topStats > span {
   display: inline-flex; align-items: center; gap: 0.25em;

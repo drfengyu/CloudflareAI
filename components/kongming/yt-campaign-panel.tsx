@@ -15,6 +15,13 @@ import {
   type YtCampaignState,
   type YtIdentityId,
 } from "@/lib/kongming/yt-campaign";
+import {
+  SEASON_TIERS,
+  seasonRecordText,
+  seasonRewardItemsText,
+  ytSeasonTier,
+  type SeasonSettlementRecord,
+} from "@/lib/kongming/activity-season";
 import game from "./kongming-game.module.css";
 import styles from "./yt-campaign-panel.module.css";
 
@@ -25,6 +32,8 @@ export interface YtCampaignPanelProps {
   seasonActive: boolean;
   seasonClosedText: string;
   windowText: string;
+  /** 上一期黄巾赛季结算记录（统一赛季：到期发档位奖励并清档）。 */
+  seasonSettled?: SeasonSettlementRecord | null;
   onStartNew: (draft: YtCampaignState) => void;
   onContinue: () => void;
   onExit: () => void;
@@ -121,10 +130,37 @@ function HeroCard({ data, campaign, compact = false }: { data: GameData; campaig
         <div className={styles.heroSide}>
           <small>当前篇章</small>
           <b>{ytProgressLabel(campaign)}</b>
-          <span>剧情进度常驻 · 已开放章节 {ytOpenChaptersDone(campaign)}/2</span>
+          <span>赛季内有效 · 已开放章节 {ytOpenChaptersDone(campaign)}/2</span>
           <span>立绘模型：{portraitDef?.model ?? campaign.heroModel}</span>
         </div>
       )}
+    </div>
+  );
+}
+
+function YtSeasonRewardNotes({ current, settled }: { current?: YtCampaignState | null; settled?: SeasonSettlementRecord | null }) {
+  const tiers = SEASON_TIERS.yellowTurban;
+  return (
+    <div>
+      <div className={styles.sectionTitle}>
+        <h4>赛季结算奖励 <small>本期结束按已完成章节自动发到主存档，随后清空战役进度；新赛季从序幕重开</small></h4>
+      </div>
+      <ul className={styles.notes}>
+        {tiers.map((t) => (
+          <li key={`yt-tier-${t.tier}`}>
+            {t.rangeLabel} · <b>{t.label}</b>：{seasonRewardItemsText(t.money, t.items)}
+          </li>
+        ))}
+        {current && (
+          <li>
+            当前进度预计档位：<b>{(() => {
+              const tier = ytSeasonTier(current.chapterRewards, current.chapter, current.clearCount);
+              return tier ? `${tier.label}（${seasonRewardItemsText(tier.money, tier.items)}）` : "未完成序幕（未达档位）";
+            })()}</b>
+          </li>
+        )}
+        {settled && <li>上期结算：<b>{seasonRecordText(settled)}</b></li>}
+      </ul>
     </div>
   );
 }
@@ -136,6 +172,7 @@ export function YtCampaignPanel({
   seasonActive,
   seasonClosedText,
   windowText,
+  seasonSettled,
   onStartNew,
   onContinue,
   onExit,
@@ -191,7 +228,7 @@ export function YtCampaignPanel({
         <div className={game.towerHero}>
           <div className={game.towerHeroIcon}>义</div>
           <div>
-            <span className={styles.kicker}>常驻真剧情线 · 第一部《黄巾起义 · 乱世浮沉》</span>
+            <span className={styles.kicker}>限时赛季真剧情线 · 第一部《黄巾起义 · 乱世浮沉》</span>
             <h3>黄巾起义 <em>乱世浮沉</em></h3>
             <p>
               中平元年，天下大乱。你只是乱世里一个无名小卒——开局随机一个 <b>B 级</b> 身份武将，
@@ -221,9 +258,10 @@ export function YtCampaignPanel({
             <ul className={styles.notes}>
               <li>四身份各自拥有<b>专属序幕图与脱身战</b>，汇入涿郡楼桑村主线。</li>
               <li>战役独立存档，<b>不动你主档的队伍与进度</b>；主档章节奖励只在首次通关时发回主档。</li>
-              <li><b>不设首通限制、常驻不清档</b>：中途离开可继续，战败兵力回满原地重来。</li>
-              <li>长线五部十八回：{arcLine}。</li>
+              <li><b>赛季内不设首通限制、可随时续玩</b>：中途离开保留进度，战败兵力回满原地重来；<b>赛季结束按已完成章节发放档位奖励并清空战役进度，新赛季从序幕重开</b>。</li>
+              <li>长线五部十八回：{arcLine}；跨赛季进度不继承，上期奖励直接发到主存档。</li>
             </ul>
+            <YtSeasonRewardNotes settled={seasonSettled} />
           </div>
         </div>
 
@@ -253,7 +291,7 @@ export function YtCampaignPanel({
               </button>
             </div>
             <span className={game.towerHint}>
-              {seasonActive ? `活动开启中 · ${windowText}（后台开关只控制入口，已有进度常驻保留）` : `黄巾起义${seasonClosedText} · 开启时间：${windowText}`}
+              {seasonActive ? `活动开启中 · ${windowText}（统一赛季：结束按章节结算发奖并清档，新赛季重开）` : `黄巾起义${seasonClosedText} · 开启时间：${windowText}（本期结束后自动结算发奖并清档）`}
             </span>
           </div>
         )}
@@ -267,7 +305,7 @@ export function YtCampaignPanel({
       <div className={game.towerHero}>
         <div className={game.towerHeroIcon}>义</div>
         <div>
-          <span className={styles.kicker}>常驻真剧情线 · 第一部《黄巾起义 · 乱世浮沉》</span>
+          <span className={styles.kicker}>限时赛季真剧情线 · 第一部《黄巾起义 · 乱世浮沉》</span>
           <h3>黄巾起义 <em>{inCampaign ? "战役进行中" : "暂离可续"}</em></h3>
           <p>
             {inCampaign
@@ -293,7 +331,9 @@ export function YtCampaignPanel({
         <span>重开周目次数：<b>{activeCampaign.clearCount}</b></span>
       </div>
 
-      <div className={styles.sectionTitle}><h4>长线周期 <small>常驻连载 · 按部—章持续扩展</small></h4></div>
+      <YtSeasonRewardNotes current={activeCampaign} settled={seasonSettled} />
+
+      <div className={styles.sectionTitle}><h4>长线周期 <small>五部十八回 · 按部—章持续扩展</small></h4></div>
       <ol className={styles.arcList}>
         {YT_ARCS.map((arc) => (
           <li key={arc.id} className={arc.unlocked ? styles.arcOn : ""}>
@@ -340,8 +380,8 @@ export function YtCampaignPanel({
       )}
       <span className={game.towerHint}>
         {inCampaign
-          ? "返回主档会还原进入活动前的场景与队伍；战役进度自动保存，下次点「继续」接着打。"
-          : `继续征途会还原离开时的场景与坐标；活动窗口：${windowText}${!seasonActive ? `（${seasonClosedText}，已有进度仍可继续）` : ""}`}
+          ? "返回主档会还原进入活动前的场景与队伍；赛季内战役进度自动保存，下次点「继续」接着打；赛季结束后按章节结算发奖并清空战役进度。"
+          : `继续征途会还原离开时的场景与坐标；活动窗口：${windowText}${!seasonActive ? `（${seasonClosedText}，本期结束后自动结算发奖并清档）` : "（赛季结束自动结算发奖并清档）"}`}
       </span>
     </div>
   );

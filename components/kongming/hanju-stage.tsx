@@ -33,6 +33,8 @@ export interface HanjuStageProps {
   initial: HJ.HanjuState;
   data: GameData;
   seasonLabel?: string;
+  /** 统一赛季结算说明（顶部展示：按占据城池数发档位奖励，赛季结束清档重开）。 */
+  seasonNote?: string;
   /** 节流持久化（写回存档）。 */
   onPersist: (st: HJ.HanjuState) => void;
   /** 达成「九城一统」时由父组件发放通关奖励（金 350 + 物品；不设首通限制）。 */
@@ -145,7 +147,7 @@ function fmtClock(ms: number): string {
 /* -------------------------------------------------------------------------- */
 
 export function HanjuStage(props: HanjuStageProps) {
-  const { initial, data, seasonLabel } = props;
+  const { initial, data, seasonLabel, seasonNote } = props;
   const onPersistRef = useRef(props.onPersist);
   const onWinRef = useRef(props.onWin);
   const onRestartRef = useRef(props.onRestart);
@@ -607,7 +609,8 @@ export function HanjuStage(props: HanjuStageProps) {
       <div className={s.topbar} data-hanju-topbar>
         <h3 className={s.topTitle}>
           半熟英雄
-          <small>{seasonLabel ? `限时活动 · ${seasonLabel}` : "限时活动"} · 武将 Lv1–12</small>
+          <small>{seasonLabel ? `限时赛季 · ${seasonLabel}` : "限时赛季"} · 武将 Lv1–12</small>
+          {seasonNote && <small style={{ marginLeft: 10, opacity: 0.85, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{seasonNote}</small>}
         </h3>
         <div className={s.topStats}>
           <span className={`${s.coinChip}${st.coins < 0 ? ` ${s.neg}` : ""}`}>

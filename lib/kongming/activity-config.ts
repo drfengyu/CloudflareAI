@@ -40,9 +40,9 @@ export interface KongmingGameActivitySchedule {
 export type KongmingGameActivities = Record<KongmingGameActivityId, KongmingGameActivitySchedule>;
 
 export const KONGMING_GAME_ACTIVITY_META: { key: KongmingGameActivityId; label: string; hint: string }[] = [
-  { key: "tower", label: "千层塔", hint: "限时试炼；开启时间内可挑战，期号按开始日期划分，换期自动重置层数。" },
-  { key: "yellowTurban", label: "黄巾起义", hint: "颍川黄巾寨四幕剧情战；开启时间内可进入，换期重置进度与奖励。" },
-  { key: "hanju", label: "半熟英雄", hint: "荆州九城舆图对局；开启时间内可开局或续玩，中途离开保留对局。" },
+  { key: "tower", label: "千层塔", hint: "限时试炼；开启时间内可挑战。统一赛季：每期结束按最高通关层数发档位奖励，清空本期层数，新一期从第 1 层重开。" },
+  { key: "yellowTurban", label: "黄巾起义", hint: "限时真剧情线；开启时间内可进入。统一赛季：每期结束按已完成章节发档位奖励，清空本期战役进度，新一期从序幕重开。" },
+  { key: "hanju", label: "半熟英雄", hint: "荆州九城舆图对局；开启时间内可开局或续玩。统一赛季：每期结束按占据城池数发档位奖励，清空本期对局，新一期重新点将开局。" },
 ];
 
 export const DEFAULT_KONGMING_GAME_ACTIVITIES: KongmingGameActivities = {

@@ -52,6 +52,21 @@ import {
   type KongmingGoldTcrOffer,
 } from "@/lib/kongming/activity-config";
 import {
+  SEASON_TIERS,
+  hanjuSeasonProgressLabel,
+  hanjuSeasonTier,
+  makeSeasonRecord,
+  normalizeSeasonSettled,
+  seasonRecordText,
+  seasonRewardItemsText,
+  seasonSettlementToast,
+  towerSeasonTier,
+  ytSeasonProgressLabel,
+  ytSeasonTier,
+  type SeasonSettlementRecord,
+  type SeasonSettledMap,
+} from "@/lib/kongming/activity-season";
+import {
   buyKongmingMallOfferAction,
   exchangeKongmingGoldForTcrAction,
   redeemKongmingGoldAction,
@@ -482,6 +497,7 @@ function captureRunFields(
     defeatedEnemies: s.defeatedEnemies,
     activityRechargeGold: s.activityRechargeGold,
     activityConsumeGold: s.activityConsumeGold,
+    seasonSettled: s.seasonSettled ?? {},
   };
 }
 const TOWER_STORY_SOULS = ["刘备", "关羽", "张飞", "赵云", "诸葛亮", "庞统", "黄忠", "马超", "魏延", "姜维", "徐庶", "法正"];
@@ -1499,14 +1515,16 @@ interface SavePayload {
   towerSeason?: string;
   towerFloor?: number;
   towerBest?: number;
-  /** 黄巾起义 · 乱世浮沉：战役态（常驻，不随赛季重置；含主档借壳冻结）。 */
+  /** 黄巾起义 · 乱世浮沉：战役态（统一赛季：到期结算按章节发档位奖励并清空，新赛季重开）。 */
   ytCampaign?: YtCampaignState | null;
-  /** 最近进入活动时的期号（仅记录用，不再驱动重置）。 */
+  /** 最近进入活动时的期号（统一赛季结算时用于识别旧期并防重复结算）。 */
   ytSeason?: string;
   /** 进入黄巾起义前的主线返回点（读档 / 刷新后仍能原样返回）。 */
   ytReturn?: YtReturnPoint | null;
-  /** 限时活动「半熟英雄」当前对局（含期号，跨期自动失效可重开）。 */
+  /** 限时活动「半熟英雄」当前对局（含期号，统一赛季到期结算后清空）。 */
   hanju?: HanjuState | null;
+  /** 三个限时活动的上期赛季结算记录（按活动 id 记），同时作为“该期已结算”的防重复标记。 */
+  seasonSettled?: SeasonSettledMap;
   /** 券房寄存处的物品。 */
   storage?: BagSlot[];
   money: number;
@@ -1564,6 +1582,8 @@ interface Snap {
   ytCampaign: YtCampaignState | null;
   ytSeason: string;
   hanju: HanjuState | null;
+  /** 限时活动统一赛季：最近一次被结算的期号与档位奖励记录（防重复发奖 + 面板展示）。 */
+  seasonSettled: SeasonSettledMap;
   /** 半熟英雄地图场景是否打开（不写存档；打开时屏蔽大地图键盘/操作）。 */
   hanjuScene: boolean;
   storage: BagSlot[];
@@ -1785,6 +1805,7 @@ function makeSavePayload(
     ytSeason: s.ytSeason,
     ...(ytReturn ? { ytReturn } : {}),
     hanju: s.hanju,
+    seasonSettled: s.seasonSettled ?? {},
     storage: s.storage,
     money: s.money,
     activityRechargeGold: s.activityRechargeGold ?? 0,
@@ -1798,6 +1819,63 @@ function makeSavePayload(
     openedChests: s.openedChests,
     formation: s.formation,
     chapter: s.chapter,
+  };
+}
+
+/** 黄巾起义赛季到期且战役仍处于激活态时：用冻结的主档重建顶层存档，再接统一赛季结算。 */
+function restoreSaveFromYtParked(base: SavePayload, parked: YtParkedMain): SavePayload {
+  const num = (v: unknown, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
+  const prev = parked.previousScene && typeof parked.previousScene === "object"
+    ? {
+        level: num(parked.previousScene.level, 0),
+        name: String(parked.previousScene.name ?? ""),
+        tag: String(parked.previousScene.tag ?? ""),
+      }
+    : null;
+  return {
+    ...base,
+    sceneLevel: num(parked.sceneLevel, base.sceneLevel) || base.sceneLevel,
+    sceneName: typeof parked.sceneName === "string" && parked.sceneName ? parked.sceneName : base.sceneName,
+    previousLevel: num(parked.previousLevel, 0),
+    previousScene: prev,
+    x: num(parked.x, base.x),
+    y: num(parked.y, base.y),
+    dir: Array.isArray(parked.dir) && parked.dir.length >= 2
+      ? [num(parked.dir[0], 0), num(parked.dir[1], -1)] as [number, number]
+      : base.dir,
+    chapter: num(parked.chapter, base.chapter) || base.chapter,
+    party: Array.isArray(parked.party) ? parked.party as Member[] : base.party,
+    reserve: Array.isArray(parked.reserve) ? parked.reserve as Member[] : [],
+    archived: Array.isArray(parked.archived) ? parked.archived as Member[] : [],
+    money: Math.max(0, num(parked.money, 0)),
+    level: Math.max(1, num(parked.level, 1)),
+    exp: Math.max(0, num(parked.exp, 0)),
+    mp: Math.max(0, num(parked.mp, 10)),
+    maxMp: Math.max(1, num(parked.maxMp, 10)),
+    formation: typeof parked.formation === "string" && parked.formation ? parked.formation : base.formation,
+    adviser: parked.adviser != null && Number.isFinite(Number(parked.adviser)) ? Number(parked.adviser) : null,
+    flags: parked.flags && typeof parked.flags === "object" ? parked.flags : {},
+    openedChests: parked.openedChests && typeof parked.openedChests === "object" ? parked.openedChests : {},
+    shopTier: Math.max(1, num(parked.shopTier, 1)),
+    souls: parked.souls && typeof parked.souls === "object" ? parked.souls : {},
+    gachaPity: Math.max(0, num(parked.gachaPity, 0)),
+    checkinDates: Array.isArray(parked.checkinDates) ? parked.checkinDates as string[] : [],
+    soulShards: Math.max(0, num(parked.soulShards, 0)),
+    soulFragments: parked.soulFragments && typeof parked.soulFragments === "object" ? parked.soulFragments : {},
+    equipFragments: parked.equipFragments && typeof parked.equipFragments === "object" ? parked.equipFragments : {},
+    activityRechargeGold: Math.max(0, num(parked.activityRechargeGold, 0)),
+    activityConsumeGold: Math.max(0, num(parked.activityConsumeGold, 0)),
+    defeatedEnemies: Array.isArray(parked.defeatedEnemies) ? parked.defeatedEnemies as string[] : [],
+    mallDate: typeof parked.mallDate === "string" ? parked.mallDate : "",
+    mallFreeUsed: Math.max(0, num(parked.mallFreeUsed, 0)),
+    mallPaidCount: Math.max(0, num(parked.mallPaidCount, 0)),
+    mallSeed: Math.max(0, num(parked.mallSeed, 0)),
+    mallBought: Array.isArray(parked.mallBought) ? parked.mallBought as string[] : [],
+    towerSeason: typeof parked.towerSeason === "string" ? parked.towerSeason : "",
+    towerFloor: clampTowerFloor(parked.towerFloor),
+    towerBest: Math.min(TOWER_MAX_FLOOR, Math.max(0, Math.floor(Number(parked.towerBest) || 0))),
+    hanju: (parked.hanju as HanjuState | null | undefined) ?? null,
+    storage: Array.isArray(parked.storage) ? parked.storage as BagSlot[] : [],
   };
 }
 
@@ -2227,6 +2305,7 @@ const EMPTY_SNAP: Snap = {  ready: false,
   ytCampaign: null,
   ytSeason: "",
   hanju: null,
+  seasonSettled: {},
   hanjuScene: false,
   storage: [],
   money: 0,
@@ -3077,6 +3156,9 @@ export default function KongmingGame({
   const prevSceneRef = useRef<{ level: number; name: string; tag: string } | null>(null);
   /** 旧版限时活动退出返回点（兼容 900 旧档；新版战役用 ytCampaign.snapshot）。 */
   const ytReturnRef = useRef<{ level: number; x: number; y: number; dir: [number, number] } | null>(null);
+  /** 统一赛季结算锁 + 供早于回调定义的活动入口触发的引用。 */
+  const seasonSettlingRef = useRef(false);
+  const seasonSettleRef = useRef<(() => void) | null>(null);
   /** 刚进入场景时落在门口，先压住这道门的回程触发，离开范围后再恢复。 */
   const arrivalGuardRef = useRef<{ level: number; x: number; y: number; radius: number } | null>(null);
   const [data, setData] = useState<GameData | null>(null);
@@ -3465,6 +3547,33 @@ export default function KongmingGame({
     });
     return { party: next, left };
   }, []);
+
+  /** 赛季结算奖励入账：金直接并入主档；物品优先随身物品栏，其次寄存处，都满则按每件 100 金折算。 */
+  const deliverSeasonRewards = useCallback((party: Member[], storage: BagSlot[], records: SeasonSettlementRecord[]) => {
+    let nextParty = party;
+    let nextStorage = normalizeBag(storage);
+    let gold = 0;
+    const overflowNotes: string[] = [];
+    for (const rec of records) {
+      gold += Math.max(0, rec.money);
+      for (const it of rec.items) {
+        const res = giveItemToParty(nextParty, it.name, it.count);
+        nextParty = res.party;
+        let left = res.left;
+        if (left > 0) {
+          const added = storageAdd(nextStorage, it.name, left);
+          nextStorage = added.list;
+          left = added.left;
+        }
+        if (left > 0) {
+          const comp = left * 100;
+          gold += comp;
+          overflowNotes.push(`${it.name}×${left} 物品栏与寄存处已满，折算金+${comp}`);
+        }
+      }
+    }
+    return { party: nextParty, storage: nextStorage, gold, overflowNotes };
+  }, [giveItemToParty]);
 
   /** 队伍里某物品的总数（每将背包合计）。 */
   const partyItemCount = useCallback((party: Member[], name: string): number =>
@@ -5945,6 +6054,7 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
         equipFragments: s.equipFragments ?? {},
         soulFragmentCost: soulFragmentCostRef.current,
         ytSeason: s.ytSeason,
+        seasonSettled: s.seasonSettled ?? {},
         hanjuScene: s.hanjuScene,
         hanju: s.hanju ? {
           season: s.hanju.season,
@@ -7124,6 +7234,7 @@ const openShop = useCallback(async () => {
   /* ------------------------------------------------------------------ */
 
   const openPanel = useCallback((kind: PanelKind = "root") => {
+    seasonSettleRef.current?.();
     const cur = snapRef.current;
     // 对话/战斗/切场/战斗入场过渡期间禁止从下层 HUD 误开面板（尤其是触屏点击穿透），
     // 否则存档等面板会盖在战斗/剧情上，看起来像卡死。
@@ -7144,11 +7255,86 @@ const openShop = useCallback(async () => {
     if (userId) void pushCloudSave(slot, payload);
   }, [mutate, toast, savePrefix, pushCloudSave, userId]);
 
-  const loadSave = useCallback(async (save: SavePayload, slot?: number) => {
+  const loadSave = useCallback(async (rawSave: SavePayload, slot?: number) => {
     const d = currentData();
+    let save: SavePayload = rawSave;
+    const loadNow = new Date();
+    const loadYtClock = towerSeasonNow(loadNow, gameActivitiesRef.current.yellowTurban);
+    const loadTowerClock = towerSeasonNow(loadNow, gameActivitiesRef.current.tower);
+    const loadHanjuClock = towerSeasonNow(loadNow, gameActivitiesRef.current.hanju);
+    let loadSeasonSettled = normalizeSeasonSettled(save.seasonSettled);
+    const loadSeasonRecords: SeasonSettlementRecord[] = [];
+    let loadSeasonChanged = false;
     // 黄巾起义战役主角是运行时注册的随机武将：读档时先把角色/调色板补回数据表，再校验队伍。
-    const rawYtCampaign = normalizeYtCampaign((save as SavePayload).ytCampaign);
+    let rawYtCampaign = normalizeYtCampaign((save as SavePayload).ytCampaign);
+    // 统一赛季结算：三个限时活动到期（或后台切换新一期）后按本期进度发档位奖励并清空进度。
+    // 黄巾先处理：若正处在激活战役里，主档还冻结在 parked，需要先还原主档再接奖励与读档。
+    const ytRecordSeason = rawYtCampaign?.season || (typeof save.ytSeason === "string" ? save.ytSeason : "");
+    if (rawYtCampaign && ytRecordSeason && (ytRecordSeason !== loadYtClock.id || loadYtClock.status === "ended")) {
+      loadSeasonChanged = true;
+      if (loadSeasonSettled.yellowTurban?.season !== ytRecordSeason) {
+        const tier = ytSeasonTier(rawYtCampaign.chapterRewards, rawYtCampaign.chapter, rawYtCampaign.clearCount);
+        const rec = makeSeasonRecord(
+          "yellowTurban",
+          ytRecordSeason,
+          tier,
+          ytSeasonProgressLabel(rawYtCampaign.chapterRewards, rawYtCampaign.chapter, rawYtCampaign.clearCount),
+          loadNow.getTime(),
+        );
+        loadSeasonSettled = { ...loadSeasonSettled, yellowTurban: rec };
+        loadSeasonRecords.push(rec);
+      }
+      if (rawYtCampaign.active && rawYtCampaign.parked) {
+        save = restoreSaveFromYtParked(save, rawYtCampaign.parked);
+      }
+      save = { ...save, ytCampaign: null, ytSeason: "", ytReturn: null };
+      rawYtCampaign = null;
+    }
     if (rawYtCampaign) registerYtHero(d, rawYtCampaign);
+    // 千层塔：按本期最高已通关层数结算。
+    if (typeof save.towerSeason === "string" && save.towerSeason
+      && (save.towerSeason !== loadTowerClock.id || loadTowerClock.status === "ended")) {
+      loadSeasonChanged = true;
+      const oldSeason = save.towerSeason;
+      if (loadSeasonSettled.tower?.season !== oldSeason) {
+        const best = Math.min(TOWER_MAX_FLOOR, Math.max(
+          Math.max(0, Math.floor(Number(save.towerBest) || 0)),
+          Math.max(0, clampTowerFloor(save.towerFloor) - 1),
+        ));
+        const tier = towerSeasonTier(best);
+        const rec = makeSeasonRecord(
+          "tower",
+          oldSeason,
+          tier,
+          best > 0 ? `最高通关 ${best} 层` : "未挑战",
+          loadNow.getTime(),
+        );
+        loadSeasonSettled = { ...loadSeasonSettled, tower: rec };
+        loadSeasonRecords.push(rec);
+      }
+      save = { ...save, towerSeason: "", towerFloor: 1, towerBest: 0 };
+    }
+    // 半熟英雄：按本期占据城池数（九城一统直接最高档）结算。
+    const loadRawHanju = normalizeHanjuState(save.hanju);
+    if (loadRawHanju && (loadRawHanju.season !== loadHanjuClock.id || loadHanjuClock.status === "ended")) {
+      loadSeasonChanged = true;
+      if (loadSeasonSettled.hanju?.season !== loadRawHanju.season) {
+        const won = loadRawHanju.status === "won";
+        const cities = won ? 9 : loadRawHanju.cities.filter((c) => c.owner === HANJU_PLAYER).length;
+        const tier = hanjuSeasonTier(cities, won);
+        const rec = makeSeasonRecord(
+          "hanju",
+          loadRawHanju.season,
+          tier,
+          hanjuSeasonProgressLabel(cities, won),
+          loadNow.getTime(),
+        );
+        loadSeasonSettled = { ...loadSeasonSettled, hanju: rec };
+        loadSeasonRecords.push(rec);
+      }
+      save = { ...save, hanju: null };
+    }
+    if (loadSeasonChanged) save = { ...save, seasonSettled: loadSeasonSettled };
     // 若正好有切场在途，先等它收尾再读档，避免静默 return 后读档面板毫无反应；
     // 超过 8 秒仍未结束则强制解除切场锁并清掉加载遮罩，保证读档入口永远可用。
     for (let i = 0; i < 160 && sceneSwitchingRef.current; i++) await sleep(50);
@@ -7333,7 +7519,7 @@ if (legacyYtScene || legacyYtStranded || !savedInMap || blockedAt(scene, save.x,
     const zhoucangFix = repairStuckZhoucangSave({ ...save, flags: repairedFlags });
     const flagsChanged = Object.keys(zhoucangFix.save.flags).length !== Object.keys(save.flags).length;
     const sceneChanged = scene.level !== originalSceneLevel;
-    const saveChanged = flagsChanged || zhoucangFix.repaired || positionFixed || sceneChanged;
+    const saveChanged = flagsChanged || zhoucangFix.repaired || positionFixed || sceneChanged || loadSeasonChanged;
     const repaired = saveChanged ? { ...zhoucangFix.save, savedAt: Date.now() } : zhoucangFix.save;
     if (slot !== undefined && saveChanged) {
       localStorage.setItem(savePrefix + slot, JSON.stringify(repaired));
@@ -7425,7 +7611,16 @@ if (legacyYtScene || legacyYtStranded || !savedInMap || blockedAt(scene, save.x,
     const loadSoulFragments = normalizeSoulFragments(save.soulFragments);
     const rebasedLoad = rebaseSoulFragments(loadSoulFragments, loadSouls, soulFragmentCostRef.current);
     const loadEquipFragments = normalizeEquipFragments(save.equipFragments);
-    const loadStorage = normalizeBag(save.storage);
+    let loadStorage = normalizeBag(save.storage);
+    let loadSeasonGold = 0;
+    let loadSeasonNotes: string[] = [];
+    if (loadSeasonRecords.length > 0) {
+      const delivered = deliverSeasonRewards(party, loadStorage, loadSeasonRecords);
+      party = delivered.party;
+      loadStorage = delivered.storage;
+      loadSeasonGold = delivered.gold;
+      loadSeasonNotes = delivered.overflowNotes;
+    }
     const loadCheckinDates = Array.isArray(save.checkinDates)
       ? Array.from(new Set(save.checkinDates.filter((x): x is string => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x)))).slice(-120)
       : [];
@@ -7445,6 +7640,13 @@ if (legacyYtScene || legacyYtStranded || !savedInMap || blockedAt(scene, save.x,
     const spMax = ytActiveHero ? levelMaxMp : adviserMaxMpOf(party, loadAdviser, levelMaxMp);
     setNpcWalk({});
     npcWalkRef.current = {};
+    const loadToast = loadSeasonRecords.length > 0
+      ? `${seasonSettlementToast(loadSeasonRecords)}${loadSeasonNotes.length ? `；${loadSeasonNotes.join("、")}` : ""}`
+      : legacyYtReturned
+        ? "已定位回第二章主线剧情点"
+        : zhoucangFix.repaired
+          ? "已重置周仓战，可回大地图重新触发"
+          : "读档完成";
     mutate((prev) => ({
       ...prev,
       screen: "field",
@@ -7478,9 +7680,10 @@ if (legacyYtScene || legacyYtStranded || !savedInMap || blockedAt(scene, save.x,
       ytCampaign: rawYtCampaign,
       ytSeason: typeof save.ytSeason === "string" ? save.ytSeason : "",
       hanju: normalizeHanjuState(save.hanju),
+      seasonSettled: loadSeasonSettled,
       hanjuScene: false,
       storage: loadStorage,
-      money: save.money,
+      money: save.money + loadSeasonGold,
       activityRechargeGold: save.activityRechargeGold ?? 0,
       activityConsumeGold: save.activityConsumeGold ?? 0,
       mp: clamp(Number.isFinite(Number(save.mp)) ? Number(save.mp) : spMax, 0, spMax),
@@ -7508,9 +7711,18 @@ if (legacyYtScene || legacyYtStranded || !savedInMap || blockedAt(scene, save.x,
       banner: null,
       shake: false,
       gameoverReason: "",
-toast: legacyYtReturned ? "已定位回第二章主线剧情点" : zhoucangFix.repaired ? "已重置周仓战，可回大地图重新触发" : "读档完成",
+      toast: loadToast,
     }));
-    toast(legacyYtReturned ? "已定位回第二章主线剧情点" : zhoucangFix.repaired ? "已重置周仓战，可回大地图重新触发" : "读档完成");
+    toast(loadToast);
+    if (loadSeasonChanged && slot !== undefined) {
+      const settledPayload = makeSavePayload(snapRef.current, prevSceneRef.current, ytReturnRef.current);
+      if (settledPayload) {
+        localStorage.setItem(savePrefix + slot, JSON.stringify(settledPayload));
+        savesRef.current = { ...savesRef.current, [slot]: settledPayload };
+        setSavesRev((v) => v + 1);
+        if (userId) void pushCloudSave(slot, settledPayload);
+      }
+    }
     setSceneLoading(null);
     setBattleStartWipe(false);
     setBattleLoading(null);
@@ -7521,7 +7733,7 @@ toast: legacyYtReturned ? "已定位回第二章主线剧情点" : zhoucangFix.r
       // 极端损坏的云存档 / 手改存档不能让读档点击静默失败或留下白屏。
       toast("读取存档失败：存档数据异常");
     }
-  }, [adviserMaxMpOf, autoEquip, blockedAt, currentData, giveItemToParty, makeMember, mutate, pushCloudSave, recalcHp, repairStoryParty, runAutoEvents, savePrefix, seedVisiblePartyTrail, spawnFor, toast, userId]);
+  }, [adviserMaxMpOf, autoEquip, blockedAt, currentData, deliverSeasonRewards, giveItemToParty, makeMember, mutate, pushCloudSave, recalcHp, repairStoryParty, runAutoEvents, savePrefix, seedVisiblePartyTrail, spawnFor, toast, userId]);
 
   // 页面被移动端系统回收到后台并重载时，从 sessionStorage 的实时快照恢复探索画面；
   // 只在首次数据加载完成、仍停在标题时尝试一次，正常进游戏 / 主动回标题后不再触发。
@@ -7554,6 +7766,15 @@ toast: legacyYtReturned ? "已定位回第二章主线剧情点" : zhoucangFix.r
       liveRestoreState.current = "done";
     });
   }, [data, liveKey, loadSave, snap.screen]);
+
+  // 停留在游戏里跨过赛季结束时间时，每 15 秒检查一次统一赛季，按进度结算发奖并清空到期活动进度。
+  useEffect(() => {
+    if (snap.screen !== "field") return;
+    const timer = window.setInterval(() => {
+      seasonSettleRef.current?.();
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [snap.screen]);
 
   /**
    * 军帐 · 物品使用：单体道具（赤心丹 / 铜仙丹 / 银仙丹 / 金仙丹 / 招魂丹）需要先选目标，
@@ -8213,6 +8434,7 @@ const forgeEquipSlot = useCallback((row: number) => {
 
   /** 千层塔：按本期当前层生成敌方阵容并进入试炼战斗（非野外战，敌方全员最高星并带装备 / 属性强化）。 */
   const startTowerFloor = useCallback(() => {
+    seasonSettleRef.current?.();
     const d = currentData();
     const s = snapRef.current;
     if (!d) return;
@@ -8258,6 +8480,7 @@ const forgeEquipSlot = useCallback((row: number) => {
       towerBest: run.towerBest ?? 0,
       ytSeason: run.ytSeason ?? "",
       hanju: (run.hanju as HanjuState | null | undefined) ?? null,
+      seasonSettled: normalizeSeasonSettled(run.seasonSettled),
       hanjuScene: false,
       storage: (run.storage ?? []) as BagSlot[],
       defeatedEnemies: run.defeatedEnemies ?? [],
@@ -8277,8 +8500,171 @@ const forgeEquipSlot = useCallback((row: number) => {
     };
   }, [currentData]);
 
+  /** 统一赛季在线结算：玩家停留跨过赛季结束时间时，同样按进度发奖并清空活动进度。 */
+  const settleExpiredSeasonsLive = useCallback(() => {
+    if (seasonSettlingRef.current) return;
+    const s = snapRef.current;
+    const d = currentData();
+    if (s.screen !== "field" || s.battle || s.dialogue || s.panel || s.shop || s.coupon || s.room) return;
+    const now = new Date();
+    const towerClock = towerSeasonNow(now, gameActivitiesRef.current.tower);
+    const ytClock = towerSeasonNow(now, gameActivitiesRef.current.yellowTurban);
+    const hanjuClock = towerSeasonNow(now, gameActivitiesRef.current.hanju);
+    let settledMap = normalizeSeasonSettled(s.seasonSettled);
+    const records: SeasonSettlementRecord[] = [];
+    let changed = false;
+
+    const ytCampaign = s.ytCampaign;
+    const ytSeasonId = ytCampaign?.season || s.ytSeason || "";
+    const ytExpired = !!ytCampaign && !!ytSeasonId && (ytSeasonId !== ytClock.id || ytClock.status === "ended");
+    if (ytExpired && ytCampaign) {
+      changed = true;
+      if (settledMap.yellowTurban?.season !== ytSeasonId) {
+        const tier = ytSeasonTier(ytCampaign.chapterRewards, ytCampaign.chapter, ytCampaign.clearCount);
+        const rec = makeSeasonRecord(
+          "yellowTurban",
+          ytSeasonId,
+          tier,
+          ytSeasonProgressLabel(ytCampaign.chapterRewards, ytCampaign.chapter, ytCampaign.clearCount),
+          now.getTime(),
+        );
+        settledMap = { ...settledMap, yellowTurban: rec };
+        records.push(rec);
+      }
+    }
+    const towerExpired = !!s.towerSeason && (s.towerSeason !== towerClock.id || towerClock.status === "ended");
+    if (towerExpired) {
+      changed = true;
+      const oldSeason = s.towerSeason;
+      if (settledMap.tower?.season !== oldSeason) {
+        const best = Math.min(TOWER_MAX_FLOOR, Math.max(
+          Math.max(0, Math.floor(Number(s.towerBest) || 0)),
+          Math.max(0, clampTowerFloor(s.towerFloor) - 1),
+        ));
+        const rec = makeSeasonRecord(
+          "tower",
+          oldSeason,
+          towerSeasonTier(best),
+          best > 0 ? `最高通关 ${best} 层` : "未挑战",
+          now.getTime(),
+        );
+        settledMap = { ...settledMap, tower: rec };
+        records.push(rec);
+      }
+    }
+    const hanjuExpired = !!s.hanju && (s.hanju.season !== hanjuClock.id || hanjuClock.status === "ended");
+    if (hanjuExpired && s.hanju) {
+      changed = true;
+      const oldSeason = s.hanju.season;
+      if (settledMap.hanju?.season !== oldSeason) {
+        const won = s.hanju.status === "won";
+        const cities = won ? 9 : s.hanju.cities.filter((c) => c.owner === HANJU_PLAYER).length;
+        const rec = makeSeasonRecord(
+          "hanju",
+          oldSeason,
+          hanjuSeasonTier(cities, won),
+          hanjuSeasonProgressLabel(cities, won),
+          now.getTime(),
+        );
+        settledMap = { ...settledMap, hanju: rec };
+        records.push(rec);
+      }
+    }
+    if (!changed) return;
+    const toastText = records.length > 0 ? seasonSettlementToast(records) : "赛季已结束，活动进度已清空";
+
+    // 黄巾战役进行中到期：先从 parked 还原主档，再发奖励并回到主档场景。
+    if (ytExpired && ytCampaign?.active && ytCampaign.parked) {
+      seasonSettlingRef.current = true;
+      const parked = ytCampaign.parked;
+      const restored = ytRunFields(parked);
+      const mainParty = ((restored.party as Member[] | undefined) ?? s.party);
+      const mainStorage = ((restored.storage as BagSlot[] | undefined) ?? s.storage);
+      const delivered = deliverSeasonRewards(mainParty, mainStorage, records);
+      const backLevel = Number(parked.sceneLevel) || Number(parked.previousLevel) || 11;
+      const bx = Number.isFinite(Number(parked.x)) ? Number(parked.x) : s.x;
+      const by = Number.isFinite(Number(parked.y)) ? Number(parked.y) : s.y;
+      const bdir = (Array.isArray(parked.dir) && parked.dir.length >= 2
+        ? [Number(parked.dir[0]) || 0, Number(parked.dir[1]) || -1]
+        : s.dir) as [number, number];
+      autoEventDone.current.clear();
+      autoEventRunning.current.clear();
+      returnPosRef.current = null;
+      ytReturnRef.current = null;
+      locked.current = true;
+      mutate((prev) => ({
+        ...prev,
+        ...restored,
+        party: delivered.party,
+        storage: delivered.storage,
+        money: ((restored.money as number | undefined) ?? 0) + delivered.gold,
+        towerSeason: "",
+        towerFloor: 1,
+        towerBest: 0,
+        ytCampaign: null,
+        ytSeason: "",
+        hanju: null,
+        hanjuScene: false,
+        seasonSettled: settledMap,
+        scene: d?.scenes.find((sc) => sc.level === backLevel) ?? prev.scene,
+        x: bx,
+        y: by,
+        dir: bdir,
+        screen: "field",
+        dialogue: null,
+        panel: null,
+        shop: null,
+        coupon: null,
+        room: null,
+        battle: null,
+        boat: null,
+        faded: false,
+        banner: null,
+        shake: false,
+        toast: toastText,
+      }));
+      toast(toastText + (delivered.overflowNotes.length ? `；${delivered.overflowNotes.join("、")}` : ""));
+      prevSceneRef.current = parked.previousScene
+        ? { level: Number(parked.previousScene.level) || 0, name: String(parked.previousScene.name ?? ""), tag: String(parked.previousScene.tag ?? "") }
+        : null;
+      void (async () => {
+        try {
+          await loadScene(backLevel, undefined, false, { x: bx, y: by, dir: bdir });
+        } catch (error) {
+          console.error("黄巾起义赛季结算返回主档失败", error);
+        } finally {
+          locked.current = false;
+          seasonSettlingRef.current = false;
+        }
+      })();
+      return;
+    }
+
+    // 常规（主档处于顶层）：发奖后清空到期活动进度。
+    const delivered = deliverSeasonRewards(s.party, s.storage, records);
+    if (ytExpired) ytReturnRef.current = null;
+    mutate((prev) => ({
+      ...prev,
+      party: delivered.party,
+      storage: delivered.storage,
+      money: prev.money + delivered.gold,
+      towerSeason: towerExpired ? "" : prev.towerSeason,
+      towerFloor: towerExpired ? 1 : prev.towerFloor,
+      towerBest: towerExpired ? 0 : prev.towerBest,
+      ytCampaign: ytExpired ? null : prev.ytCampaign,
+      ytSeason: ytExpired ? "" : prev.ytSeason,
+      hanju: hanjuExpired ? null : prev.hanju,
+      hanjuScene: hanjuExpired ? false : prev.hanjuScene,
+      seasonSettled: settledMap,
+      ...(ytExpired ? { ytReturn: null } : {}),
+    }));
+    toast(toastText + (delivered.overflowNotes.length ? `；${delivered.overflowNotes.join("、")}` : ""));
+  }, [currentData, deliverSeasonRewards, loadScene, mutate, toast, ytRunFields]);
+  seasonSettleRef.current = settleExpiredSeasonsLive;
+
   /** 开启黄巾起义新周目：冻结主档 → 随机 B 级身份武将 → 初始装备 → 进入身份专属序幕（乡勇直接开在楼桑村）。 */
   const startYtCampaign = useCallback(async (opts?: { identity?: YtIdentityId; draft?: YtCampaignState }) => {
+    seasonSettleRef.current?.();
     const s = snapRef.current;
     const d = currentData();
     if (!d || panelTransitionRef.current) return;
@@ -8416,6 +8802,7 @@ const forgeEquipSlot = useCallback((row: number) => {
 
   /** 继续未激活的战役存档：再次冻结当前主档，还原战役快照并回到离开时的场景/坐标。 */
   const continueYtCampaign = useCallback(async () => {
+    seasonSettleRef.current?.();
     const s = snapRef.current;
     const d = currentData();
     if (!d || panelTransitionRef.current) return;
@@ -8556,6 +8943,7 @@ const forgeEquipSlot = useCallback((row: number) => {
 
   /** 打开半熟英雄地图场景：本期已有对局则续玩，否则点将开新局。 */
   const openHanjuPanel = useCallback(() => {
+    seasonSettleRef.current?.();
     const prev = snapRef.current;
     if (prev.screen !== "field" || prev.battle || prev.dialogue || prev.shop || prev.panel) return;
     const season = activitySeasonNow("hanju");
@@ -8793,6 +9181,7 @@ const useSkillInfo = useCallback((name: string) => {
       ytCampaign: null,
       ytSeason: "",
       hanju: null,
+      seasonSettled: {},
       hanjuScene: false,
       storage: [],
       room: null,
@@ -11382,6 +11771,7 @@ const useSkillInfo = useCallback((name: string) => {
             initial={s.hanju}
             data={data}
             seasonLabel={`${hanjuSeason.label} · 第 ${s.hanju.month} 月`}
+            seasonNote="赛季结束按占据城池数分五档发奖并清档（1/3/5/7/9 城起），新赛季重开"
             onPersist={persistHanju}
             onWin={winHanju}
             onRestart={restartHanjuGame}
@@ -11541,8 +11931,8 @@ const useSkillInfo = useCallback((name: string) => {
                         <h3>千层塔 <em>{season.status === "active" ? `第 ${floor} 层` : season.closedText}</em></h3>
                         <p>
                           {season.status === "active"
-                            ? <>本期剩余 <b>{season.days} 天 {season.hours} 小时</b>，赛季结束自动重置层数并开启下一期；本期最高已通关 <b>{best}</b> 层（上限 {TOWER_MAX_FLOOR} 层）。</>
-                            : <>千层塔{season.closedText}，活动开启时间内才可挑战（北京时间 {gameActivities.tower.startAt} 至 {gameActivities.tower.endAt}）。</>}
+                            ? <>本期剩余 <b>{season.days} 天 {season.hours} 小时</b>，赛季结束按最高通关层数发放档位奖励并清空本期层数，新赛季从第 1 层重开；本期最高已通关 <b>{best}</b> 层（上限 {TOWER_MAX_FLOOR} 层）。</>
+                            : <>千层塔{season.closedText}，活动结束后按本期最高通关层数自动结算档位奖励并清空层数（北京时间 {gameActivities.tower.startAt} 至 {gameActivities.tower.endAt}）。</>}
                         </p>
                       </div>
                       <div className={styles.towerFloorMark}>
@@ -11606,6 +11996,19 @@ const useSkillInfo = useCallback((name: string) => {
                       </div>
                       <p className={styles.checkinNote}>每 5 层额外掉落金仙丹 ×1；每 10 层额外掉落剧情武将元神 ×5，可直接用于升星或合成；每层胜利有 {(TOWER_EQUIP_FRAGMENT_CHANCE * 100).toFixed(0)}% 概率掉落护腕 / 战靴 / 佩饰之一的 1 档碎片 ×1–5，集满 {sanitizeSoulFragmentCost(soulFragmentCost)} 枚自动合成对应 1 档装备，3 件 1 档 + {EXTRA_FORGE_GOLD} 金可在「部将 · 打造」页打造为 2 档。</p>
                     </div>
+                    <div className={styles.towerSection}>
+                      <h4>赛季结算奖励 <small>本期结束按「最高已通关层数」自动发到主存档，随后清空本期层数；新赛季从第 1 层重开</small></h4>
+                      <div className={styles.towerBonusGrid}>
+                        {SEASON_TIERS.tower.map((t) => (
+                          <span key={`season-tower-${t.tier}`}>
+                            {t.rangeLabel} <b>{t.label}：金+{t.money}{t.items.length ? `、${t.items.map((it) => `${it.name}×${it.count}`).join("、")}` : ""}</b>
+                          </span>
+                        ))}
+                      </div>
+                      {s.seasonSettled?.tower && (
+                        <p className={styles.checkinNote}>上期结算：{seasonRecordText(s.seasonSettled.tower)}</p>
+                      )}
+                    </div>
                     <div className={styles.summonFoot}>
                       <button type="button" className={styles.towerStartBtn} onClick={startTowerFloor} disabled={season.status !== "active"}>
                         <Swords size="1.05em" /> {season.status === "active" ? `挑战第 ${floor} 层` : `千层塔${season.closedText}`} <b>J</b>
@@ -11624,6 +12027,7 @@ const useSkillInfo = useCallback((name: string) => {
                   seasonActive={ytSeason.status === "active"}
                   seasonClosedText={ytSeason.closedText}
                   windowText={ytWindowText}
+                  seasonSettled={s.seasonSettled?.yellowTurban ?? null}
                   onStartNew={(draft) => {
                     ytDraftRef.current = null;
                     void startYtCampaign({ draft });

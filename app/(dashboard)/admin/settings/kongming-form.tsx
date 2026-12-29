@@ -238,7 +238,7 @@ export function KongmingForm({ initialConfig }: { initialConfig: KongmingActivit
         <div>
           <p className="text-sm font-medium">游戏内限时活动（是否开启与活动时间，北京时间）</p>
           <p className="text-xs text-muted-foreground">
-            分别控制千层塔、黄巾起义、半熟英雄三个游戏内活动。关停或不在活动时间内时，游戏内对应入口会提示未开启并禁止进入；已保存的活动存档仍保留，重新开启同一期可继续。
+            分别控制千层塔、黄巾起义、半熟英雄三个游戏内活动的开关与起止时间。三个活动统一赛季规则：每期结束（到期，或修改开始时间开启新一期）后，玩家下次进入游戏时按该期进度自动发放不同档位奖励到主存档（千层塔按最高通关层数、黄巾起义按已完成章节、半熟英雄按占据城池数），随后清空该期限时活动进度；新一期从头重开。后台关停或不在活动时间内时入口提示未开启并禁止进入，但未到期的同一期进度在重新开启后仍可继续；要提前换赛季请把开始时间改到新一期。
           </p>
         </div>
         {KONGMING_GAME_ACTIVITY_META.map((meta) => {

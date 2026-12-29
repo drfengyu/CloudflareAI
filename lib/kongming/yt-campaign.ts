@@ -460,6 +460,8 @@ export interface YtParkedMain {
   ytSnapshots?: Record<string, unknown>;
   ytParkedMain?: unknown;
   ytActive?: boolean;
+  /** 主档上的限时活动赛季结算记录（借壳冻结期间原样保留）。 */
+  seasonSettled?: unknown;
   [key: string]: unknown;
 }
 
@@ -500,6 +502,7 @@ export interface YtCampaignSnapshot {
   mallPaidCount?: number;
   mallSeed?: number;
   mallBought?: string[];
+  seasonSettled?: unknown;
   towerSeason?: string;
   towerFloor?: number;
   towerBest?: number;
