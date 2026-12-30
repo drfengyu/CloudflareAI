@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import effectsMetaJson from "../../public/game-assets/kongming/effects.json";
 import {
   CHAPTER_NAMES,
   attackFrameForModel,
@@ -124,11 +125,13 @@ import {
   ytRankOf,
   ytKillsToNextRank,
   ytRollIdentity,
+  ytUniqueRanksFor,
   type YtCampaignSnapshot,
   type YtCampaignState,
   type YtChapterId,
   type YtIdentityId,
   type YtParkedMain,
+  type YtRankId,
 } from "@/lib/kongming/yt-campaign";
 import { YtCampaignPanel } from "./yt-campaign-panel";
 import {
@@ -1114,6 +1117,27 @@ const SPELL_EFFECT_CLIP: Record<string, { frames: number; duration: number }> = 
 };
 const SPELL_ANIM_TIME = 800;
 
+/**
+ * 原版特效帧尺寸表：同一段动画里各帧可能不是等大的（石计1 有 42×43 与 24×8，
+ * 回复 / 水计2 每帧宽高都不同），必须按 effects.json 的帧像素高度换算显示高度，
+ * 否则逐帧切换时会上下跳变、底边偏离受术者。
+ */
+const SPELL_EFFECT_FRAME_SIZES: Record<string, { w: number; h: number }[]> = (() => {
+  const out: Record<string, { w: number; h: number }[]> = {};
+  const src = effectsMetaJson as unknown as Record<string, { clip?: string; frames?: { w?: number; h?: number }[] }>;
+  for (const entry of Object.values(src)) {
+    if (!entry?.clip || !Array.isArray(entry.frames)) continue;
+    out[entry.clip] = entry.frames.map((f) => ({ w: Number(f.w) || 0, h: Number(f.h) || 0 }));
+  }
+  return out;
+})();
+
+/** 以 16×32 的火焰帧 = 12cqh 为基准，按该帧原始像素高度换算高度。 */
+function spellFxFrameHeight(effect: string, frame: number): string {
+  const h = SPELL_EFFECT_FRAME_SIZES[effect]?.[frame]?.h;
+  return `${(((h && h > 0 ? h : 32) * 12) / 32).toFixed(2)}cqh`;
+}
+
 interface BattleAction {
   type: "attack" | "defend" | "skill" | "item" | "flee" | "offensive";
   target?: string;
@@ -2035,9 +2059,9 @@ function frameForDir(dir: [number, number], phase = 0) {
   const [dx, dy] = dir;
   let base = 0;
   // 条带帧序：0–1 正面（下）、2–3 背面（上）、4–5 左、6–7 右。
-  // 此前上下写反，竖向移动时整队（含部分外观差异明显的武将）会朝反方向。
-  if (dy > 0) base = 0;
-  else if (dy < 0) base = 2;
+  // 世界坐标 y 向上增大：dy < 0 才是向屏幕下方走（正面），dy > 0 是向上走（背面）。
+  if (dy < 0) base = 0;
+  else if (dy > 0) base = 2;
   else if (dx > 0) base = 6;
   else if (dx < 0) base = 4;
   return base + (phase % 2);
@@ -3547,15 +3571,16 @@ export default function KongmingGame({
   }, []);
 
   /** 基础属性 = 原版 × 星级（1★ 50%，每星在当前基础上 +10%），兵力另乘全局 ×10；装备加成另算不吃星级折扣。 */
-  const memberCombatStats = useCallback((m: Member, level = m.level) => {
+  const memberCombatStats = useCallback((m: Member, level = m.level, rankOverride?: YtRankId) => {
     const d = dataRef.current;
     const c = d?.characters.get(m.name);
     const eq = equipmentStats(m);
     const st = m.star ?? 1;
     const baseSpd = c?.stats[6] ?? 50;
-    // 职位加成按该武将累计对敌最后一击击杀数计算；黄巾主角的职位加成已固化进角色数据，避免重复叠加。
+    // 职位加成按该武将累计对敌最后一击击杀数计算，并按「同一职位仅一人」的任命结果生效；
+    // 黄巾主角的职位加成已固化进角色数据，避免重复叠加。
     const isYtHero = m.id === YT_HERO_ID || (!!snapRef.current.ytCampaign && snapRef.current.ytCampaign.heroName === m.name);
-    const positionBonus = isYtHero ? 0 : ytRankOf(ytRankForKills(m.kills)).bonus;
+    const positionBonus = isYtHero ? 0 : ytRankOf(rankOverride ?? ytRankForKills(m.kills)).bonus;
     return {
       maxHp: Math.max(1, scaleByStar(memberBaseHp(c, d, level) * HP_MULT, st)),
       atk: scaleByStar(c?.stats[2] ?? 0, st) + eq.atk + positionBonus,
@@ -3678,6 +3703,21 @@ export default function KongmingGame({
       return { ...prev, adviser: nextAdviser, mp: clamp(Math.trunc(nextMax * ratio), 0, nextMax) };
     });
   }, [adviserMaxMpOf, isYtHeroAdviser, memberCombatStats, mutate, toast]);
+
+  /** 开局 / 读旧档未设军师时，自动从存活武将里选智力最高且达到门槛者担任军师，保证谋略可用。 */
+  const pickDefaultAdviser = useCallback((party: Member[]): number | null => {
+    let bestId: number | null = null;
+    let bestLer = -1;
+    for (const m of party) {
+      if (m.dead || m.hp <= 0) continue;
+      const ler = memberCombatStats(m).ler;
+      if (ler >= ADVISER_MIN_LER && ler > bestLer) {
+        bestId = m.id;
+        bestLer = ler;
+      }
+    }
+    return bestId;
+  }, [memberCombatStats]);
 
   const autoEquip = useCallback((party: Member[], onlyLeader = false, targetIds?: Set<number>) => {
     const d = dataRef.current;
@@ -4008,10 +4048,10 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
       npcTickRef.current += 1;
       const current = snapRef.current;
       if (current.dialogue || current.panel || current.shop || current.battle) return;
-      const hasMovingNpc = Object.values(npcWalkRef.current).some((state) => Boolean(state.move));
-      if (hasMovingNpc || npcTickRef.current % 4 === 0) {
-        setNpcClock((value) => value + 1);
-      }
+      // 每 150ms tick 恒定推进动画帧时钟：行走帧按 150ms 切换，原地待机按 /4 约 600ms
+      // 翻两帧。此前只在有 NPC 移动或每 4 个 tick 才 +1，再叠加 /4 会让原地敌人 2.4 秒
+      // 才动一下，看起来像静态贴图。
+      setNpcClock((value) => value + 1);
       setNpcWalk((prev) => {
         let changed = false;
         const next = { ...prev };
@@ -4639,9 +4679,10 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
     const ch = d.content.chapters.find((c) => c.id === s.chapter) ?? d.content.chapters[0];
     const battleStats = battleName ? d.content.enemyStats?.[battleName] : undefined;
     const ytRankPerk = s.ytCampaign?.active ? ytRankOf(s.ytCampaign.rank) : null;
+    const rosterRanks = ytUniqueRanksFor([...s.party, ...s.reserve]);
     // 只有前 5 个战斗位参战；后 2 个待机位不上场，也不参与战斗胜利经验结算。
     const players: BattleUnit[] = s.party.slice(0, BATTLE_LIMIT).filter((m) => !m.dead).map((m, index) => {
-      const st = memberCombatStats(m);
+      const st = memberCombatStats(m, m.level, rosterRanks[m.key]);
       const c = d.characters.get(m.name);
       const weapon = m.equipment[0] ? d.equipment.get(m.equipment[0]) : null;
       const weaponType = weapon?.weaponType ?? c?.weapon ?? 1;
@@ -5882,9 +5923,14 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
     });
     const towerReward = towerFloor > 0 ? towerRewardForFloor(towerFloor, snapRef.current.level) : null;
     const ytWin = snapRef.current.ytCampaign?.active ? snapRef.current.ytCampaign : null;
-    // 黄巾主角职位只看其对敌方造成最后一击的累计击杀数；本场击杀入账后立即同步位阶。
+    // 黄巾主角职位只看其对敌方造成最后一击的累计击杀数，并按「同一职位仅一人」的任命结果同步；
+    // 本场击杀入账后立即重算全队职位。
+    const ranksBefore = ytWin ? ytUniqueRanksFor([...snapRef.current.party, ...snapRef.current.reserve]) : {};
+    const ranksAfter = ytWin ? ytUniqueRanksFor([...partyAfter, ...snapRef.current.reserve]) : {};
     const ytHeroMember = ytWin ? partyAfter.find((m) => m.name === ytWin.heroName) : undefined;
-    const ytRankNext = ytWin ? ytRankForKills(ytHeroMember?.kills ?? 0) : undefined;
+    const ytRankNext = ytWin && ytHeroMember
+      ? (ranksAfter[ytHeroMember.key] ?? ytRankForKills(ytHeroMember.kills ?? 0))
+      : undefined;
     const ytRankWin = ytWin ? ytRankOf(ytRankNext ?? ytWin.rank) : null;
     const ytRankUp = !!(ytWin && ytRankNext && ytRankNext !== ytWin.rank && ytRankIndex(ytRankNext) > ytRankIndex(ytWin.rank));
     const rewardMoneyBase = won ? (towerReward
@@ -6031,6 +6077,16 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
     if (ytRankUp && ytRankNext) {
       drops.push(`职位晋升「${ytRankOf(ytRankNext).name}」（对敌最后一击 ${ytHeroMember?.kills ?? 0}）`);
     }
+    if (won && ytWin) {
+      for (const m of partyFinal) {
+        if (m.name === ytWin.heroName) continue;
+        const before = ranksBefore[m.key] ?? ytRankForKills(m.kills);
+        const after = ranksAfter[m.key] ?? ytRankForKills(m.kills);
+        if (ytRankIndex(after) > ytRankIndex(before)) {
+          drops.push(`${m.name} 职位晋升「${ytRankOf(after).name}」（对敌最后一击 ${m.kills ?? 0}）`);
+        }
+      }
+    }
     const ended = new Promise<void>((resolve) => { battleEndResolve.current = resolve; });
         mutate((prev) => ({
       ...prev,
@@ -6073,8 +6129,10 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
       } : null,
       log: [...prev.log, `${outcomeTitle}${escaped ? "撤退" : won ? "胜利" : "失败"}`].slice(-30),
     }));
-    if (ytRankUp && ytWin && ytRankNext && d) {
+    if (ytWin && ytRankNext && ytRankNext !== ytWin.rank && d) {
       registerYtHero(d, { ...ytWin, rank: ytRankNext });
+    }
+    if (ytRankUp && ytWin && ytRankNext) {
       toast(`职位晋升「${ytRankOf(ytRankNext).name}」 · 对敌最后一击 ${ytHeroMember?.kills ?? 0}`);
     }
     await ended;
@@ -6787,7 +6845,10 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
             const heroMemberNow = snapRef.current.party.find((m) => m.name === st.heroName);
             const res = ytCompleteChapter(st, cid as YtChapterId, true, heroMemberNow?.kills ?? 0);
             const prevRankIdx = ytRankIndex(st.rank);
-            let nextState = res.state;
+            // 章节完成同步最新职位时仍遵守「同一职位仅一人」，主角按全队任命结果取实际职位。
+            const ranksNow = ytUniqueRanksFor([...snapRef.current.party, ...snapRef.current.reserve]);
+            const heroRankNow = heroMemberNow ? ranksNow[heroMemberNow.key] : undefined;
+            let nextState = heroRankNow ? { ...res.state, rank: heroRankNow } : res.state;
             let rewardNote = "";
             if (res.reward && res.firstTime && nextState.parked) {
               const parked = nextState.parked;
@@ -7037,8 +7098,17 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
             const itemName = typeof idOrName === "number" ? d.content.items.find((i) => i.id === idOrName)?.name : String(idOrName);
             if (itemName) mutate((prev) => {
               const res = giveItemToParty(prev.party, itemName, count);
-              if (res.left > 0) toast(`随身物品栏已满，${itemName}×${res.left} 未能携带`);
-              return { ...prev, party: res.party };
+              if (res.left <= 0) return { ...prev, party: res.party };
+              // 随身物品栏满了不要静默吞掉剧情道具（如楼桑村猎叉）：先转存寄存处，再提示。
+              const added = storageAdd(normalizeBag(prev.storage), itemName, res.left);
+              if (added.left === 0) {
+                toast(`随身物品栏已满，${itemName}×${res.left} 已转存到寄存处`);
+              } else if (added.left < res.left) {
+                toast(`随身物品栏与寄存处已满，${itemName}×${added.left} 未能携带`);
+              } else {
+                toast(`随身物品栏与寄存处已满，${itemName}×${res.left} 未能携带`);
+              }
+              return { ...prev, party: res.party, storage: added.list };
             });
             return undefined;
           }
@@ -8046,7 +8116,8 @@ const openShop = useCallback(async () => {
       const heroForRank = party.find((m) => m.name === ytLoaded.heroName);
       let ytForRegister = ytLoaded;
       if (heroForRank) {
-        const syncedRank = ytRankForKills(heroForRank.kills ?? 0);
+        const loadRanks = ytUniqueRanksFor([...party, ...loadReserve]);
+        const syncedRank = loadRanks[heroForRank.key] ?? ytRankForKills(heroForRank.kills ?? 0);
         if (syncedRank !== ytLoaded.rank) {
           ytForRegister = { ...ytLoaded, rank: syncedRank };
           rawYtCampaign = ytForRegister;
@@ -8058,10 +8129,13 @@ const openShop = useCallback(async () => {
     const ytActiveHero = ytCurrent?.active
       ? party.find((m) => m.name === ytCurrent.heroName) ?? null
       : null;
-    // 战役主角自动担任军师（兼容旧档未设军师 / 因 B 级智力 < 100 被清空的存档）。
+    // 战役主角自动担任军师（兼容旧档未设军师 / 因 B 级智力 < 100 被清空的存档）；
+    // 普通主线旧档若军师为空且队中有合格智将，同样自动补任，避免谋略整页无法使用。
     const loadAdviser = ytActiveHero
       ? ytActiveHero.id
-      : Number.isFinite(Number(save.adviser)) ? Number(save.adviser) : null;
+      : Number.isFinite(Number(save.adviser)) && save.adviser != null
+        ? Number(save.adviser)
+        : pickDefaultAdviser(party);
     const spMax = ytActiveHero ? levelMaxMp : adviserMaxMpOf(party, loadAdviser, levelMaxMp);
     setNpcWalk({});
     npcWalkRef.current = {};
@@ -8159,7 +8233,7 @@ const openShop = useCallback(async () => {
       // 极端损坏的云存档 / 手改存档不能让读档点击静默失败或留下白屏。
       toast("读取存档失败：存档数据异常");
     }
-  }, [adviserMaxMpOf, autoEquip, blockedAt, chapter2ReturnTarget, currentData, deliverSeasonRewards, giveItemToParty, makeMember, mutate, pushCloudSave, recalcHp, repairStoryParty, runAutoEvents, savePrefix, seedVisiblePartyTrail, spawnFor, toast, userId]);
+  }, [adviserMaxMpOf, autoEquip, blockedAt, chapter2ReturnTarget, currentData, deliverSeasonRewards, giveItemToParty, makeMember, mutate, pickDefaultAdviser, pushCloudSave, recalcHp, repairStoryParty, runAutoEvents, savePrefix, seedVisiblePartyTrail, spawnFor, toast, userId]);
 
   // 页面被移动端系统回收到后台并重载时，从 sessionStorage 的实时快照恢复探索画面；
   // 只在首次数据加载完成、仍停在标题时尝试一次，正常进游戏 / 主动回标题后不再触发。
@@ -8274,10 +8348,20 @@ const openShop = useCallback(async () => {
     return false;
   }, [adviserMaxMpOf, currentData, mutate, partyItemCount, takeItemFromParty, toast]);
 
-  /** 物品页按 J：单体道具进入选择武将阶段，全队道具直接使用。 */
+  /** 物品页按 J：单体道具进入选择武将阶段，全队道具直接使用；装备直接切到装备页穿戴。 */
   const beginInventoryItem = useCallback((name: string, memberIndex: number) => {
     const d = currentData();
     const item = d.items.get(name);
+    if (!item && d.equipment.get(name)) {
+      // 剧情获得的装备（如楼桑村猎叉、石斧、皮甲）放在随身物品栏里，不是丹药，
+      // 按 J 不应提示「不能在军帐中使用」，直接切到装备页并定位到当前武将。
+      mutate((prev) => prev.panel ? {
+        ...prev,
+        panel: { kind: "equipment", cursor: 0, member: memberIndex },
+      } : prev);
+      toast(`「${name}」是装备，已切到装备页`);
+      return;
+    }
     const kind = itemEffectKind(item);
     if (!item || !kind) { toast("该物品不能在军帐中使用"); return; }
     if (!itemNeedsSingleTarget(item)) {
@@ -9651,8 +9735,11 @@ const useSkillInfo = useCallback((name: string) => {
       if (slot?.item && slot.count > 0) stocked = giveItemToParty(stocked, slot.item, slot.count).party;
     }
     const equipped = autoEquip(stocked, true);
-    // 原版 GameConfig.adviserIndex：开局可以直接指定军师，-1 表示空。
-    const startAdviser = start.adviserIndex >= 0 ? equipped.party[start.adviserIndex]?.id ?? null : null;
+    // 原版 GameConfig.adviserIndex：开局可以直接指定军师，-1 表示空；
+    // 空军师会让整局无法使用谋略，因此这里自动补任队中智力最高且合格的武将。
+    const startAdviser = start.adviserIndex >= 0
+      ? equipped.party[start.adviserIndex]?.id ?? pickDefaultAdviser(equipped.party)
+      : pickDefaultAdviser(equipped.party);
     const startSpMax = adviserMaxMpOf(equipped.party, startAdviser, start.maxMp);
     ytReturnRef.current = null;
     mutate((prev) => ({
@@ -9722,7 +9809,7 @@ const useSkillInfo = useCallback((name: string) => {
     if (startScene) {
       // The prologue is rendered first; the first playable scene is 徐州宫殿.
     }
-  }, [adviserMaxMpOf, autoEquip, currentData, giveItemToParty, makeMember, mutate]);
+  }, [adviserMaxMpOf, autoEquip, currentData, giveItemToParty, makeMember, mutate, pickDefaultAdviser]);
 
   const proceedPrologue = useCallback(() => {
     const d = currentData();
@@ -11505,8 +11592,8 @@ const useSkillInfo = useCallback((name: string) => {
                           ?? data.palettes.get(eventName)
                           ?? null;
                         const dir = actor?.dir ?? ([0, -1] as [number, number]);
-                        // 子武将 MoveTo 时由 eventActors[].moving 驱动两帧行走，停下后回到站立帧。
-                        const animFrame = frameForDir(dir, actor?.moving ? npcClock % 2 : 0);
+                        // 子武将 MoveTo 时由 eventActors[].moving 驱动两帧行走，停下后按 /4 节拍播两帧待机。
+                        const animFrame = frameForDir(dir, actor?.moving ? npcClock % 2 : Math.floor(npcClock / 4) % 2);
                         const strip = visual!.strip;
                         const sprite = visual!.sprite;
                         if (!strip && !sprite) return null;
@@ -11870,6 +11957,7 @@ const useSkillInfo = useCallback((name: string) => {
                     <img
                       src={`/game-assets/kongming/effects/${battle.fx.spell.effect}/${String(battle.fx.spell.frame).padStart(2, "0")}.png`}
                       alt=""
+                      style={{ height: spellFxFrameHeight(battle.fx.spell.effect, battle.fx.spell.frame) }}
                     />
                   </span>
                 )}
@@ -11941,6 +12029,7 @@ const useSkillInfo = useCallback((name: string) => {
                       <img
                         src={`/game-assets/kongming/effects/${battle.fx.spell.effect}/${String(battle.fx.spell.frame).padStart(2, "0")}.png`}
                         alt=""
+                        style={{ height: spellFxFrameHeight(battle.fx.spell.effect, battle.fx.spell.frame) }}
                       />
                     </span>
                   )}
@@ -12658,12 +12747,14 @@ const useSkillInfo = useCallback((name: string) => {
                   return <div className={styles.panelBody}><p className={styles.emptyText}>尚无武将</p></div>;
                 }
                 const inParty = s.party.some((x) => x.key === m.key);
-                const combat = memberCombatStats(m, s.level);
+                const memberKills = Math.max(0, Math.floor(Number(m.kills) || 0));
+                const rosterRanks = ytUniqueRanksFor([...s.party, ...s.reserve]);
+                const assignedRankId = rosterRanks[m.key] ?? ytRankForKills(memberKills);
+                const combat = memberCombatStats(m, s.level, assignedRankId);
                 const skills = memberSkillsAtLevel(m, m.level);
                 const face = faceForProfile(m.profile);
                 const rarity = rarityOfStats(data.characters.get(m.name)?.stats);
-                const memberKills = Math.max(0, Math.floor(Number(m.kills) || 0));
-                const positionRank = ytRankOf(ytRankForKills(memberKills));
+                const positionRank = ytRankOf(assignedRankId);
                 const nextPosition = ytKillsToNextRank(memberKills);
                 const rows: [string, number, string?][] = [
                   ["武力", combat.str], ["智力", combat.ler], ["速度", combat.spd], ["兵力", combat.maxHp],
@@ -12730,8 +12821,9 @@ const useSkillInfo = useCallback((name: string) => {
                     </div>
                     <div className={styles.positionLine}>
                       <b>职位 {positionRank.name}</b>
-                      <span>对敌最后一击 {memberKills} 次{nextPosition ? ` · 距「${nextPosition.next.name}」还差 ${nextPosition.need} 次` : " · 已至最高职位"}</span>
-                      {positionRank.bonus > 0 && <small>职位加成：全属性 +{positionRank.bonus}（下列属性为加成后数值）</small>}
+                      <span>对敌最后一击 {memberKills} 次{nextPosition ? ` · 距「${nextPosition.next.name}」还差 ${nextPosition.need} 次` : " · 已至最高职位"}{assignedRankId !== ytRankForKills(memberKills) ? ` · 该职位已满，顺延为「${positionRank.name}」` : ""}</span>
+                      {positionRank.bonus > 0 && <small>职位加成：全属性 +{positionRank.bonus}（下列属性为加成后数值 · 同一职位仅一名武将）</small>}
+                      {positionRank.bonus <= 0 && <small>同一职位仅一名武将，布衣不限人数</small>}
                     </div>
                     <div className={styles.generalColumns}>
                       <section>

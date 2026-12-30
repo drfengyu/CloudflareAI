@@ -264,13 +264,16 @@ def build_910() -> MapCanvas:
         m.tree(tx, ty, variant=(tx + ty) % 2)
     # 村西篱笆根：加一截篱笆作为猎叉事件的可辨认标记
     m.cell(-9, 2, 47, 7, 10, block=True)
-    # 水井、篱笆菜园
+    # 水井、篱笆菜园（东头猎户家门前留一条南北土路，出门可直接下到村道）
     m.put(-3, 2, 47, 14, 5, 1, 1, block=True)
-    m.fence_h(3, 8, -3)
-    m.fence_h(3, 8, -5)
+    m.ground(6, -5, 6, -3, "dirt2")
+    m.fence_h(3, 5, -3)
+    m.fence_h(7, 8, -3)
+    m.fence_h(3, 5, -5)
+    m.fence_h(7, 8, -5)
     m.fence_v(3, -5, -3)
     m.fence_v(8, -5, -3)
-    for gx in range(4, 8):
+    for gx in (4, 5, 7):
         for gy in range(-4, -4 + 1):
             m.cell(gx, gy, 47, 8, 11, block=True)
     # 零散树木
@@ -283,7 +286,8 @@ def build_910() -> MapCanvas:
     # 关键格强制可通行
     for p in [(-2, -1), (-2, 1), (-1, 1), (0, 1), (5, 1), (5, 2), (-6, 1), (-5, -2), (-4, 1),
               (7, -6), (9, -6), (10, -6), (-9, -6), (2, 1), (3, 1), (4, 1), (1, -2), (0, -2), (-1, -2),
-              (0, 0), (0, 1), (0, 2), (1, 2), (1, 3), (-8, 2), (-8, 1)]:
+              (0, 0), (0, 1), (0, 2), (1, 2), (1, 3), (-8, 2), (-8, 1),
+              (-7, 2), (-7, 1), (-8, -2), (-8, -3), (6, -2), (6, -3), (6, -4), (6, -5), (-3, -4), (-3, -5)]:
         m.unblock(*p)
     # 草庐门（(5,2)）与入口之间的格子不能挡
     m.unblock_rect(4, 1, 6, 2)
@@ -316,6 +320,51 @@ def build_911() -> MapCanvas:
     # 织席机事件格 (2,1) 放一只草筐做可辨认标记（踩格先触发事件再判阻挡）
     m.put(2, 1, 76, 1, 2, 1, 1, block=True)
     return m
+
+
+def build_house_interior(level: int, name: str, variant: int) -> MapCanvas:
+    """楼桑村民居内饰（14×10）：沿用 level76 木地板 / 墙体，与刘家草庐同规格可进出。"""
+    m = MapCanvas(level, name, 14, 10)
+    for iy in range(10):
+        for ix in range(14):
+            wx, wy = m.x0 + ix, m.y1 - iy
+            if ix in (0, 13) or iy in (0, 1, 8, 9):
+                tile = crop_tile(76, ix, iy)
+                m.img.paste(tile, (ix * TILE, iy * TILE))
+                if not (iy == 9 and ix in (3, 4, 5)):
+                    m.block(wx, wy)
+            else:
+                tile = crop_tile(*TILES["floor76"])
+                m.img.paste(tile, (ix * TILE, iy * TILE))
+    layouts = [
+        [(-5, 1, 76, 1, 2, 2, 1), (-2, 1, 76, 4, 3, 1, 1), (4, 1, 76, 10, 7, 2, 1)],   # 917 刘老伯家
+        [(-6, 1, 76, 10, 7, 2, 1), (0, 1, 76, 4, 3, 1, 1), (3, 1, 76, 1, 2, 2, 1)],     # 918 张婶家
+        [(-5, 1, 76, 4, 3, 1, 1), (0, 1, 76, 10, 7, 2, 1), (4, 1, 76, 1, 2, 2, 1)],     # 919 猎户家
+        [(-5, 1, 76, 1, 2, 2, 1), (3, 1, 76, 4, 3, 1, 1)],                                # 920 村南空屋
+    ]
+    for (px, py, lv, i, j, w, h) in layouts[variant % len(layouts)]:
+        m.put(px, py, lv, i, j, w, h, block=True)
+    # 门洞（底边中间，与 911 刘家草庐一致：到达点 (-3,-4)，向下踩 (-3,-5) 出门）
+    for wx in (-3, -2, -1):
+        m.unblock(wx, -5)
+    m.unblock(-3, -4)
+    return m
+
+
+def build_917() -> MapCanvas:
+    return build_house_interior(917, "刘老伯家", 0)
+
+
+def build_918() -> MapCanvas:
+    return build_house_interior(918, "张婶家", 1)
+
+
+def build_919() -> MapCanvas:
+    return build_house_interior(919, "猎户家", 2)
+
+
+def build_920() -> MapCanvas:
+    return build_house_interior(920, "村南空屋", 3)
 
 
 def build_912() -> MapCanvas:
@@ -616,7 +665,8 @@ def build_903() -> MapCanvas:
 
 
 def build_all_maps():
-    builders = [build_901, build_902, build_903, build_910, build_911, build_912, build_915, build_916, build_913, build_914]
+    builders = [build_901, build_902, build_903, build_910, build_911, build_912, build_915, build_916, build_913, build_914,
+                build_917, build_918, build_919, build_920]
     metas = []
     for fn in builders:
         m = fn()
@@ -738,25 +788,61 @@ def build_events_and_scenes(metas: dict[int, dict]) -> list[dict]:
         transitions=[
             trans((10, -6), "涿郡官道", "south"),
             trans((5, 2), "刘家草庐", "door"),
+            trans((-7, 2), "刘老伯家", "door"),
+            trans((-8, -2), "张婶家", "door"),
+            trans((6, -2), "猎户家", "door"),
+            trans((-3, -4), "村南空屋", "door"),
         ],
         destinations=[
             dest((-2, -1), "start", (0, 1)),
             dest((-9, -6), "west", (1, 0)),
             dest((8, -6), "east", (-1, 0)),
             dest((5, 1), "caolu", (0, -1)),
+            dest((-7, 1), "laobo", (0, -1)),
+            dest((-8, -3), "zhangshen", (0, -1)),
+            dest((6, -3), "liehu", (0, -1)),
+            dest((-3, -5), "empty", (0, -1)),
         ],
         events=[
             ev(93001, 0, (-2, -1), names=[nm("刘老伯")], model="npc-老人", hideAfter=True),
             ev(93002, 1, (7, -6), names=[nm("黄巾游骑")], battles=["黄巾序-村口游骑"], hideAfter=True),
-            ev(93003, 2, (-2, 1), names=[nm("刘备", "刘备")], hide="YT_P0_MEET"),
-            ev(93004, 2, (-1, 1), names=[nm("关羽", "关羽")], hide="YT_P0_MEET"),
-            ev(93005, 2, (0, 1), names=[nm("张飞", "张飞")], hide="YT_P0_MEET"),
-            npc(93010, (-6, 1), "刘老伯", None, "npc-老人"),
+            ev(93003, 2, (-2, 1), names=[nm("刘备", "刘备")], show="YT_P0_FIGHT", hide="YT_P0_MEET"),
+            ev(93004, 2, (-1, 1), names=[nm("关羽", "关羽")], show="YT_P0_FIGHT", hide="YT_P0_MEET"),
+            ev(93005, 2, (0, 1), names=[nm("张飞", "张飞")], show="YT_P0_FIGHT", hide="YT_P0_MEET"),
+            npc(93010, (-5, 1), "刘老伯", None, "npc-老人"),
             npc(93011, (-5, -2), "张婶", None, "npc-女子"),
             npc(93012, (-4, 1), "赵伯", None, "npc-中年"),
             ev(93013, 3, (-9, 2), hideAfter=True),
             ev(93007, 3, (9, -6), hide="YT_P0_MEET", hideAfter=True),
         ],
+    ))
+
+    # ---- 917 刘老伯家 ----
+    scenes.append(make_scene(
+        metas[917], start=(-3, -4), previous="楼桑村", bgm="Village",
+        transitions=[trans((-3, -5), "楼桑村", "laobo")],
+        destinations=[dest((-3, -4), "door", (0, 1))],
+    ))
+
+    # ---- 918 张婶家 ----
+    scenes.append(make_scene(
+        metas[918], start=(-3, -4), previous="楼桑村", bgm="Village",
+        transitions=[trans((-3, -5), "楼桑村", "zhangshen")],
+        destinations=[dest((-3, -4), "door", (0, 1))],
+    ))
+
+    # ---- 919 猎户家 ----
+    scenes.append(make_scene(
+        metas[919], start=(-3, -4), previous="楼桑村", bgm="Village",
+        transitions=[trans((-3, -5), "楼桑村", "liehu")],
+        destinations=[dest((-3, -4), "door", (0, 1))],
+    ))
+
+    # ---- 920 村南空屋 ----
+    scenes.append(make_scene(
+        metas[920], start=(-3, -4), previous="楼桑村", bgm="Village",
+        transitions=[trans((-3, -5), "楼桑村", "empty")],
+        destinations=[dest((-3, -4), "door", (0, 1))],
     ))
 
     # ---- 911 刘家草庐 ----
@@ -1114,6 +1200,7 @@ end;
 LUA["93013"] = r'''-- 910 村西猎叉
 Talk(-100, "篱笆根下压着一把沾满泥的猎叉，叉尖还绑着半截红布。");
 AddItem("猎叉", 1);
+Talk(-100, "（获得装备「猎叉」，可在部将→装备页为武将穿戴。）");
 SetEvent("YT_P0_FORK", 1);
 FinishCurrentEvent();
 '''
@@ -1478,9 +1565,10 @@ def main():
     (OUT_DIR / "battle-events.json").write_text(json.dumps(be, ensure_ascii=False, indent=1), encoding="utf-8")
 
     # 预览（临时目录，用完清理）
-    preview_dir = Path(r"D:\tmp\ka2")
+    preview_dir = Path(r"D:\tmp\ka3")
     preview_dir.mkdir(parents=True, exist_ok=True)
-    preview = Image.new("RGB", (5 * 480, 2 * 360), (30, 30, 30))
+    rows = (len(metas) + 4) // 5
+    preview = Image.new("RGB", (5 * 480, rows * 360), (30, 30, 30))
     for k, meta in enumerate(metas.values()):
         im = Image.open(MAP_DIR / f"level{meta['level']}.png")
         im.thumbnail((470, 350), Image.NEAREST)

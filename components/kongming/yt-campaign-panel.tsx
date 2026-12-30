@@ -330,7 +330,7 @@ export function YtCampaignPanel({
 
       <HeroCard data={data} campaign={activeCampaign} />
 
-      <div className={styles.sectionTitle}><h4>职位特权与评级升阶 <small>职位按对敌最后一击累计击杀数晋升（3 / 8 / 15 / 25 / 40）；评级需满足条件并消耗主角碎片与道具</small></h4></div>
+      <div className={styles.sectionTitle}><h4>职位特权与评级升阶 <small>职位按对敌最后一击累计击杀数晋升（{YT_RANKS.slice(1).map((r) => r.killsRequired).join(" / ")}）；同一职位仅可一名武将担任（布衣不限），评级需满足条件并消耗主角碎片与更多丹药</small></h4></div>
       <div className={styles.growthGrid}>
         <div className={styles.growthCard}>
           <header>

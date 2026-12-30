@@ -1327,7 +1327,9 @@
   left: calc(4.6% + var(--km-pos, 0%));
   width: 9.2%;
   top: 76%;
-  height: 60%;
+  /* 与 .battleSprite 同高同底（46% 高、top 76% + translateY(-50%)），
+     底边正好落在角色脚底；此前 60% 会让特效底边比脚底低一截。 */
+  height: 46%;
   transform: translateY(-50%);
   display: flex;
   align-items: flex-end;

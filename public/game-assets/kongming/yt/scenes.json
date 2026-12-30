@@ -377,7 +377,7 @@
    "h": 18,
    "scale": 32
   },
-  "blockedMask": "//9/AAAYAAAWCJB7gHce+F0QBgYAwD0Abw/AOzgABh6/AcBvAPAbAAAUAKABAOD//w8=",
+  "blockedMask": "//9/AAAYAAAWCJB7gHce+F0QBgYAwD0Abw/AOzgABh63AcBtAHAbAAAUAKABAOD//w8=",
   "boxes": [],
   "events": [
    {
@@ -442,7 +442,7 @@
       "profile": "刘备"
      }
     ],
-    "show": "",
+    "show": "YT_P0_FIGHT",
     "hide": "YT_P0_MEET",
     "chapter": null,
     "battles": [],
@@ -464,7 +464,7 @@
       "profile": "关羽"
      }
     ],
-    "show": "",
+    "show": "YT_P0_FIGHT",
     "hide": "YT_P0_MEET",
     "chapter": null,
     "battles": [],
@@ -486,7 +486,7 @@
       "profile": "张飞"
      }
     ],
-    "show": "",
+    "show": "YT_P0_FIGHT",
     "hide": "YT_P0_MEET",
     "chapter": null,
     "battles": [],
@@ -497,7 +497,7 @@
     "id": "93010",
     "when": 2,
     "pos": [
-     -6,
+     -5,
      1
     ],
     "go": 0,
@@ -620,6 +620,50 @@
     "tag": "door",
     "destTag": 0,
     "when": 1
+   },
+   {
+    "pos": [
+     -7,
+     2
+    ],
+    "type": 0,
+    "scene": "刘老伯家",
+    "tag": "door",
+    "destTag": 0,
+    "when": 1
+   },
+   {
+    "pos": [
+     -8,
+     -2
+    ],
+    "type": 0,
+    "scene": "张婶家",
+    "tag": "door",
+    "destTag": 0,
+    "when": 1
+   },
+   {
+    "pos": [
+     6,
+     -2
+    ],
+    "type": 0,
+    "scene": "猎户家",
+    "tag": "door",
+    "destTag": 0,
+    "when": 1
+   },
+   {
+    "pos": [
+     -3,
+     -4
+    ],
+    "type": 0,
+    "scene": "村南空屋",
+    "tag": "door",
+    "destTag": 0,
+    "when": 1
    }
   ],
   "destinations": [
@@ -674,6 +718,58 @@
      -1
     ],
     "perm": false
+   },
+   {
+    "pos": [
+     -7,
+     1
+    ],
+    "tag": "laobo",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     -8,
+     -3
+    ],
+    "tag": "zhangshen",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     6,
+     -3
+    ],
+    "tag": "liehu",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     -3,
+     -5
+    ],
+    "tag": "empty",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
    }
   ],
   "chests": [],
@@ -682,6 +778,230 @@
    -1
   ],
   "previous": "",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "hasBoat": false,
+  "bgm": "Village"
+ },
+ {
+  "level": 917,
+  "id": "level917",
+  "name": "刘老伯家",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level917.png",
+   "x": -7,
+   "y": -5,
+   "w": 14,
+   "h": 10,
+   "scale": 32
+  },
+  "blockedMask": "////HwC24AFgABgABoDv/+EP",
+  "boxes": [],
+  "events": [],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     -3,
+     -5
+    ],
+    "type": 0,
+    "scene": "楼桑村",
+    "tag": "laobo",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -3,
+     -4
+    ],
+    "tag": "door",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -3,
+   -4
+  ],
+  "previous": "楼桑村",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "hasBoat": false,
+  "bgm": "Village"
+ },
+ {
+  "level": 918,
+  "id": "level918",
+  "name": "张婶家",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level918.png",
+   "x": -7,
+   "y": -5,
+   "w": 14,
+   "h": 10,
+   "scale": 32
+  },
+  "blockedMask": "////HwAesgFgABgABoDv/+EP",
+  "boxes": [],
+  "events": [],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     -3,
+     -5
+    ],
+    "type": 0,
+    "scene": "楼桑村",
+    "tag": "zhangshen",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -3,
+     -4
+    ],
+    "tag": "door",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -3,
+   -4
+  ],
+  "previous": "楼桑村",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "hasBoat": false,
+  "bgm": "Village"
+ },
+ {
+  "level": 919,
+  "id": "level919",
+  "name": "猎户家",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level919.png",
+   "x": -7,
+   "y": -5,
+   "w": 14,
+   "h": 10,
+   "scale": 32
+  },
+  "blockedMask": "////HwAW5gFgABgABoDv/+EP",
+  "boxes": [],
+  "events": [],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     -3,
+     -5
+    ],
+    "type": 0,
+    "scene": "楼桑村",
+    "tag": "liehu",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -3,
+     -4
+    ],
+    "tag": "door",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -3,
+   -4
+  ],
+  "previous": "楼桑村",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "hasBoat": false,
+  "bgm": "Village"
+ },
+ {
+  "level": 920,
+  "id": "level920",
+  "name": "村南空屋",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level920.png",
+   "x": -7,
+   "y": -5,
+   "w": 14,
+   "h": 10,
+   "scale": 32
+  },
+  "blockedMask": "////HwA2kAFgABgABoDv/+EP",
+  "boxes": [],
+  "events": [],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     -3,
+     -5
+    ],
+    "type": 0,
+    "scene": "楼桑村",
+    "tag": "empty",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -3,
+     -4
+    ],
+    "tag": "door",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -3,
+   -4
+  ],
+  "previous": "楼桑村",
   "isWorld": false,
   "isCave": false,
   "terrain": 256,

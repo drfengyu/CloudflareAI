@@ -152,34 +152,34 @@ export const YT_RANKS: YtRankDef[] = [
     id: "buyi", name: "布衣", bonus: 0, killsRequired: 0,
     desc: "无名小卒，凭一腔血性入世。",
     victoryGoldPct: 0, victoryExpPct: 0, partyAtkPct: 0, partyDefPct: 0, postHealPct: 0,
-    privilege: "尚无职位特权；累计对敌最后一击 3 次晋升什长。",
+    privilege: "尚无职位特权；累计对敌最后一击 6 次晋升什长。",
   },
   {
-    id: "shizhang", name: "什长", bonus: 2, killsRequired: 3,
+    id: "shizhang", name: "什长", bonus: 2, killsRequired: 6,
     desc: "领十人，全属性 +2，开始有人喊你的名字。",
     victoryGoldPct: 10, victoryExpPct: 10, partyAtkPct: 0, partyDefPct: 0, postHealPct: 0,
     privilege: "什长军饷：战斗胜利金 +10%、经验 +10%。",
   },
   {
-    id: "tunzhang", name: "屯长", bonus: 4, killsRequired: 8,
+    id: "tunzhang", name: "屯长", bonus: 4, killsRequired: 18,
     desc: "领一屯，全属性 +4。",
     victoryGoldPct: 20, victoryExpPct: 20, partyAtkPct: 0, partyDefPct: 0, postHealPct: 0.05,
     privilege: "屯长军饷：胜利金/经验 +20%，战后全队存活武将回复 5% 兵力。",
   },
   {
-    id: "bairen", name: "百人将", bonus: 7, killsRequired: 15,
+    id: "bairen", name: "百人将", bonus: 7, killsRequired: 36,
     desc: "领百人，全属性 +7。",
     victoryGoldPct: 30, victoryExpPct: 30, partyAtkPct: 3, partyDefPct: 0, postHealPct: 0.05,
     privilege: "百人将号令：胜利金/经验 +30%，全队攻击 +3%，战后回复 5% 兵力。",
   },
   {
-    id: "junma", name: "军司马", bonus: 10, killsRequired: 25,
+    id: "junma", name: "军司马", bonus: 10, killsRequired: 60,
     desc: "领一部，全属性 +10。",
     victoryGoldPct: 40, victoryExpPct: 40, partyAtkPct: 6, partyDefPct: 6, postHealPct: 0.08,
     privilege: "军司马军令：胜利金/经验 +40%，全队攻防 +6%，战后回复 8% 兵力。",
   },
   {
-    id: "xiaowei", name: "校尉", bonus: 14, killsRequired: 40,
+    id: "xiaowei", name: "校尉", bonus: 14, killsRequired: 90,
     desc: "独当一面，全属性 +14。",
     victoryGoldPct: 60, victoryExpPct: 60, partyAtkPct: 10, partyDefPct: 10, postHealPct: 0.1,
     privilege: "校尉威仪：胜利金/经验 +60%，全队攻防 +10%，战后回复 10% 兵力。",
@@ -214,6 +214,29 @@ export function ytKillsToNextRank(kills: number | undefined): { next: YtRankDef;
   return null;
 }
 
+/**
+ * 同一职位同时只能由一名武将担任：按击杀数从高到低依次落位，
+ * 已被更高击杀者占用的职位向下顺延（最低为「布衣」，布衣不限人数）。
+ * 返回 member.key → 实际担任的职位。
+ */
+export function ytUniqueRanksFor(
+  members: { key: string; kills?: number }[],
+): Record<string, YtRankId> {
+  const entries = members.map((m, idx) => {
+    const kills = Math.max(0, Math.floor(Number(m.kills) || 0));
+    return { key: m.key, idx, kills, eligible: ytRankIndex(ytRankForKills(kills)) };
+  }).sort((a, b) => b.eligible - a.eligible || b.kills - a.kills || a.idx - b.idx);
+  const taken = new Set<number>();
+  const out: Record<string, YtRankId> = {};
+  for (const e of entries) {
+    let r = e.eligible;
+    while (r > 0 && taken.has(r)) r -= 1;
+    if (r > 0) taken.add(r);
+    out[e.key] = YT_RANKS[r].id;
+  }
+  return out;
+}
+
 /* ------------------------------------------------------------------ */
 /* 主角评级与升阶（B → A → S → SS → SSS）                              */
 /* ------------------------------------------------------------------ */
@@ -243,25 +266,25 @@ export const YT_GRADES: YtGradeDef[] = [
   {
     id: "B", name: "B · 凡才", statBonus: 0, atkBonus: 0, defBonus: 0,
     desc: "乱世里的无名之辈，属性随机但仍有成长余地。",
-    nextReq: { chapter: "c1", rank: "shizhang", level: 3, shards: 5, items: [{ name: "赤心丹", count: 2 }] },
+    nextReq: { chapter: "c1", rank: "shizhang", level: 5, shards: 10, items: [{ name: "赤心丹", count: 5 }, { name: "伤药", count: 3 }] },
     nextLabel: "A · 良将",
   },
   {
     id: "A", name: "A · 良将", statBonus: 5, atkBonus: 2, defBonus: 2,
     desc: "初露锋芒：武力/智力/速度各 +5，攻防 +2。",
-    nextReq: { chapter: "c2", rank: "tunzhang", level: 5, shards: 10, items: [{ name: "银仙丹", count: 1 }] },
+    nextReq: { chapter: "c2", rank: "tunzhang", level: 10, shards: 20, items: [{ name: "银仙丹", count: 3 }, { name: "金仙丹", count: 1 }] },
     nextLabel: "S · 名将",
   },
   {
     id: "S", name: "S · 名将", statBonus: 12, atkBonus: 5, defBonus: 4,
     desc: "名动一方：武力/智力/速度各 +12，攻防 +5/+4。",
-    nextReq: { chapter: "c4", rank: "junma", level: 8, shards: 20, items: [{ name: "智复丹", count: 1 }, { name: "金仙丹", count: 1 }] },
+    nextReq: { chapter: "c4", rank: "junma", level: 18, shards: 40, items: [{ name: "智复丹", count: 3 }, { name: "金仙丹", count: 3 }] },
     nextLabel: "SS · 虎将",
   },
   {
     id: "SS", name: "SS · 虎将", statBonus: 22, atkBonus: 8, defBonus: 6,
     desc: "虎臣之姿：武力/智力/速度各 +22，攻防 +8/+6。",
-    nextReq: { chapter: "c5", rank: "xiaowei", level: 12, shards: 40, items: [{ name: "招魂丹", count: 2 }, { name: "金仙丹", count: 1 }] },
+    nextReq: { chapter: "c5", rank: "xiaowei", level: 25, shards: 80, items: [{ name: "招魂丹", count: 5 }, { name: "金仙丹", count: 5 }] },
     nextLabel: "SSS · 无双",
   },
   {
