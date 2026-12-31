@@ -285,6 +285,8 @@ export interface Scene {
   isWorld: boolean;
   isCave: boolean;
   terrain: number;
+  /** 黄巾战役等自建野外场景：允许触发野外遭遇战（即使不是原版洞窟/大地图）。 */
+  wild?: boolean;
   hasBoat: boolean;
 }
 
@@ -600,9 +602,9 @@ export function npcMotionFor(
   if (level === 32 && String(eventId) === "12057") {
     return { speed: 0, wait: 2.5, area: [0, 0], dirs: [0, 1, 2, 3], base: [8, 4], face: 0, strip: "中年" };
   }
-  // 黄巾起义真剧情线（901–914）：原版 npc-motion 没有这批自定义事件，
+  // 黄巾起义真剧情线（901–933）：原版 npc-motion 没有这批自定义事件，
   // 全部补回动态待机/漫步状态（用事件自身 pos 作为活动中心），避免只画条带第 0 帧变成静态贴图。
-  if (level >= 901 && level <= 914 && pos) {
+  if (level >= 901 && level <= 999 && pos) {
     if (YT_SCRIPT_ONLY_EVENTS.has(String(eventId))) return null;
     const stationary = YT_STATIONARY_EVENTS.has(String(eventId));
     return {
@@ -620,12 +622,18 @@ export function npcMotionFor(
 /** 黄巾战役里纯踩格/剧情脚本事件：没有可见主体，不生成漫步状态。 */
 const YT_SCRIPT_ONLY_EVENTS = new Set([
   "93006", "93007", "93013", "93063", "93110", "93124", "93125",
+  // 第二至第五章开场旁白、关门提示、章节自动旁白（无可见立绘）
+  "93201", "93210", "93220", "93222",
+  "93301", "93310", "93313", "93320",
+  "93401", "93410", "93424",
+  "93501", "93510", "93513",
 ]);
 
 /** 黄巾战役里应原地待机（播放待机两帧、不四处走）的关键人物 / 守卫；敌方战斗事件不在此列，会巡逻移动。 */
 const YT_STATIONARY_EVENTS = new Set([
   "93001", "93003", "93004", "93005", "93064", "93071", "93101", "93102",
   "93120", "93121", "93130",
+  "93202", "93230", "93302", "93430", "93520",
 ]);
 
 /** 原版 NPC GameObject 名尾部的显示名（`NPC(1,-6) 妇女1` → `妇女1`）。 */

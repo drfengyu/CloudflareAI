@@ -126,6 +126,8 @@ import {
   ytKillsToNextRank,
   ytRollIdentity,
   ytUniqueRanksFor,
+  ytWildPoolFor,
+  ytWildStarRangeFor,
   type YtCampaignSnapshot,
   type YtCampaignState,
   type YtChapterId,
@@ -1970,8 +1972,9 @@ function mergeCloudSaves(
 
 function saveLabel(save: SavePayload | null) {
   if (!save) return "存档为空";
-  const d = new Date(save.savedAt);
-  return `${chapterName(save.chapter)} · Lv${save.level} · ${save.sceneName || "未知场景"}`;
+  const yt = save.ytCampaign?.active ? save.ytCampaign : null;
+  const progress = yt ? `黄巾起义 · ${ytProgressLabel(yt)}` : chapterName(save.chapter);
+  return `${progress} · Lv${save.level} · ${save.sceneName || "未知场景"}`;
 }
 
 function baseName(name: string) {
@@ -4740,13 +4743,16 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
       const storyStar = !wild && !towerFloor && storyReal && Number.isFinite(Number(storyReal.star))
         ? Math.max(1, Math.min(ENEMY_MAX_STAR, Math.round(Number(storyReal.star))))
         : 0;
+      const ytWildRange = wild && s.ytCampaign?.active ? ytWildStarRangeFor(s.ytCampaign.chapter) : null;
       const star = towerFloor > 0
         ? towerEnemyStarForFloor(towerFloor)
         : storyStar > 0
           ? storyStar
           : !wild
             ? ENEMY_MAX_STAR
-            : 1 + Math.floor(Math.random() * ENEMY_MAX_STAR);
+            : ytWildRange
+              ? ytWildRange[0] + Math.floor(Math.random() * (ytWildRange[1] - ytWildRange[0] + 1))
+              : 1 + Math.floor(Math.random() * ENEMY_MAX_STAR);
       // 原版敌方谋略不是从角色可学表里挑的：BattleCharacterData.enemySkills 指向
       // EnemySkills 资产（含该敌将的谋略点与火 / 水 / 木 / 回复计策）。没有配表的
       // 杂兵才退回角色自身可学计策里等级最低的几手；千层塔智力 >100 的敌将统一走适配。
@@ -6264,7 +6270,8 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
     const s = snapRef.current;
     // 剧情 / 战斗 / 弹窗 / 切场期间绝不能插入野外遭遇，否则会把正在进行的流程顶掉。
     if (s.screen !== "field" || s.dialogue || s.battle || s.panel || s.shop || s.coupon || s.room || locked.current || sceneSwitchingRef.current) return false;
-    if (!scene.isWorld && !scene.isCave) return false;
+    if (!scene.isWorld && !scene.isCave && !scene.wild) return false;
+    const ytActive = s.ytCampaign?.active ? s.ytCampaign : null;
     const step = s.meetStep + 1;
     mutate((prev) => ({ ...prev, meetStep: step }));
     const special =
@@ -6287,7 +6294,7 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
       else if (roll >= 35) offset = 0;
       else if (roll >= 15) offset = -1;
       const count = clamp(alive + offset, 1, 5);
-      const chapterPool = [...(ch?.generals ?? [])].map(cleanEnemyGeneralName).filter(Boolean);
+      const chapterPool = (ytActive ? ytWildPoolFor(ytActive.chapter) : [...(ch?.generals ?? [])].map(cleanEnemyGeneralName)).filter(Boolean);
       const defeatedPool = s.defeatedEnemies.filter((n) => d.characters.has(n) && !GENERIC_ENEMY_NAMES.has(n));
       // 当前章节敌将 + 所有已战胜过的敌将（含千层塔里赢过的）都进入野外遭遇池。
       const pool = Array.from(new Set([...chapterPool, ...defeatedPool]));
@@ -6314,6 +6321,11 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
       const terrain = scene.terrain ?? 2;
       let generic = terrain & 8 ? "海贼" : terrain & 0x14 ? "山贼" : "兵士";
       if (generic === "兵士" && ch && Math.random() * 100 < (ch.solidRatio ?? 0)) generic = ch.changeTo ?? generic;
+      if (ytActive) {
+        // 黄巾战役野外遭遇只抽黄巾系敌军，避免把主线徐州/荆州敌将带进战役。
+        const ytGeneric: Record<string, string> = { c3: "黄巾符兵", c4: "黄巾祭兵", c5: "黄巾亲卫" };
+        generic = ytGeneric[ytActive.chapter] ?? "黄巾斥候";
+      }
       const enemies = [...picked];
       while (enemies.length < count) enemies.push(generic);
       void runBattle(enemies, { wild: true });
@@ -11847,7 +11859,7 @@ const useSkillInfo = useCallback((name: string) => {
               <div className={styles.fieldHud}>
                 <div className={styles.fieldHudTop}>
                   <div className={styles.fieldHudPlace}>
-                    <small>{chapterName(s.chapter)}</small>
+                    <small>{s.ytCampaign?.active ? ytProgressLabel(s.ytCampaign) : chapterName(s.chapter)}</small>
                     <strong>{scene.name}</strong>
                   </div>
                   <div className={styles.fieldHudRight}>

@@ -221,5 +221,259 @@
   "tempTeam": false,
   "thirds": 0,
   "withDrawnRate": 0
+ },
+ "黄巾2-营门守将": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "站住！营门重地，闲人止步！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "让开，否则连营门一起拆了。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾2-波才彭脱": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "几个乡勇也敢夜袭我波才的大营？"
+       },
+       {
+        "index": -2,
+        "name": "",
+        "our": false,
+        "text": "波将军，粮道那边也起火了！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "今夜就是你们的中军帐。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾3-阳城守卒": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "阳城乃人公将军道场，符水护体，刀枪不入！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "装神弄鬼，先破了你们的阵。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾3-张宝妖阵": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "凡人，也敢踏我的坛？黄天在上，刀兵不侵！"
+       },
+       {
+        "index": 3,
+        "name": "",
+        "our": true,
+        "text": "符纸挡不住刀，更挡不住人。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾4-祭坛张梁": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "兄长的事业，岂容你们这些蝼蚁践踏！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "祭坛的血腥气，今天该散了。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾4-大贤良师张角": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "苍天已死，黄天当立……便是病躯，也轮不到你们放肆。"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "你烧了那么多村子，该有个了结。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾5-宛城外城": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "宛城已是死地，进来的人一个也别想走！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "死地？那就从你这里开条活路。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾5-宛城余烬": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "大贤良师死了，可黄巾的魂没死！要过去，先问过我手里这杆枪！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "龚都，放下兵器。这仗已经打完了。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
  }
 }

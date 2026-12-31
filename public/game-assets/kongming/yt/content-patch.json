@@ -176,6 +176,192 @@
    "modelTexture": "51"
   },
   {
+   "id": 9118,
+   "name": "黄巾督军",
+   "style": "",
+   "source": "yt",
+   "critRate": 10,
+   "critPower": 1.2,
+   "fixedHp": 0,
+   "weapon": 1,
+   "terrain": 0,
+   "readyX": 1,
+   "stats": [
+    0,
+    0,
+    0,
+    0,
+    125,
+    60,
+    70
+   ],
+   "hpLevel": null,
+   "skills": [],
+   "profile": "黄巾贼",
+   "modelTexture": "51"
+  },
+  {
+   "id": 9119,
+   "name": "黄巾术士",
+   "style": "",
+   "source": "yt",
+   "critRate": 10,
+   "critPower": 1.2,
+   "fixedHp": 0,
+   "weapon": 1,
+   "terrain": 0,
+   "readyX": 1,
+   "stats": [
+    0,
+    0,
+    0,
+    0,
+    70,
+    110,
+    60
+   ],
+   "hpLevel": null,
+   "skills": [
+    "炼火计",
+    "赤心计",
+    "水途计",
+    "落木计"
+   ],
+   "profile": "黄巾贼",
+   "modelTexture": "51"
+  },
+  {
+   "id": 9120,
+   "name": "黄巾符兵",
+   "style": "",
+   "source": "yt",
+   "critRate": 10,
+   "critPower": 1.2,
+   "fixedHp": 0,
+   "weapon": 1,
+   "terrain": 0,
+   "readyX": 1,
+   "stats": [
+    0,
+    0,
+    0,
+    0,
+    95,
+    80,
+    65
+   ],
+   "hpLevel": null,
+   "skills": [
+    "赤心计",
+    "落木计"
+   ],
+   "profile": "黄巾贼",
+   "modelTexture": "51"
+  },
+  {
+   "id": 9121,
+   "name": "黄巾祭兵",
+   "style": "",
+   "source": "yt",
+   "critRate": 10,
+   "critPower": 1.2,
+   "fixedHp": 0,
+   "weapon": 1,
+   "terrain": 0,
+   "readyX": 1,
+   "stats": [
+    0,
+    0,
+    0,
+    0,
+    115,
+    85,
+    65
+   ],
+   "hpLevel": null,
+   "skills": [
+    "炼火计",
+    "赤心计"
+   ],
+   "profile": "黄巾贼",
+   "modelTexture": "51"
+  },
+  {
+   "id": 9122,
+   "name": "黄巾亲卫",
+   "style": "",
+   "source": "yt",
+   "critRate": 10,
+   "critPower": 1.2,
+   "fixedHp": 0,
+   "weapon": 1,
+   "terrain": 0,
+   "readyX": 1,
+   "stats": [
+    0,
+    0,
+    0,
+    0,
+    140,
+    70,
+    85
+   ],
+   "hpLevel": null,
+   "skills": [],
+   "profile": "黄巾贼",
+   "modelTexture": "51"
+  },
+  {
+   "id": 9123,
+   "name": "黄巾悍将",
+   "style": "",
+   "source": "yt",
+   "critRate": 10,
+   "critPower": 1.2,
+   "fixedHp": 0,
+   "weapon": 1,
+   "terrain": 0,
+   "readyX": 1,
+   "stats": [
+    0,
+    0,
+    0,
+    0,
+    150,
+    65,
+    80
+   ],
+   "hpLevel": null,
+   "skills": [],
+   "profile": "黄巾贼",
+   "modelTexture": "51"
+  },
+  {
+   "id": 9124,
+   "name": "黄巾渠帅",
+   "style": "",
+   "source": "yt",
+   "critRate": 10,
+   "critPower": 1.2,
+   "fixedHp": 0,
+   "weapon": 1,
+   "terrain": 0,
+   "readyX": 1,
+   "stats": [
+    0,
+    0,
+    0,
+    0,
+    145,
+    90,
+    85
+   ],
+   "hpLevel": null,
+   "skills": [],
+   "profile": "黄巾贼",
+   "modelTexture": "51"
+  },
+  {
    "id": 9802,
    "name": "赵大牛",
    "style": "",
@@ -378,7 +564,7 @@
    "cityDef": 0.5,
    "hasCityDef": false,
    "money": 60,
-   "exp": 25,
+   "exp": -1,
    "startAttack": 1,
    "formation": "散开阵",
    "enemies": [
@@ -399,7 +585,7 @@
    "cityDef": 0.5,
    "hasCityDef": false,
    "money": 60,
-   "exp": 25,
+   "exp": -1,
    "startAttack": 1,
    "formation": "散开阵",
    "enemies": [
@@ -420,7 +606,7 @@
    "cityDef": 0.5,
    "hasCityDef": false,
    "money": 60,
-   "exp": 25,
+   "exp": -1,
    "startAttack": 1,
    "formation": "散开阵",
    "enemies": [
@@ -441,7 +627,7 @@
    "cityDef": 0.5,
    "hasCityDef": false,
    "money": 60,
-   "exp": 25,
+   "exp": -1,
    "startAttack": 1,
    "formation": "散开阵",
    "enemies": [
@@ -462,7 +648,7 @@
    "cityDef": 0.5,
    "hasCityDef": false,
    "money": 80,
-   "exp": 35,
+   "exp": -1,
    "startAttack": 1,
    "formation": "散开阵",
    "enemies": [
@@ -483,7 +669,7 @@
    "cityDef": 0.55,
    "hasCityDef": false,
    "money": 120,
-   "exp": 45,
+   "exp": -1,
    "startAttack": 1,
    "formation": "散开阵",
    "enemies": [
@@ -505,13 +691,193 @@
    "cityDef": 0.6,
    "hasCityDef": false,
    "money": 200,
-   "exp": 90,
+   "exp": -1,
    "startAttack": 1,
    "formation": "散开阵",
    "enemies": [
     "程远志",
     "邓茂",
     "黄巾力士"
+   ],
+   "random": false,
+   "randomNum": 5,
+   "auto": false,
+   "scripts": []
+  },
+  {
+   "name": "黄巾2-营门守将",
+   "id": 9208,
+   "type": 2,
+   "terrain": 256,
+   "property": 0,
+   "cityDef": 0.55,
+   "hasCityDef": false,
+   "money": 160,
+   "exp": -1,
+   "startAttack": 1,
+   "formation": "散开阵",
+   "enemies": [
+    "黄巾督军",
+    "黄巾力士",
+    "黄巾哨长"
+   ],
+   "random": false,
+   "randomNum": 5,
+   "auto": false,
+   "scripts": []
+  },
+  {
+   "name": "黄巾2-波才彭脱",
+   "id": 9209,
+   "type": 2,
+   "terrain": 256,
+   "property": 0,
+   "cityDef": 0.6,
+   "hasCityDef": false,
+   "money": 260,
+   "exp": -1,
+   "startAttack": 1,
+   "formation": "散开阵",
+   "enemies": [
+    "波才",
+    "彭脱",
+    "黄巾力士"
+   ],
+   "random": false,
+   "randomNum": 5,
+   "auto": false,
+   "scripts": []
+  },
+  {
+   "name": "黄巾3-阳城守卒",
+   "id": 9210,
+   "type": 2,
+   "terrain": 256,
+   "property": 0,
+   "cityDef": 0.55,
+   "hasCityDef": false,
+   "money": 180,
+   "exp": -1,
+   "startAttack": 1,
+   "formation": "散开阵",
+   "enemies": [
+    "黄巾符兵",
+    "黄巾术士",
+    "黄巾祭兵"
+   ],
+   "random": false,
+   "randomNum": 5,
+   "auto": false,
+   "scripts": []
+  },
+  {
+   "name": "黄巾3-张宝妖阵",
+   "id": 9211,
+   "type": 2,
+   "terrain": 256,
+   "property": 0,
+   "cityDef": 0.6,
+   "hasCityDef": false,
+   "money": 300,
+   "exp": -1,
+   "startAttack": 1,
+   "formation": "散开阵",
+   "enemies": [
+    "张宝",
+    "黄巾术士",
+    "黄巾符兵",
+    "黄巾祭兵"
+   ],
+   "random": false,
+   "randomNum": 5,
+   "auto": false,
+   "scripts": []
+  },
+  {
+   "name": "黄巾4-祭坛张梁",
+   "id": 9212,
+   "type": 2,
+   "terrain": 256,
+   "property": 0,
+   "cityDef": 0.6,
+   "hasCityDef": false,
+   "money": 340,
+   "exp": -1,
+   "startAttack": 1,
+   "formation": "散开阵",
+   "enemies": [
+    "张梁",
+    "黄巾力士",
+    "黄巾祭兵",
+    "黄巾术士"
+   ],
+   "random": false,
+   "randomNum": 5,
+   "auto": false,
+   "scripts": []
+  },
+  {
+   "name": "黄巾4-大贤良师张角",
+   "id": 9213,
+   "type": 2,
+   "terrain": 256,
+   "property": 0,
+   "cityDef": 0.65,
+   "hasCityDef": false,
+   "money": 400,
+   "exp": -1,
+   "startAttack": 1,
+   "formation": "散开阵",
+   "enemies": [
+    "张角",
+    "黄巾亲卫",
+    "黄巾术士",
+    "黄巾祭兵"
+   ],
+   "random": false,
+   "randomNum": 5,
+   "auto": false,
+   "scripts": []
+  },
+  {
+   "name": "黄巾5-宛城外城",
+   "id": 9214,
+   "type": 2,
+   "terrain": 256,
+   "property": 0,
+   "cityDef": 0.55,
+   "hasCityDef": false,
+   "money": 380,
+   "exp": -1,
+   "startAttack": 1,
+   "formation": "散开阵",
+   "enemies": [
+    "黄巾悍将",
+    "黄巾亲卫",
+    "黄巾术士"
+   ],
+   "random": false,
+   "randomNum": 5,
+   "auto": false,
+   "scripts": []
+  },
+  {
+   "name": "黄巾5-宛城余烬",
+   "id": 9215,
+   "type": 2,
+   "terrain": 256,
+   "property": 0,
+   "cityDef": 0.65,
+   "hasCityDef": false,
+   "money": 500,
+   "exp": -1,
+   "startAttack": 1,
+   "formation": "散开阵",
+   "enemies": [
+    "龚都",
+    "黄巾悍将",
+    "黄巾亲卫",
+    "黄巾术士"
    ],
    "random": false,
    "randomNum": 5,
@@ -772,6 +1138,442 @@
     "award": null,
     "skills": [],
     "star": 2
+   }
+  ],
+  "黄巾2-营门守将": [
+   {
+    "name": "黄巾督军",
+    "tag": "黄巾督军",
+    "maxHp": 120,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 13,
+    "def": 7,
+    "character": "黄巾督军",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 3
+   },
+   {
+    "name": "黄巾力士",
+    "tag": "黄巾力士",
+    "maxHp": 105,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 11,
+    "def": 6,
+    "character": "黄巾力士",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 3
+   },
+   {
+    "name": "黄巾哨长",
+    "tag": "黄巾哨长",
+    "maxHp": 95,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 10,
+    "def": 5,
+    "character": "黄巾哨长",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 2
+   }
+  ],
+  "黄巾2-波才彭脱": [
+   {
+    "name": "波才",
+    "tag": "波才",
+    "maxHp": 170,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 18,
+    "def": 10,
+    "character": "波才",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 4
+   },
+   {
+    "name": "彭脱",
+    "tag": "彭脱",
+    "maxHp": 160,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 17,
+    "def": 9,
+    "character": "彭脱",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 4
+   },
+   {
+    "name": "黄巾力士",
+    "tag": "黄巾力士",
+    "maxHp": 115,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 12,
+    "def": 7,
+    "character": "黄巾力士",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 3
+   }
+  ],
+  "黄巾3-阳城守卒": [
+   {
+    "name": "黄巾符兵",
+    "tag": "黄巾符兵",
+    "maxHp": 120,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 14,
+    "def": 7,
+    "character": "黄巾符兵",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 5
+   },
+   {
+    "name": "黄巾术士",
+    "tag": "黄巾术士",
+    "maxHp": 95,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 15,
+    "def": 6,
+    "character": "黄巾术士",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 5
+   },
+   {
+    "name": "黄巾祭兵",
+    "tag": "黄巾祭兵",
+    "maxHp": 130,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 15,
+    "def": 8,
+    "character": "黄巾祭兵",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 5
+   }
+  ],
+  "黄巾3-张宝妖阵": [
+   {
+    "name": "张宝",
+    "tag": "张宝",
+    "maxHp": 210,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 21,
+    "def": 11,
+    "character": "张宝",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 6
+   },
+   {
+    "name": "黄巾术士",
+    "tag": "黄巾术士",
+    "maxHp": 110,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 16,
+    "def": 7,
+    "character": "黄巾术士",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 5
+   },
+   {
+    "name": "黄巾符兵",
+    "tag": "黄巾符兵",
+    "maxHp": 130,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 15,
+    "def": 8,
+    "character": "黄巾符兵",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 5
+   },
+   {
+    "name": "黄巾祭兵",
+    "tag": "黄巾祭兵",
+    "maxHp": 140,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 16,
+    "def": 9,
+    "character": "黄巾祭兵",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 6
+   }
+  ],
+  "黄巾4-祭坛张梁": [
+   {
+    "name": "张梁",
+    "tag": "张梁",
+    "maxHp": 240,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 23,
+    "def": 12,
+    "character": "张梁",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 7
+   },
+   {
+    "name": "黄巾力士",
+    "tag": "黄巾力士",
+    "maxHp": 150,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 18,
+    "def": 9,
+    "character": "黄巾力士",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 6
+   },
+   {
+    "name": "黄巾祭兵",
+    "tag": "黄巾祭兵",
+    "maxHp": 155,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 18,
+    "def": 10,
+    "character": "黄巾祭兵",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 6
+   },
+   {
+    "name": "黄巾术士",
+    "tag": "黄巾术士",
+    "maxHp": 125,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 18,
+    "def": 8,
+    "character": "黄巾术士",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 6
+   }
+  ],
+  "黄巾4-大贤良师张角": [
+   {
+    "name": "张角",
+    "tag": "张角",
+    "maxHp": 280,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 26,
+    "def": 14,
+    "character": "张角",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 9
+   },
+   {
+    "name": "黄巾亲卫",
+    "tag": "黄巾亲卫",
+    "maxHp": 175,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 20,
+    "def": 11,
+    "character": "黄巾亲卫",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 8
+   },
+   {
+    "name": "黄巾术士",
+    "tag": "黄巾术士",
+    "maxHp": 140,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 20,
+    "def": 9,
+    "character": "黄巾术士",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 8
+   },
+   {
+    "name": "黄巾祭兵",
+    "tag": "黄巾祭兵",
+    "maxHp": 165,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 19,
+    "def": 10,
+    "character": "黄巾祭兵",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 7
+   }
+  ],
+  "黄巾5-宛城外城": [
+   {
+    "name": "黄巾悍将",
+    "tag": "黄巾悍将",
+    "maxHp": 190,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 22,
+    "def": 11,
+    "character": "黄巾悍将",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 8
+   },
+   {
+    "name": "黄巾亲卫",
+    "tag": "黄巾亲卫",
+    "maxHp": 180,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 21,
+    "def": 12,
+    "character": "黄巾亲卫",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 8
+   },
+   {
+    "name": "黄巾术士",
+    "tag": "黄巾术士",
+    "maxHp": 145,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 21,
+    "def": 9,
+    "character": "黄巾术士",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 8
+   }
+  ],
+  "黄巾5-宛城余烬": [
+   {
+    "name": "龚都",
+    "tag": "龚都",
+    "maxHp": 300,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 27,
+    "def": 14,
+    "character": "龚都",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 10
+   },
+   {
+    "name": "黄巾悍将",
+    "tag": "黄巾悍将",
+    "maxHp": 200,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 23,
+    "def": 12,
+    "character": "黄巾悍将",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 9
+   },
+   {
+    "name": "黄巾亲卫",
+    "tag": "黄巾亲卫",
+    "maxHp": 190,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 22,
+    "def": 12,
+    "character": "黄巾亲卫",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 9
+   },
+   {
+    "name": "黄巾术士",
+    "tag": "黄巾术士",
+    "maxHp": 150,
+    "hp": -1,
+    "maxMp": 0,
+    "atk": 22,
+    "def": 10,
+    "character": "黄巾术士",
+    "model": "51",
+    "enemySkills": null,
+    "award": null,
+    "skills": [],
+    "star": 9
    }
   ]
  },
@@ -1182,6 +1984,318 @@
    ],
    "name": "青灰",
    "texture": "63",
+   "source": "yt"
+  },
+  "何仪": {
+   "first": [
+    0.62,
+    0.56,
+    0.4,
+    1.0
+   ],
+   "second": [
+    0.24,
+    0.16,
+    0.1,
+    1.0
+   ],
+   "use3": false,
+   "three": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "灰黄",
+   "texture": "63",
+   "source": "yt"
+  },
+  "刘辟": {
+   "first": [
+    0.55,
+    0.5,
+    0.42,
+    1.0
+   ],
+   "second": [
+    0.22,
+    0.18,
+    0.14,
+    1.0
+   ],
+   "use3": false,
+   "three": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "土灰",
+   "texture": "70",
+   "source": "yt"
+  },
+  "乡民": {
+   "first": [
+    0.6,
+    0.54,
+    0.44,
+    1.0
+   ],
+   "second": [
+    0.26,
+    0.22,
+    0.18,
+    1.0
+   ],
+   "use3": false,
+   "three": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "土褐",
+   "texture": "npc-老人",
+   "source": "yt"
+  },
+  "村妇": {
+   "first": [
+    0.7,
+    0.58,
+    0.58,
+    1.0
+   ],
+   "second": [
+    0.32,
+    0.2,
+    0.22,
+    1.0
+   ],
+   "use3": false,
+   "three": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "暗粉",
+   "texture": "npc-女子",
+   "source": "yt"
+  },
+  "老卒": {
+   "first": [
+    0.58,
+    0.56,
+    0.5,
+    1.0
+   ],
+   "second": [
+    0.24,
+    0.22,
+    0.18,
+    1.0
+   ],
+   "use3": false,
+   "three": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "灰土",
+   "texture": "npc-老人",
+   "source": "yt"
+  },
+  "黄巾老兵": {
+   "first": [
+    0.78,
+    0.64,
+    0.38,
+    1.0
+   ],
+   "second": [
+    0.3,
+    0.2,
+    0.12,
+    1.0
+   ],
+   "use3": false,
+   "three": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "黄褐",
+   "texture": "npc-老人",
+   "source": "yt"
+  },
+  "黄巾督军": {
+   "first": [
+    0.96,
+    0.58,
+    0.12,
+    1.0
+   ],
+   "second": [
+    0.42,
+    0.1,
+    0.14,
+    1.0
+   ],
+   "use3": false,
+   "three": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "黄赤",
+   "texture": "51",
+   "source": "yt"
+  },
+  "黄巾术士": {
+   "first": [
+    0.9,
+    0.78,
+    0.3,
+    1.0
+   ],
+   "second": [
+    0.3,
+    0.18,
+    0.34,
+    1.0
+   ],
+   "use3": false,
+   "three": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "黄紫",
+   "texture": "51",
+   "source": "yt"
+  },
+  "黄巾符兵": {
+   "first": [
+    0.88,
+    0.72,
+    0.28,
+    1.0
+   ],
+   "second": [
+    0.22,
+    0.26,
+    0.36,
+    1.0
+   ],
+   "use3": false,
+   "three": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "黄青",
+   "texture": "51",
+   "source": "yt"
+  },
+  "黄巾祭兵": {
+   "first": [
+    0.92,
+    0.66,
+    0.22,
+    1.0
+   ],
+   "second": [
+    0.34,
+    0.14,
+    0.12,
+    1.0
+   ],
+   "use3": false,
+   "three": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "黄暗红",
+   "texture": "51",
+   "source": "yt"
+  },
+  "黄巾亲卫": {
+   "first": [
+    1.0,
+    0.56,
+    0.08,
+    1.0
+   ],
+   "second": [
+    0.2,
+    0.12,
+    0.24,
+    1.0
+   ],
+   "use3": false,
+   "three": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "橙紫",
+   "texture": "51",
+   "source": "yt"
+  },
+  "黄巾悍将": {
+   "first": [
+    0.86,
+    0.5,
+    0.18,
+    1.0
+   ],
+   "second": [
+    0.28,
+    0.16,
+    0.1,
+    1.0
+   ],
+   "use3": false,
+   "three": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "黄褐",
+   "texture": "51",
+   "source": "yt"
+  },
+  "黄巾渠帅": {
+   "first": [
+    0.94,
+    0.6,
+    0.1,
+    1.0
+   ],
+   "second": [
+    0.18,
+    0.18,
+    0.3,
+    1.0
+   ],
+   "use3": false,
+   "three": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "name": "黄蓝",
+   "texture": "51",
    "source": "yt"
   }
  }

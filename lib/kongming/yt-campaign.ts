@@ -4,7 +4,7 @@
  * 这个文件不依赖 React / 浏览器：
  * - 四个身份的初始属性区间、天赋、初始物品、专属序幕
  * - B 级主角随机生成（武力/智力 < 100，总和 150–235）
- * - 位阶（布衣→校尉）与每章主档奖励
+ * - 位阶（布衣→丞相，共 48 职阶）与每章主档奖励
  * - 剧情线「部—章」长线目录（五部十八回，可继续往后追加）
  * - 战役存档 `ytCampaign` 的创建与规范化
  *
@@ -13,7 +13,20 @@
  */
 
 export type YtIdentityId = "xiangyong" | "liumin" | "daotong" | "youxia";
-export type YtRankId = "buyi" | "shizhang" | "tunzhang" | "bairen" | "junma" | "xiaowei";
+export const YT_RANK_IDS = [
+  "buyi", "shizhang", "tunzhang", "bairen", "junma", "xiaowei",
+  "zhonglang", "bijiangjun", "pianjiangjun", "yamenjiangjun",
+  "dangkou", "taokou", "polu", "pinglu", "zhenglu",
+  "zhenjun", "fujun", "fuguo", "anguo", "junshi",
+  "zhendong", "zhennan", "zhenxi", "zhenbei",
+  "zhengdong", "zhengnan", "zhengxi", "zhengbei",
+  "qianjiangjun", "houjiangjun", "zuojiangjun", "youjiangjun",
+  "weijiangjun", "piaoji", "cheji", "dajiangjun",
+  "dasima", "taiwei", "situ", "sikong",
+  "shangshuling", "yushidafu", "shizhong", "guanglu",
+  "zhijinwu", "dahonglu", "shaofu", "chengxiang",
+] as const;
+export type YtRankId = (typeof YT_RANK_IDS)[number];
 export type YtChapterId = "p0" | "c1" | "c2" | "c3" | "c4" | "c5" | "done";
 export type YtGradeId = "B" | "A" | "S" | "SS" | "SSS";
 
@@ -147,43 +160,133 @@ export interface YtRankDef {
   privilege: string;
 }
 
-export const YT_RANKS: YtRankDef[] = [
+const YT_RANK_EARLY: { id: YtRankId; name: string; kills: number; bonus: number; gold: number; exp: number; atk: number; def: number; heal: number; desc: string; privilege: string }[] = [
   {
-    id: "buyi", name: "布衣", bonus: 0, killsRequired: 0,
+    id: "buyi", name: "布衣", kills: 0, bonus: 0, gold: 0, exp: 0, atk: 0, def: 0, heal: 0,
     desc: "无名小卒，凭一腔血性入世。",
-    victoryGoldPct: 0, victoryExpPct: 0, partyAtkPct: 0, partyDefPct: 0, postHealPct: 0,
     privilege: "尚无职位特权；累计对敌最后一击 6 次晋升什长。",
   },
   {
-    id: "shizhang", name: "什长", bonus: 2, killsRequired: 6,
+    id: "shizhang", name: "什长", kills: 6, bonus: 2, gold: 10, exp: 10, atk: 0, def: 0, heal: 0,
     desc: "领十人，全属性 +2，开始有人喊你的名字。",
-    victoryGoldPct: 10, victoryExpPct: 10, partyAtkPct: 0, partyDefPct: 0, postHealPct: 0,
     privilege: "什长军饷：战斗胜利金 +10%、经验 +10%。",
   },
   {
-    id: "tunzhang", name: "屯长", bonus: 4, killsRequired: 18,
+    id: "tunzhang", name: "屯长", kills: 18, bonus: 4, gold: 20, exp: 20, atk: 0, def: 0, heal: 0.05,
     desc: "领一屯，全属性 +4。",
-    victoryGoldPct: 20, victoryExpPct: 20, partyAtkPct: 0, partyDefPct: 0, postHealPct: 0.05,
     privilege: "屯长军饷：胜利金/经验 +20%，战后全队存活武将回复 5% 兵力。",
   },
   {
-    id: "bairen", name: "百人将", bonus: 7, killsRequired: 36,
+    id: "bairen", name: "百人将", kills: 36, bonus: 7, gold: 30, exp: 30, atk: 3, def: 0, heal: 0.05,
     desc: "领百人，全属性 +7。",
-    victoryGoldPct: 30, victoryExpPct: 30, partyAtkPct: 3, partyDefPct: 0, postHealPct: 0.05,
     privilege: "百人将号令：胜利金/经验 +30%，全队攻击 +3%，战后回复 5% 兵力。",
   },
   {
-    id: "junma", name: "军司马", bonus: 10, killsRequired: 60,
+    id: "junma", name: "军司马", kills: 60, bonus: 10, gold: 40, exp: 40, atk: 6, def: 6, heal: 0.08,
     desc: "领一部，全属性 +10。",
-    victoryGoldPct: 40, victoryExpPct: 40, partyAtkPct: 6, partyDefPct: 6, postHealPct: 0.08,
     privilege: "军司马军令：胜利金/经验 +40%，全队攻防 +6%，战后回复 8% 兵力。",
   },
   {
-    id: "xiaowei", name: "校尉", bonus: 14, killsRequired: 90,
+    id: "xiaowei", name: "校尉", kills: 90, bonus: 14, gold: 60, exp: 60, atk: 10, def: 10, heal: 0.1,
     desc: "独当一面，全属性 +14。",
-    victoryGoldPct: 60, victoryExpPct: 60, partyAtkPct: 10, partyDefPct: 10, postHealPct: 0.1,
     privilege: "校尉威仪：胜利金/经验 +60%，全队攻防 +10%，战后回复 10% 兵力。",
   },
+];
+
+/** 校尉之后的 42 级职阶，直至丞相：门槛逐级递增，满足长线活动 48 职阶的成长目标。 */
+const YT_RANK_LADDER: { id: YtRankId; name: string }[] = [
+  { id: "zhonglang", name: "中郎将" },
+  { id: "bijiangjun", name: "裨将军" },
+  { id: "pianjiangjun", name: "偏将军" },
+  { id: "yamenjiangjun", name: "牙门将军" },
+  { id: "dangkou", name: "荡寇将军" },
+  { id: "taokou", name: "讨寇将军" },
+  { id: "polu", name: "破虏将军" },
+  { id: "pinglu", name: "平虏将军" },
+  { id: "zhenglu", name: "征虏将军" },
+  { id: "zhenjun", name: "镇军将军" },
+  { id: "fujun", name: "抚军将军" },
+  { id: "fuguo", name: "辅国将军" },
+  { id: "anguo", name: "安国将军" },
+  { id: "junshi", name: "军师将军" },
+  { id: "zhendong", name: "镇东将军" },
+  { id: "zhennan", name: "镇南将军" },
+  { id: "zhenxi", name: "镇西将军" },
+  { id: "zhenbei", name: "镇北将军" },
+  { id: "zhengdong", name: "征东将军" },
+  { id: "zhengnan", name: "征南将军" },
+  { id: "zhengxi", name: "征西将军" },
+  { id: "zhengbei", name: "征北将军" },
+  { id: "qianjiangjun", name: "前将军" },
+  { id: "houjiangjun", name: "后将军" },
+  { id: "zuojiangjun", name: "左将军" },
+  { id: "youjiangjun", name: "右将军" },
+  { id: "weijiangjun", name: "卫将军" },
+  { id: "piaoji", name: "骠骑将军" },
+  { id: "cheji", name: "车骑将军" },
+  { id: "dajiangjun", name: "大将军" },
+  { id: "dasima", name: "大司马" },
+  { id: "taiwei", name: "太尉" },
+  { id: "situ", name: "司徒" },
+  { id: "sikong", name: "司空" },
+  { id: "shangshuling", name: "尚书令" },
+  { id: "yushidafu", name: "御史大夫" },
+  { id: "shizhong", name: "侍中" },
+  { id: "guanglu", name: "光禄大夫" },
+  { id: "zhijinwu", name: "执金吾" },
+  { id: "dahonglu", name: "大鸿胪" },
+  { id: "shaofu", name: "少府" },
+  { id: "chengxiang", name: "丞相" },
+];
+
+function ytRankLadderKills(index: number): number {
+  let kills = 90;
+  for (let i = 6; i <= index; i++) {
+    kills += i <= 12 ? 30 : i <= 20 ? 35 : i <= 30 ? 40 : i <= 40 ? 45 : 50;
+  }
+  return kills;
+}
+
+export const YT_RANKS: YtRankDef[] = [
+  ...YT_RANK_EARLY.map((r) => ({
+    id: r.id,
+    name: r.name,
+    bonus: r.bonus,
+    killsRequired: r.kills,
+    desc: r.desc,
+    victoryGoldPct: r.gold,
+    victoryExpPct: r.exp,
+    partyAtkPct: r.atk,
+    partyDefPct: r.def,
+    postHealPct: r.heal,
+    privilege: r.privilege,
+  })),
+  ...YT_RANK_LADDER.map((row, offset) => {
+    const index = YT_RANK_EARLY.length + offset;
+    const kills = ytRankLadderKills(index);
+    const bonus = Math.round(14 + (index - 5) * 1.6);
+    const gold = Math.min(180, 60 + (index - 5) * 3);
+    const atk = Math.min(30, 10 + Math.floor((index - 5) * 0.6));
+    const def = Math.min(25, 10 + Math.floor((index - 5) * 0.45));
+    const heal = Math.min(0.25, 0.1 + (index - 5) * 0.004);
+    const healPct = Math.round(heal * 100);
+    const top = index === YT_RANK_IDS.length - 1;
+    return {
+      id: row.id,
+      name: row.name,
+      bonus,
+      killsRequired: kills,
+      desc: top
+        ? `位极人臣，百官之首：全属性 +${bonus}，累计最后一击 ${kills} 次。`
+        : `累积对敌最后一击 ${kills} 次晋升${row.name}；主角武力/智力/速度各 +${bonus}。`,
+      victoryGoldPct: gold,
+      victoryExpPct: gold,
+      partyAtkPct: atk,
+      partyDefPct: def,
+      postHealPct: heal,
+      privilege: `${row.name}${top ? "辅政" : "军令"}：胜利金/经验 +${gold}%，全队攻 +${atk}% / 防 +${def}%，战后回复 ${healPct}% 兵力。`,
+    };
+  }),
 ];
 
 export function ytRankIndex(rank: YtRankId | string | undefined): number {
@@ -345,10 +448,10 @@ export function ytGradeStatus(
   return { current, next, req, ready: conditions.every((c) => c.ok), conditions };
 }
 
-/** 战斗胜利掉落主角碎片的概率与数量；章节首领（程远志/邓茂）保底 2 片。 */
+/** 战斗胜利掉落主角碎片的概率与数量；章节首领（程远志/邓茂/波才/彭脱/张宝/张梁/张角/龚都）保底 2 片。 */
 export const YT_HERO_SHARD_DROP_CHANCE = 0.45;
 export function rollYtHeroShardDrop(battleName: string | undefined, rng: () => number = Math.random): number {
-  const boss = /程远志|邓茂/.test(battleName ?? "");
+  const boss = /程远志|邓茂|波才|彭脱|张宝|张梁|张角|龚都|刘辟/.test(battleName ?? "");
   if (boss) return 2;
   return rng() < YT_HERO_SHARD_DROP_CHANCE ? 1 : 0;
 }
@@ -401,8 +504,8 @@ export const YT_CHAPTERS: YtChapterDef[] = [
     label: "第二章",
     title: "第二回 · 颍川狼烟",
     subtitle: "中平元年 · 颍川长社",
-    desc: "南下颍川增援皇甫嵩。夜间草营火起，与何仪里应外合，击破波才、彭脱的黄巾大营。（后续章节制作中）",
-    status: "soon",
+    desc: "南下颍川增援皇甫嵩。先穿长社营外岗哨，与何仪里应外合，夜袭波才大营，阵破波才、彭脱的中军帐。",
+    status: "open",
     rankAfter: "tunzhang",
     mainReward: { money: 100, items: [{ name: "银仙丹", count: 1 }] },
     meritReward: 300,
@@ -413,8 +516,8 @@ export const YT_CHAPTERS: YtChapterDef[] = [
     label: "第三章",
     title: "第三回 · 阳城妖术",
     subtitle: "中平元年 · 阳城",
-    desc: "张宝以妖术拒守阳城，黑狗血与破邪符缺一不可。收留刘辟，破开妖阵。（后续章节制作中）",
-    status: "soon",
+    desc: "张宝以妖术拒守阳城。收留刘辟，沿阳城古道直抵妖坛，破开符兵妖阵，与张宝决死一战。",
+    status: "open",
     rankAfter: "bairen",
     mainReward: { money: 120, items: [{ name: "智复丹", count: 1 }] },
     meritReward: 400,
@@ -425,8 +528,8 @@ export const YT_CHAPTERS: YtChapterDef[] = [
     label: "第四章",
     title: "第四回 · 广宗落日",
     subtitle: "中平元年秋 · 广宗",
-    desc: "先破祭坛张梁，再入大贤良师帐战病躯张角。黄巾覆灭，大贤良师死于秋风里。（后续章节制作中）",
-    status: "soon",
+    desc: "先破广宗祭坛的张梁，再入大贤良师帐战病躯张角。黄巾覆灭，大贤良师死于秋风里。",
+    status: "open",
     rankAfter: "junma",
     mainReward: { money: 150, items: [{ name: "招魂丹", count: 1 }] },
     meritReward: 500,
@@ -437,8 +540,8 @@ export const YT_CHAPTERS: YtChapterDef[] = [
     label: "第五章",
     title: "第五回 · 余烬与新月",
     subtitle: "中平二年 · 宛城",
-    desc: "宛城余部，纳降或拒降。乱世的第一缕余烬落定，而洛阳城头已换了风向。（后续章节制作中）",
-    status: "soon",
+    desc: "宛城余部，纳降或拒降。穿过宛城外城，入府衙与龚都了结最后一战，乱世的第一缕余烬就此落定。",
+    status: "open",
     rankAfter: "xiaowei",
     mainReward: {
       money: 350,
@@ -471,7 +574,7 @@ export const YT_ARCS: YtArcDef[] = [
     id: 1,
     name: "第一部 · 黄巾起义",
     era: "184–185",
-    desc: "乱世浮沉：从楼桑村的无名之辈，到宛城余烬里活下来的校尉。",
+    desc: "乱世浮沉：从楼桑村的无名布衣，到宛城余烬里活着走出的丞相。",
     chapters: 5,
     unlocked: true,
   },
@@ -910,7 +1013,37 @@ export function ytOpenChaptersDone(state: YtCampaignState): number {
   return openIds.filter((id) => state.chapterRewards.includes(id)).length;
 }
 
-/** 下一章是否已开放可继续（第一期：c1 完成后没有下一章可进，但可以留在战役里/重开周目）。 */
+/** 下一章是否已开放可继续（第一部已全部开放，通关后仍可留在战役里刷职阶/重开周目）。 */
 export function ytHasOpenNext(state: YtCampaignState): boolean {
   return state.chapter !== "done" && ytChapterOpen(state.chapter);
+}
+
+/** 已开放章节总数（含序幕），面板进度显示用。 */
+export const YT_OPEN_CHAPTER_COUNT = YT_CHAPTERS.filter((c) => c.status === "open").length;
+
+/** 黄巾战役野外遭遇战按当前章回配置敌军池与星级区间，经验仍走正常战斗结算。 */
+const YT_WILD_POOLS: Record<string, string[]> = {
+  p0: ["黄巾斥候", "黄巾游骑", "黄巾贼"],
+  c1: ["黄巾斥候", "黄巾游骑", "黄巾哨长", "黄巾力士"],
+  c2: ["黄巾督军", "黄巾力士", "黄巾斥候", "黄巾贼"],
+  c3: ["黄巾符兵", "黄巾术士", "黄巾祭兵", "黄巾斥候"],
+  c4: ["黄巾祭兵", "黄巾亲卫", "黄巾术士", "黄巾悍将"],
+  c5: ["黄巾亲卫", "黄巾悍将", "黄巾术士", "黄巾渠帅"],
+};
+
+const YT_WILD_STAR_RANGES: Record<string, [number, number]> = {
+  p0: [1, 2],
+  c1: [1, 3],
+  c2: [2, 4],
+  c3: [4, 6],
+  c4: [6, 8],
+  c5: [8, 10],
+};
+
+export function ytWildPoolFor(chapter: string | undefined): string[] {
+  return YT_WILD_POOLS[chapter ?? ""] ?? YT_WILD_POOLS.c1;
+}
+
+export function ytWildStarRangeFor(chapter: string | undefined): [number, number] {
+  return YT_WILD_STAR_RANGES[chapter ?? ""] ?? YT_WILD_STAR_RANGES.c1;
 }

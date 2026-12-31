@@ -7,6 +7,7 @@ import {
   YT_CHAPTERS,
   YT_IDENTITIES,
   YT_IDENTITY_MAP,
+  YT_OPEN_CHAPTER_COUNT,
   YT_RANKS,
   ytCreateCampaign,
   ytGradeOf,
@@ -139,7 +140,7 @@ function HeroCard({ data, campaign, compact = false }: { data: GameData; campaig
         <div className={styles.heroSide}>
           <small>当前篇章</small>
           <b>{ytProgressLabel(campaign)}</b>
-          <span>赛季内有效 · 已开放章节 {ytOpenChaptersDone(campaign)}/2</span>
+          <span>赛季内有效 · 已开放章节 {ytOpenChaptersDone(campaign)}/{YT_OPEN_CHAPTER_COUNT}</span>
           <span>立绘模型：{portraitDef?.model ?? campaign.heroModel}</span>
         </div>
       )}
@@ -330,7 +331,7 @@ export function YtCampaignPanel({
 
       <HeroCard data={data} campaign={activeCampaign} />
 
-      <div className={styles.sectionTitle}><h4>职位特权与评级升阶 <small>职位按对敌最后一击累计击杀数晋升（{YT_RANKS.slice(1).map((r) => r.killsRequired).join(" / ")}）；同一职位仅可一名武将担任（布衣不限），评级需满足条件并消耗主角碎片与更多丹药</small></h4></div>
+      <div className={styles.sectionTitle}><h4>职位特权与评级升阶 <small>共 {YT_RANKS.length} 职阶（布衣 → 丞相，最高累计最后一击 {YT_RANKS[YT_RANKS.length - 1].killsRequired} 次）；同一职位仅可一名武将担任（布衣不限），评级需满足条件并消耗主角碎片与更多丹药</small></h4></div>
       <div className={styles.growthGrid}>
         <div className={styles.growthCard}>
           <header>
@@ -385,11 +386,11 @@ export function YtCampaignPanel({
         </div>
       </div>
 
-      <div className={styles.sectionTitle}><h4>第一部 · 黄巾起义 <small>序 + 五章 · 当前开放至第一章（第二期连载中）</small></h4></div>
+      <div className={styles.sectionTitle}><h4>第一部 · 黄巾起义 <small>序 + 五章 · 第一部全部开放（涿郡 → 颍川 → 阳城 → 广宗 → 宛城）</small></h4></div>
       <ChapterRoute campaign={activeCampaign} />
 
       <div className={styles.progressRow}>
-        <span>已开放章节进度：<b>{ytOpenChaptersDone(activeCampaign)}/2</b></span>
+        <span>已开放章节进度：<b>{ytOpenChaptersDone(activeCampaign)}/{YT_OPEN_CHAPTER_COUNT}</b></span>
         <span>同行同伴：<b>{activeCampaign.companions.length > 0 ? activeCampaign.companions.join("、") : "暂无"}</b></span>
         <span>重开周目次数：<b>{activeCampaign.clearCount}</b></span>
       </div>

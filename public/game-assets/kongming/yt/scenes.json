@@ -105,6 +105,7 @@
   "isWorld": false,
   "isCave": false,
   "terrain": 256,
+  "wild": false,
   "hasBoat": false,
   "bgm": "Cave1"
  },
@@ -253,6 +254,7 @@
   "isWorld": false,
   "isCave": false,
   "terrain": 256,
+  "wild": false,
   "hasBoat": false,
   "bgm": "Temple"
  },
@@ -362,6 +364,7 @@
   "isWorld": false,
   "isCave": false,
   "terrain": 256,
+  "wild": false,
   "hasBoat": false,
   "bgm": "City"
  },
@@ -781,6 +784,7 @@
   "isWorld": false,
   "isCave": false,
   "terrain": 256,
+  "wild": false,
   "hasBoat": false,
   "bgm": "Village"
  },
@@ -837,6 +841,7 @@
   "isWorld": false,
   "isCave": false,
   "terrain": 256,
+  "wild": false,
   "hasBoat": false,
   "bgm": "Village"
  },
@@ -893,6 +898,7 @@
   "isWorld": false,
   "isCave": false,
   "terrain": 256,
+  "wild": false,
   "hasBoat": false,
   "bgm": "Village"
  },
@@ -949,6 +955,7 @@
   "isWorld": false,
   "isCave": false,
   "terrain": 256,
+  "wild": false,
   "hasBoat": false,
   "bgm": "Village"
  },
@@ -1005,6 +1012,7 @@
   "isWorld": false,
   "isCave": false,
   "terrain": 256,
+  "wild": false,
   "hasBoat": false,
   "bgm": "Village"
  },
@@ -1079,6 +1087,7 @@
   "isWorld": false,
   "isCave": false,
   "terrain": 256,
+  "wild": false,
   "hasBoat": false,
   "bgm": "Village"
  },
@@ -1295,6 +1304,7 @@
   "isWorld": false,
   "isCave": false,
   "terrain": 256,
+  "wild": true,
   "hasBoat": false,
   "bgm": "Forest"
  },
@@ -1375,6 +1385,7 @@
   "isWorld": false,
   "isCave": false,
   "terrain": 256,
+  "wild": true,
   "hasBoat": false,
   "bgm": "Forest"
  },
@@ -1455,6 +1466,7 @@
   "isWorld": false,
   "isCave": false,
   "terrain": 256,
+  "wild": true,
   "hasBoat": false,
   "bgm": "Forest"
  },
@@ -1656,6 +1668,7 @@
   "isWorld": false,
   "isCave": false,
   "terrain": 256,
+  "wild": false,
   "hasBoat": false,
   "bgm": "Mount"
  },
@@ -1741,7 +1754,1731 @@
   "isWorld": false,
   "isCave": false,
   "terrain": 256,
+  "wild": false,
   "hasBoat": false,
   "bgm": "Temple"
+ },
+ {
+  "level": 921,
+  "id": "level921",
+  "name": "颍川官道",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level921.png",
+   "x": -13,
+   "y": -8,
+   "w": 26,
+   "h": 16,
+   "scale": 32
+  },
+  "blockedMask": "///PBwAAGCEUYEIIgaEAQkYIAJgQAmAhhIJRAIAmAABYAP1gAOKjCYRfFgo/GAD44Of//w==",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93201",
+    "when": 0,
+    "pos": [
+     -8,
+     -7
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93202",
+    "when": 2,
+    "pos": [
+     -5,
+     -2
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "何仪",
+      "profile": "何仪"
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false,
+    "model": "63"
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     7,
+     7
+    ],
+    "type": 0,
+    "scene": "长社营外",
+    "tag": "south",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "south",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     7,
+     6
+    ],
+    "tag": "north",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -8,
+   -7
+  ],
+  "previous": "前哨帐内",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "wild": true,
+  "hasBoat": false,
+  "bgm": "Forest"
+ },
+ {
+  "level": 922,
+  "id": "level922",
+  "name": "长社营外",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level922.png",
+   "x": -13,
+   "y": -8,
+   "w": 26,
+   "h": 16,
+   "scale": 32
+  },
+  "blockedMask": "///PBwAAGAGIaM/zgT3vA0YEIJoARGSAiIARAIAmAABZACJiQESAiQhAFgCeGAB44Of//w==",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93210",
+    "when": 0,
+    "pos": [
+     -8,
+     -7
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93211",
+    "when": 2,
+    "pos": [
+     -4,
+     -2
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "乡民",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false,
+    "model": "npc-老人"
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     -8,
+     -8
+    ],
+    "type": 0,
+    "scene": "颍川官道",
+    "tag": "north",
+    "destTag": 0,
+    "when": 1
+   },
+   {
+    "pos": [
+     7,
+     7
+    ],
+    "type": 0,
+    "scene": "波才大营",
+    "tag": "south",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "south",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     7,
+     6
+    ],
+    "tag": "north",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -8,
+   -7
+  ],
+  "previous": "颍川官道",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "wild": false,
+  "hasBoat": false,
+  "bgm": "Forest"
+ },
+ {
+  "level": 923,
+  "id": "level923",
+  "name": "波才大营",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level923.png",
+   "x": -12,
+   "y": -10,
+   "w": 24,
+   "h": 20,
+   "scale": 32
+  },
+  "blockedMask": "////////AzzAAzzAAzzeewDee4DHe4DHA4DHAwDAAwDAAwD8AwD8AwD8AwDAAwDAAwDAAwDA5///5///",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93220",
+    "when": 0,
+    "pos": [
+     -8,
+     -8
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93224",
+    "when": 2,
+    "pos": [
+     -5,
+     -6
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "黄巾老兵",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false,
+    "model": "npc-老人"
+   },
+   {
+    "id": "93221",
+    "when": 1,
+    "pos": [
+     2,
+     1
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "黄巾督军",
+      "profile": null
+     },
+     {
+      "name": "黄巾哨长",
+      "profile": null
+     },
+     {
+      "name": "黄巾力士",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [
+     "黄巾2-营门守将"
+    ],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93222",
+    "when": 3,
+    "pos": [
+     0,
+     4
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "YT_C2_GUARD",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     -8,
+     -10
+    ],
+    "type": 0,
+    "scene": "长社营外",
+    "tag": "north",
+    "destTag": 0,
+    "when": 1
+   },
+   {
+    "pos": [
+     0,
+     4
+    ],
+    "type": 0,
+    "scene": "波才中军帐",
+    "tag": "tent",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -8,
+     -9
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     -8,
+     -9
+    ],
+    "tag": "south",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     0,
+     3
+    ],
+    "tag": "tent",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -8,
+   -9
+  ],
+  "previous": "长社营外",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "wild": false,
+  "hasBoat": false,
+  "bgm": "Mount"
+ },
+ {
+  "level": 924,
+  "id": "level924",
+  "name": "波才中军帐",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level924.png",
+   "x": -7,
+   "y": -6,
+   "w": 15,
+   "h": 13,
+   "scale": 32
+  },
+  "blockedMask": "////////xn5vP4YfwA/gB/AD+I//x//jBw==",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93230",
+    "when": 0,
+    "pos": [
+     0,
+     -4
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "波才",
+      "profile": "波才"
+     },
+     {
+      "name": "彭脱",
+      "profile": "彭脱"
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [
+     "黄巾2-波才彭脱"
+    ],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     0,
+     -6
+    ],
+    "type": 0,
+    "scene": "波才大营",
+    "tag": "tent",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     0,
+     -5
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     0,
+     -5
+    ],
+    "tag": "tent",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   0,
+   -5
+  ],
+  "previous": "波才大营",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "wild": false,
+  "hasBoat": false,
+  "bgm": "Temple"
+ },
+ {
+  "level": 925,
+  "id": "level925",
+  "name": "阳城古道",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level925.png",
+   "x": -13,
+   "y": -8,
+   "w": 26,
+   "h": 16,
+   "scale": 32
+  },
+  "blockedMask": "///PBwAAGAohZIRCgAkBABYCIBiFAGhCIICFUAAGIQCaAOhnAZCPASi+BhD6GQDg4+f//w==",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93301",
+    "when": 0,
+    "pos": [
+     -8,
+     -7
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93302",
+    "when": 2,
+    "pos": [
+     4,
+     -2
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "刘辟",
+      "profile": "刘辟"
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false,
+    "model": "70"
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     7,
+     7
+    ],
+    "type": 0,
+    "scene": "阳城城下",
+    "tag": "south",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "south",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     7,
+     6
+    ],
+    "tag": "north",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -8,
+   -7
+  ],
+  "previous": "波才中军帐",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "wild": true,
+  "hasBoat": false,
+  "bgm": "Forest"
+ },
+ {
+  "level": 926,
+  "id": "level926",
+  "name": "阳城城下",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level926.png",
+   "x": -13,
+   "y": -8,
+   "w": 26,
+   "h": 16,
+   "scale": 32
+  },
+  "blockedMask": "///PBwAAWEQAYI/ngT2eDwYRARgiAGAEIKIBAAAGAAAYEYBoAhCRASICRnwAGvAA4Of//w==",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93310",
+    "when": 0,
+    "pos": [
+     -8,
+     -7
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93311",
+    "when": 2,
+    "pos": [
+     -4,
+     -2
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "村妇",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false,
+    "model": "npc-女子"
+   },
+   {
+    "id": "93312",
+    "when": 1,
+    "pos": [
+     2,
+     -1
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "黄巾符兵",
+      "profile": null
+     },
+     {
+      "name": "黄巾术士",
+      "profile": null
+     },
+     {
+      "name": "黄巾祭兵",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [
+     "黄巾3-阳城守卒"
+    ],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93313",
+    "when": 3,
+    "pos": [
+     7,
+     7
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "YT_C3_GUARD",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     -8,
+     -8
+    ],
+    "type": 0,
+    "scene": "阳城古道",
+    "tag": "north",
+    "destTag": 0,
+    "when": 1
+   },
+   {
+    "pos": [
+     7,
+     7
+    ],
+    "type": 0,
+    "scene": "阳城妖坛",
+    "tag": "south",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "south",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     7,
+     6
+    ],
+    "tag": "north",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -8,
+   -7
+  ],
+  "previous": "阳城古道",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "wild": false,
+  "hasBoat": false,
+  "bgm": "Forest"
+ },
+ {
+  "level": 927,
+  "id": "level927",
+  "name": "阳城妖坛",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level927.png",
+   "x": -12,
+   "y": -10,
+   "w": 24,
+   "h": 20,
+   "scale": 32
+  },
+  "blockedMask": "////AQCAAQCAqQKUFQCgCQCAAQCAAQGhCQCQFQCgCQCAAQCAAQCgAQCURYCqAVCFAaqAAQCAAQCA5///",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93320",
+    "when": 0,
+    "pos": [
+     -8,
+     -9
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93321",
+    "when": 1,
+    "pos": [
+     0,
+     1
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "张宝",
+      "profile": "张宝"
+     },
+     {
+      "name": "黄巾术士",
+      "profile": null
+     },
+     {
+      "name": "黄巾符兵",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [
+     "黄巾3-张宝妖阵"
+    ],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     -8,
+     -10
+    ],
+    "type": 0,
+    "scene": "阳城城下",
+    "tag": "north",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -8,
+     -9
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     -8,
+     -9
+    ],
+    "tag": "south",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -8,
+   -9
+  ],
+  "previous": "阳城城下",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "wild": false,
+  "hasBoat": false,
+  "bgm": "Temple"
+ },
+ {
+  "level": 928,
+  "id": "level928",
+  "name": "广宗官道",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level928.png",
+   "x": -13,
+   "y": -8,
+   "w": 26,
+   "h": 16,
+   "scale": 32
+  },
+  "blockedMask": "///HBwAAGIRCaAihkBUAIAYFABoCIWQEAIgJARSGAggZoRBiAiCEBQAKRiCEGgAA4Of//w==",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93401",
+    "when": 0,
+    "pos": [
+     -8,
+     -7
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     7,
+     7
+    ],
+    "type": 0,
+    "scene": "广宗祭坛",
+    "tag": "south",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "south",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     7,
+     6
+    ],
+    "tag": "north",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -8,
+   -7
+  ],
+  "previous": "阳城妖坛",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "wild": true,
+  "hasBoat": false,
+  "bgm": "Forest"
+ },
+ {
+  "level": 929,
+  "id": "level929",
+  "name": "广宗祭坛",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level929.png",
+   "x": -12,
+   "y": -10,
+   "w": 24,
+   "h": 20,
+   "scale": 32
+  },
+  "blockedMask": "////AQCAAQCAgSqAEQCgCQCQFQCAAQGBAQCAEQCgCQCQFQCAAQCAAQCAQQWooQCVBaCKAQCAAQCA5///",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93410",
+    "when": 0,
+    "pos": [
+     -8,
+     -9
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93411",
+    "when": 1,
+    "pos": [
+     0,
+     1
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "张梁",
+      "profile": "张梁"
+     },
+     {
+      "name": "黄巾力士",
+      "profile": null
+     },
+     {
+      "name": "黄巾祭兵",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [
+     "黄巾4-祭坛张梁"
+    ],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93424",
+    "when": 3,
+    "pos": [
+     0,
+     4
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "YT_C4_ZHANGLIANG",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     -8,
+     -10
+    ],
+    "type": 0,
+    "scene": "广宗官道",
+    "tag": "north",
+    "destTag": 0,
+    "when": 1
+   },
+   {
+    "pos": [
+     0,
+     4
+    ],
+    "type": 0,
+    "scene": "大贤良师帐",
+    "tag": "tent",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -8,
+     -9
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     -8,
+     -9
+    ],
+    "tag": "south",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     0,
+     3
+    ],
+    "tag": "tent",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -8,
+   -9
+  ],
+  "previous": "广宗官道",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "wild": false,
+  "hasBoat": false,
+  "bgm": "Temple"
+ },
+ {
+  "level": 930,
+  "id": "level930",
+  "name": "大贤良师帐",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level930.png",
+   "x": -7,
+   "y": -6,
+   "w": 15,
+   "h": 13,
+   "scale": 32
+  },
+  "blockedMask": "////////xn5vP4YfwA/gB/AD+I//x//jBw==",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93430",
+    "when": 0,
+    "pos": [
+     0,
+     -4
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "张角",
+      "profile": "张角"
+     },
+     {
+      "name": "黄巾术士",
+      "profile": null
+     },
+     {
+      "name": "黄巾亲卫",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [
+     "黄巾4-大贤良师张角"
+    ],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     0,
+     -6
+    ],
+    "type": 0,
+    "scene": "广宗祭坛",
+    "tag": "tent",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     0,
+     -5
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     0,
+     -5
+    ],
+    "tag": "tent",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   0,
+   -5
+  ],
+  "previous": "广宗祭坛",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "wild": false,
+  "hasBoat": false,
+  "bgm": "Temple"
+ },
+ {
+  "level": 931,
+  "id": "level931",
+  "name": "宛城官道",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level931.png",
+   "x": -13,
+   "y": -8,
+   "w": 26,
+   "h": 16,
+   "scale": 32
+  },
+  "blockedMask": "///Phw8AWD6hYPxCoOkDABYCIBgEAGgKAJCFAgAGAQAaQihkhRCIAQCABgAAGQAA4Of//w==",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93501",
+    "when": 0,
+    "pos": [
+     -8,
+     -7
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     7,
+     7
+    ],
+    "type": 0,
+    "scene": "宛城外城",
+    "tag": "south",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "south",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     7,
+     6
+    ],
+    "tag": "north",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -8,
+   -7
+  ],
+  "previous": "大贤良师帐",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "wild": true,
+  "hasBoat": false,
+  "bgm": "Forest"
+ },
+ {
+  "level": 932,
+  "id": "level932",
+  "name": "宛城外城",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level932.png",
+   "x": -13,
+   "y": -8,
+   "w": 26,
+   "h": 16,
+   "scale": 32
+  },
+  "blockedMask": "///PBwAAGICIYB//gT2+B0YAIhpARGCICIARAIAmAAAZICJgRASgiQBEFoCPGAA84Of//w==",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93510",
+    "when": 0,
+    "pos": [
+     -8,
+     -7
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93511",
+    "when": 2,
+    "pos": [
+     -4,
+     -2
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "老卒",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": false,
+    "model": "npc-老人"
+   },
+   {
+    "id": "93512",
+    "when": 1,
+    "pos": [
+     2,
+     -1
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "黄巾悍将",
+      "profile": null
+     },
+     {
+      "name": "黄巾亲卫",
+      "profile": null
+     },
+     {
+      "name": "黄巾术士",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [
+     "黄巾5-宛城外城"
+    ],
+    "startHide": false,
+    "hideAfter": true
+   },
+   {
+    "id": "93513",
+    "when": 3,
+    "pos": [
+     7,
+     7
+    ],
+    "go": 0,
+    "params": [],
+    "names": [],
+    "show": "",
+    "hide": "YT_C5_GUARD",
+    "chapter": null,
+    "battles": [],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     -8,
+     -8
+    ],
+    "type": 0,
+    "scene": "宛城官道",
+    "tag": "north",
+    "destTag": 0,
+    "when": 1
+   },
+   {
+    "pos": [
+     7,
+     7
+    ],
+    "type": 0,
+    "scene": "宛城府衙",
+    "tag": "south",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     -8,
+     -7
+    ],
+    "tag": "south",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     7,
+     6
+    ],
+    "tag": "north",
+    "destTag": 0,
+    "dir": [
+     0,
+     -1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -8,
+   -7
+  ],
+  "previous": "宛城官道",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "wild": false,
+  "hasBoat": false,
+  "bgm": "City"
+ },
+ {
+  "level": 933,
+  "id": "level933",
+  "name": "宛城府衙",
+  "map": {
+   "src": "/game-assets/kongming/yt/maps/level933.png",
+   "x": -7,
+   "y": -5,
+   "w": 14,
+   "h": 10,
+   "scale": 32
+  },
+  "blockedMask": "////HwAW5gFgABgABoDv/+EP",
+  "boxes": [],
+  "events": [
+   {
+    "id": "93520",
+    "when": 0,
+    "pos": [
+     -3,
+     -4
+    ],
+    "go": 0,
+    "params": [],
+    "names": [
+     {
+      "name": "龚都",
+      "profile": "龚都"
+     },
+     {
+      "name": "黄巾悍将",
+      "profile": null
+     },
+     {
+      "name": "黄巾亲卫",
+      "profile": null
+     }
+    ],
+    "show": "",
+    "hide": "",
+    "chapter": null,
+    "battles": [
+     "黄巾5-宛城余烬"
+    ],
+    "startHide": false,
+    "hideAfter": true
+   }
+  ],
+  "npcs": [],
+  "transitions": [
+   {
+    "pos": [
+     -3,
+     -5
+    ],
+    "type": 0,
+    "scene": "宛城外城",
+    "tag": "north",
+    "destTag": 0,
+    "when": 1
+   }
+  ],
+  "destinations": [
+   {
+    "pos": [
+     -3,
+     -4
+    ],
+    "tag": "start",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   },
+   {
+    "pos": [
+     -3,
+     -4
+    ],
+    "tag": "south",
+    "destTag": 0,
+    "dir": [
+     0,
+     1
+    ],
+    "perm": false
+   }
+  ],
+  "chests": [],
+  "start": [
+   -3,
+   -4
+  ],
+  "previous": "宛城外城",
+  "isWorld": false,
+  "isCave": false,
+  "terrain": 256,
+  "wild": false,
+  "hasBoat": false,
+  "bgm": "City"
  }
 ]
