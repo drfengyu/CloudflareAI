@@ -602,7 +602,7 @@ export function npcMotionFor(
   if (level === 32 && String(eventId) === "12057") {
     return { speed: 0, wait: 2.5, area: [0, 0], dirs: [0, 1, 2, 3], base: [8, 4], face: 0, strip: "中年" };
   }
-  // 黄巾起义真剧情线（901–933）：原版 npc-motion 没有这批自定义事件，
+  // 黄巾起义真剧情线（901–937）：原版 npc-motion 没有这批自定义事件，
   // 全部补回动态待机/漫步状态（用事件自身 pos 作为活动中心），避免只画条带第 0 帧变成静态贴图。
   if (level >= 901 && level <= 999 && pos) {
     if (YT_SCRIPT_ONLY_EVENTS.has(String(eventId))) return null;
@@ -627,6 +627,8 @@ const YT_SCRIPT_ONLY_EVENTS = new Set([
   "93301", "93310", "93313", "93320",
   "93401", "93410", "93424",
   "93501", "93510", "93513",
+  // 934–937 野外支线开场旁白（无可见立绘）
+  "93601", "93611", "93621", "93631",
 ]);
 
 /** 黄巾战役里应原地待机（播放待机两帧、不四处走）的关键人物 / 守卫；敌方战斗事件不在此列，会巡逻移动。 */

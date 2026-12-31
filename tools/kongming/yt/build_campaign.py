@@ -858,7 +858,11 @@ def build_altar_generic(level: int, name: str, north_tent: bool = False) -> MapC
 
 
 def build_921() -> MapCanvas:
-    return build_wild_generic(921, "颍川官道", 0)
+    m = build_wild_generic(921, "颍川官道", 0)
+    # 西侧岔道 → 934 颍川密林
+    m.ground(-12, -5, -9, -5, "dirt2")
+    m.unblock_rect(-12, -5, -9, -5)
+    return m
 
 
 def build_922() -> MapCanvas:
@@ -874,7 +878,11 @@ def build_924() -> MapCanvas:
 
 
 def build_925() -> MapCanvas:
-    return build_wild_generic(925, "阳城古道", 1)
+    m = build_wild_generic(925, "阳城古道", 1)
+    # 西侧岔道 → 935 阳城荒村
+    m.ground(-12, -3, -9, -3, "dirt2")
+    m.unblock_rect(-12, -3, -9, -3)
+    return m
 
 
 def build_926() -> MapCanvas:
@@ -886,7 +894,11 @@ def build_927() -> MapCanvas:
 
 
 def build_928() -> MapCanvas:
-    return build_wild_generic(928, "广宗官道", 2)
+    m = build_wild_generic(928, "广宗官道", 2)
+    # 西侧岔道 → 936 广宗枯河
+    m.ground(-12, 2, -5, 2, "dirt2")
+    m.unblock_rect(-12, 2, -5, 2)
+    return m
 
 
 def build_929() -> MapCanvas:
@@ -898,7 +910,11 @@ def build_930() -> MapCanvas:
 
 
 def build_931() -> MapCanvas:
-    return build_wild_generic(931, "宛城官道", 3)
+    m = build_wild_generic(931, "宛城官道", 3)
+    # 西侧岔道 → 937 宛城古战场
+    m.ground(-12, -4, -6, -4, "dirt2")
+    m.unblock_rect(-12, -4, -6, -4)
+    return m
 
 
 def build_932() -> MapCanvas:
@@ -909,11 +925,114 @@ def build_933() -> MapCanvas:
     return build_house_interior(933, "宛城府衙", 2)
 
 
+def _fill_wild_trees(m: MapCanvas, paths: list[tuple[int, int, int, int]], *, dense: int, bushes: int) -> None:
+    """在非道路格按确定性哈希种树 / 灌木；已摆放的房屋、水池、营帐保持阻挡。"""
+    def on_path(tx: int, ty: int) -> bool:
+        return any(ra <= tx <= rc and rb <= ty <= rd for ra, rb, rc, rd in paths)
+
+    for ty in range(-6, 6):
+        for tx in range(-11, 11):
+            if on_path(tx, ty) or (tx, ty) in m.blocked:
+                continue
+            h = (tx * 7 + ty * 11 + m.level * 3) % 17
+            if h < dense:
+                m.tree(tx, ty, variant=(tx + ty) % 2)
+            elif h < dense + bushes:
+                m.bush(tx, ty)
+    for rect in paths:
+        m.unblock_rect(*rect)
+
+
+def build_934() -> MapCanvas:
+    """颍川密林：官道西侧支线野外，密林、炭窑与林中水塘。"""
+    m = MapCanvas(934, "颍川密林", 26, 16)
+    m.ring("bush")
+    paths = [
+        (7, -6, 10, -4), (0, -6, 7, -4), (0, -6, 0, -1),
+        (-6, -2, 0, -1), (-6, -2, -6, 4), (-9, 4, -3, 5),
+    ]
+    for rect in paths:
+        m.ground(*rect, "dirt2")
+    # 林中水塘与废弃炭窑，给密林一个可辨认的深处地标
+    m.put_raw(3, 0, crop_tile(39, 4, 5, 5, 5), block=True)
+    m.put_raw(-10, -2, clean_tent_tile(7, 16, 4, 3), block=True)
+    m.house(-2, 5, "house47")
+    m.put_raw(-10, 2, crop_tile(*TILES["camp_supply"], 1, 1), block=True)
+    _fill_wild_trees(m, paths, dense=4, bushes=2)
+    return m
+
+
+def build_935() -> MapCanvas:
+    """阳城荒村：被符教祸害的荒村，断门、枯井、荒田与村中水塘。"""
+    m = MapCanvas(935, "阳城荒村", 26, 16)
+    m.ring("bush")
+    m.ground(-11, -7, 10, 6, "dirt")
+    paths = [
+        (7, -6, 10, -4), (1, -6, 7, -4), (1, -6, 1, 3),
+        (-7, -2, 3, -1), (-7, -2, -7, 4), (-7, 4, -1, 5),
+        (1, 2, 6, 3),
+    ]
+    for rect in paths:
+        m.ground(*rect, "dirt2")
+    m.house(-11, 2, "house47")
+    m.house(-3, -7, "house102")
+    m.house(4, 0, "house39")
+    m.put(-4, -3, 47, 14, 5, 1, 1, block=True)
+    m.put_raw(-12, -8, crop_tile(39, 4, 5, 5, 5), block=True)
+    lv, i, j = TILES["field"]
+    m.fill_rect(-6, -6, -4, -5, lv, i, j)
+    _fill_wild_trees(m, paths, dense=2, bushes=2)
+    return m
+
+
+def build_936() -> MapCanvas:
+    """广宗枯河：干涸河床、断木栅与黄巾援军残营。"""
+    m = MapCanvas(936, "广宗枯河", 26, 16)
+    m.ring("bush")
+    m.ground(-12, -7, 11, 6, "dirt")
+    m.ground(-12, -1, 11, 1, "sand")
+    paths = [
+        (7, -6, 10, -4), (4, -6, 7, -4), (4, -6, 4, 4),
+        (-7, 3, 4, 4), (-7, 2, -6, 4), (4, 0, 9, 1),
+    ]
+    for rect in paths:
+        m.ground(*rect, "dirt2")
+    m.palisade(-11, -5, -8, -5)
+    m.put_raw(-11, 3, clean_tent_tile(7, 11, 4, 3), block=True)
+    m.put_raw(0, -5, crop_tile(*TILES["camp_supply"], 2, 2), block=True)
+    m.put_raw(-12, -3, crop_tile(39, 4, 5, 5, 5), block=True)
+    _fill_wild_trees(m, paths, dense=2, bushes=2)
+    return m
+
+
+def build_937() -> MapCanvas:
+    """宛城古战场：旧营残帐、断栅、沙土战场与荒草。"""
+    m = MapCanvas(937, "宛城古战场", 26, 16)
+    m.ring("bush")
+    m.ground(-12, -7, 11, 6, "dirt")
+    m.ground(-9, -1, 9, 2, "sand")
+    paths = [
+        (7, -6, 10, -4), (-4, -6, 7, -4), (-4, -6, -4, 2),
+        (-9, -1, 3, 2), (3, -1, 9, 1), (6, -1, 7, 4),
+    ]
+    for rect in paths:
+        m.ground(*rect, "dirt2")
+    m.put_raw(-11, 3, clean_tent_tile(7, 11, 4, 3), block=True)
+    m.put_raw(0, 4, clean_tent_tile(7, 16, 4, 3), block=True)
+    m.put_raw(-2, 3, crop_tile(*TILES["camp_supply"], 1, 1), block=True)
+    m.palisade(-12, -3, -10, -3)
+    m.palisade(8, -3, 10, -3)
+    m.put_raw(-12, -8, crop_tile(39, 4, 5, 5, 5), block=True)
+    _fill_wild_trees(m, paths, dense=1, bushes=3)
+    return m
+
+
 def build_all_maps():
     builders = [build_901, build_902, build_903, build_910, build_911, build_912, build_915, build_916, build_913, build_914,
                 build_917, build_918, build_919, build_920,
                 build_921, build_922, build_923, build_924, build_925, build_926, build_927,
-                build_928, build_929, build_930, build_931, build_932, build_933]
+                build_928, build_929, build_930, build_931, build_932, build_933,
+                build_934, build_935, build_936, build_937]
     metas = []
     for fn in builders:
         m = fn()
@@ -1183,11 +1302,15 @@ def build_events_and_scenes(metas: dict[int, dict]) -> list[dict]:
     # ---- 第二回 · 颍川狼烟（921 颍川官道 → 922 长社营外 → 923 波才大营 → 924 波才中军帐） ----
     scenes.append(make_scene(
         metas[921], start=(-8, -7), previous="前哨帐内", bgm="Forest", wild=True,
-        transitions=[trans((7, 7), "长社营外", "south")],
+        transitions=[
+            trans((7, 7), "长社营外", "south"),
+            trans((-12, -5), "颍川密林", "east"),
+        ],
         destinations=[
             dest((-8, -7), "start", (0, 1)),
             dest((-8, -7), "south", (0, 1)),
             dest((7, 6), "north", (0, -1)),
+            dest((-11, -5), "west", (-1, 0)),
         ],
         events=[
             ev(93201, 0, (-8, -7)),
@@ -1245,11 +1368,15 @@ def build_events_and_scenes(metas: dict[int, dict]) -> list[dict]:
     # ---- 第三回 · 阳城妖术（925 阳城古道 → 926 阳城城下 → 927 阳城妖坛） ----
     scenes.append(make_scene(
         metas[925], start=(-8, -7), previous="波才中军帐", bgm="Forest", wild=True,
-        transitions=[trans((7, 7), "阳城城下", "south")],
+        transitions=[
+            trans((7, 7), "阳城城下", "south"),
+            trans((-12, -3), "阳城荒村", "east"),
+        ],
         destinations=[
             dest((-8, -7), "start", (0, 1)),
             dest((-8, -7), "south", (0, 1)),
             dest((7, 6), "north", (0, -1)),
+            dest((-11, -3), "west", (-1, 0)),
         ],
         events=[
             ev(93301, 0, (-8, -7)),
@@ -1292,11 +1419,15 @@ def build_events_and_scenes(metas: dict[int, dict]) -> list[dict]:
     # ---- 第四回 · 广宗落日（928 广宗官道 → 929 广宗祭坛 → 930 大贤良师帐） ----
     scenes.append(make_scene(
         metas[928], start=(-8, -7), previous="阳城妖坛", bgm="Forest", wild=True,
-        transitions=[trans((7, 7), "广宗祭坛", "south")],
+        transitions=[
+            trans((7, 7), "广宗祭坛", "south"),
+            trans((-12, 2), "广宗枯河", "east"),
+        ],
         destinations=[
             dest((-8, -7), "start", (0, 1)),
             dest((-8, -7), "south", (0, 1)),
             dest((7, 6), "north", (0, -1)),
+            dest((-11, 2), "west", (-1, 0)),
         ],
         events=[ev(93401, 0, (-8, -7))],
     ))
@@ -1334,11 +1465,15 @@ def build_events_and_scenes(metas: dict[int, dict]) -> list[dict]:
     # ---- 第五回 · 余烬与新月（931 宛城官道 → 932 宛城外城 → 933 宛城府衙） ----
     scenes.append(make_scene(
         metas[931], start=(-8, -7), previous="大贤良师帐", bgm="Forest", wild=True,
-        transitions=[trans((7, 7), "宛城外城", "south")],
+        transitions=[
+            trans((7, 7), "宛城外城", "south"),
+            trans((-12, -4), "宛城古战场", "east"),
+        ],
         destinations=[
             dest((-8, -7), "start", (0, 1)),
             dest((-8, -7), "south", (0, 1)),
             dest((7, 6), "north", (0, -1)),
+            dest((-11, -4), "west", (-1, 0)),
         ],
         events=[ev(93501, 0, (-8, -7))],
     ))
@@ -1371,6 +1506,76 @@ def build_events_and_scenes(metas: dict[int, dict]) -> list[dict]:
         events=[
             ev(93520, 0, (-3, -4), names=[nm("龚都", "龚都"), nm("黄巾悍将"), nm("黄巾亲卫")],
                battles=["黄巾5-宛城余烬"], hideAfter=True),
+        ],
+    ))
+
+    # ---- 野外支线（934 颍川密林 / 935 阳城荒村 / 936 广宗枯河 / 937 宛城古战场） ----
+    # 每条官道向西多一条岔道，进入独立野外场景；可探索、可打支线敌将、可触发野外遭遇。
+    scenes.append(make_scene(
+        metas[934], start=(8, -5), previous="颍川官道", bgm="Forest", wild=True,
+        transitions=[trans((9, -5), "颍川官道", "west")],
+        destinations=[
+            dest((8, -5), "start", (-1, 0)),
+            dest((8, -5), "east", (-1, 0)),
+        ],
+        events=[
+            ev(93601, 0, (8, -5)),
+            npc(93602, (-2, -1), "老樵夫", "大众脸", "npc-老人"),
+            ev(93603, 1, (-6, 2), names=[nm("唐周"), nm("黄巾符兵"), nm("黄巾术士")],
+               battles=["黄巾2-唐周叛众"], hideAfter=True),
+            npc(93604, (-7, 5), "马元义旧部", "马元义", "npc-老人"),
+        ],
+    ))
+    scenes.append(make_scene(
+        metas[935], start=(8, -5), previous="阳城古道", bgm="Village", wild=True,
+        transitions=[trans((9, -5), "阳城古道", "west")],
+        destinations=[
+            dest((8, -5), "start", (-1, 0)),
+            dest((8, -5), "east", (-1, 0)),
+        ],
+        events=[
+            ev(93611, 0, (8, -5)),
+            npc(93612, (-3, -1), "疯癫老道", "大众脸", "npc-青年"),
+            ev(93613, 1, (1, 1), names=[nm("卜己"), nm("黄巾神符使"), nm("黄巾术士")],
+               battles=["黄巾3-卜己符阵"], hideAfter=True),
+            ev(93615, 1, (2, 3), names=[nm("黄巾大祭酒"), nm("黄巾符兵"), nm("黄巾祭兵")],
+               battles=["黄巾3-大祭酒伏兵"], show="YT_C3_BUJI", hideAfter=True),
+            npc(93614, (5, 3), "躲藏村民", "蔡薰", "npc-女子"),
+        ],
+    ))
+    scenes.append(make_scene(
+        metas[936], start=(8, -5), previous="广宗官道", bgm="Forest", wild=True,
+        transitions=[trans((9, -5), "广宗官道", "west")],
+        destinations=[
+            dest((8, -5), "start", (-1, 0)),
+            dest((8, -5), "east", (-1, 0)),
+        ],
+        events=[
+            ev(93621, 0, (8, -5)),
+            npc(93622, (4, 2), "老船夫", "大众脸", "npc-中年"),
+            ev(93623, 1, (-6, 2), names=[nm("梁仲宁"), nm("黄巾大祭酒"), nm("黄巾盾卫")],
+               battles=["黄巾4-梁仲宁祭卫"], hideAfter=True),
+            ev(93624, 1, (7, 0), names=[nm("黄邵"), nm("黄巾飞骑"), nm("黄巾亲卫")],
+               battles=["黄巾4-黄邵援军"], show="YT_C4_LIANG", hideAfter=True),
+            ev(93625, 1, (-2, 4), names=[nm("张牛角"), nm("黄巾盾卫"), nm("黄巾大祭酒"), nm("黄巾飞骑")],
+               battles=["黄巾4-张牛角黑山"], show="YT_C4_HUANGSHAO", hideAfter=True),
+        ],
+    ))
+    scenes.append(make_scene(
+        metas[937], start=(8, -5), previous="宛城官道", bgm="Mount", wild=True,
+        transitions=[trans((9, -5), "宛城官道", "west")],
+        destinations=[
+            dest((8, -5), "start", (-1, 0)),
+            dest((8, -5), "east", (-1, 0)),
+        ],
+        events=[
+            ev(93631, 0, (8, -5)),
+            npc(93632, (-1, -5), "老卒", "兵士", "npc-老人"),
+            ev(93633, 1, (-5, 1), names=[nm("张曼成"), nm("赵弘"), nm("韩忠")],
+               battles=["黄巾5-张曼成残部"], hideAfter=True),
+            ev(93634, 1, (7, 3), names=[nm("管亥"), nm("孙夏"), nm("黄巾盾卫"), nm("黄巾飞骑")],
+               battles=["黄巾5-管亥死士"], show="YT_C5_ZHANG", hideAfter=True),
+            npc(93635, (8, 0), "流民", "大众脸", "npc-老人"),
         ],
     ))
 
@@ -1807,7 +2012,7 @@ YtBanner("第二回 · 颍川狼烟");
 Talk(-100, "南下的路比想象中更长。涿郡的雪还没化尽，颍川的田埂上已经起了新烟。");
 Talk(-100, "官军与波才的大营在长社对峙。沿途流民说，营里粮草堆积如山，寨外却饿殍遍野。");
 Talk(-1, "前头就是长社了吧……营门守得这么严，硬闯不是办法。");
-Talk(-100, "（沿官道向前，在林中找到何仪；野外可能遭遇黄巾巡骑。）");
+Talk(-100, "（沿官道向前，在林中找到何仪；西侧岔道通往密林，野外可能遭遇黄巾巡骑。）");
 SetEvent("YT_C2_INTRO", 1);
 FinishCurrentEvent();
 '''
@@ -1896,7 +2101,7 @@ YtBanner("第三回 · 阳城妖术");
 Talk(-100, "颍川的烽烟尚未散尽，东面阳城又传来消息：张宝自称“人公将军”，在城中设坛画符，以妖术聚众数万。");
 Talk(-100, "官军几次攻城，不是迷在雾里，就是刀枪临身忽然偏了半寸。");
 Talk(-1, "妖术？要是真碰上了，得先弄明白它的门道。");
-Talk(-100, "（沿阳城古道北上。路旁有个黄巾降兵似乎有话要说；野外可能遭遇符兵。）");
+Talk(-100, "（沿阳城古道北上。路旁有个黄巾降兵；西侧岔道通往荒村，野外可能遭遇符兵。）");
 SetEvent("YT_C3_INTRO", 1);
 FinishCurrentEvent();
 '''
@@ -1974,7 +2179,7 @@ YtBanner("第四回 · 广宗落日");
 Talk(-100, "冀州广宗。黄巾起事以来，这里第一次竖起如此多的黄旗。张角病重，张梁代领其众。");
 Talk(-100, "官军围城数月，攻守双方都已筋疲力尽。");
 Talk(-1, "先破祭坛上的张梁，再进大贤良师帐，揭穿“苍天已死”的幌子。");
-Talk(-100, "（沿广宗官道北上，可触发野外遭遇战。祭坛在北面林子的尽头。）");
+Talk(-100, "（沿广宗官道北上。西侧枯河滩藏有黄巾援军；野外可触发遭遇战。）");
 SetEvent("YT_C4_INTRO", 1);
 FinishCurrentEvent();
 '''
@@ -2028,7 +2233,7 @@ Fade(false, 0);
 YtBanner("第五回 · 余烬与新月");
 Talk(-100, "中平二年春，宛城。张角死后，黄巾余部仍据城死守。龚都收拢了最后几千人，守着府衙里的黄巾名册。");
 Talk(-1, "黄巾大势已去。宛城这一战，是替这场乱世画上句号。");
-Talk(-100, "（沿宛城官道北上，进入宛城外城，再入府衙。野外遭遇战会按正常经验结算。）");
+Talk(-100, "（沿宛城官道北上。西侧古战场有黄巾残部；野外遭遇战按正常经验结算。）");
 SetEvent("YT_C5_INTRO", 1);
 FinishCurrentEvent();
 '''
@@ -2086,6 +2291,204 @@ if Battle() == 1 then
     Talk(-100, "（第五回 · 余烬与新月 完。第一部《黄巾起义 · 乱世浮沉》全线完结 · 宛城拒降。）");
   end;
   FinishCurrentEvent();
+end;
+'''
+
+
+LUA["93601"] = r'''-- 934 颍川密林 开场
+Talk(-100, "岔道尽头是一片被踩得发亮的密林。林间散落着炭窑与烧焦的旗角，像刚打过一场乱仗。");
+Talk(-1, "这里不像官道，倒像是有人刻意躲在林子里。");
+Talk(-100, "（密林深处有炭窑水塘；林地仍会触发第二回黄巾野外遭遇。）");
+FinishCurrentEvent();
+'''
+
+LUA["93602"] = r'''-- 934 老樵夫
+Talk(0, "别往深处去！前些日子有个叫唐周的符师带着几个黄巾败兵占了林子，见人就抢粮。");
+Talk(-1, "唐周？背叛马元义的那个唐周？");
+Talk(0, "他嘴上还挂着黄天太平，手里却只认粮袋。你们要是不怕，他在林子深处的炭窑边。");
+'''
+
+LUA["93603"] = r'''-- 934 唐周叛众
+Talk(0, "站住！这林子里的粮草归我唐周管。留下买路钱，或者留下脑袋！");
+Talk(-1, "出卖同门换来的官身，倒让你学会拦路抢劫了。");
+if Battle() == 1 then
+  Talk(-100, "唐周抛下符剑，钻进密林深处逃了。几名符兵与术士弃械伏地。");
+  AddMoney(180);
+  AddItem("赤心丹", 1);
+  SetEvent("YT_C2_TANGZHOU", 1);
+  Talk(-100, "炭窑旁还堆着未被烧尽的军粮。马元义的旧部从树后走了出来。");
+  FinishCurrentEvent();
+end;
+'''
+
+LUA["93604"] = r'''-- 934 马元义旧部
+if HasEvent("YT_C2_TANGZHOU") == 1 then
+  if HasEvent("YT_C2_SUPPLIES") == 0 then
+    Talk(0, "唐周当年告密，害得马帅在洛阳被车裂。今日你赶走他，总算替我们出了一口气。");
+    Talk(0, "这些伤药是弟兄们藏下的，带在路上吧。");
+    AddMoney(80);
+    AddItem("伤药", 1);
+    SetEvent("YT_C2_SUPPLIES", 1);
+    Talk(-100, "获得 金 80、伤药 ×1。");
+  else
+    Talk(0, "唐周逃了，林子总算清静些。你们去长社大营，千万小心波才的督军。");
+  end;
+else
+  Talk(0, "唐周就在林子深处。若你能赶走他，我们这些马帅旧部愿把藏下的药草都给你。");
+end;
+'''
+
+LUA["93611"] = r'''-- 935 阳城荒村 开场
+Talk(-100, "岔道通往一座被荒废的村子。屋门洞开，井台边落满符纸，田里只剩被踩倒的麦苗。");
+Talk(-1, "这里的人都去哪了？");
+Talk(-100, "（荒村内仍有黄巾伏兵；村道与古道都会触发第三回野外遭遇。）");
+FinishCurrentEvent();
+'''
+
+LUA["93612"] = r'''-- 935 疯癫老道
+Talk(0, "黄天？嘿嘿，符水喝了能治病，也能让人睡不着觉……");
+Talk(0, "那个神符使在村中十字街口摆阵，说要把全村人的魂都收进坛里。你们可别踩他的符纸。");
+'''
+
+LUA["93613"] = r'''-- 935 卜己符阵
+Talk(0, "我乃东郡卜己，奉人公将军之命在此炼符。活人入阵，死骨成丹！");
+Talk(-1, "拿活人炼符，也敢称太平？");
+if Battle() == 1 then
+  Talk(-100, "符阵被一刀劈开，卜己与神符使退入荒屋。村中的哭声终于停了下来。");
+  AddMoney(200);
+  AddItem("伤药", 1);
+  SetEvent("YT_C3_BUJI", 1);
+  Talk(-100, "村东路口又亮起一排符灯——还有黄巾伏兵！");
+  FinishCurrentEvent();
+end;
+'''
+
+LUA["93615"] = r'''-- 935 大祭酒伏兵
+Talk(0, "卜己大人虽退，阳城的符阵还没破！大祭酒在此，尔等休想离开荒村！");
+if Battle() == 1 then
+  Talk(-100, "符灯一盏盏熄灭，大祭酒带着残兵退入村北荒屋。荒村终于安静下来。");
+  AddMoney(180);
+  AddItem("符水", 1);
+  SetEvent("YT_C3_YANGFU", 1);
+  FinishCurrentEvent();
+end;
+'''
+
+LUA["93614"] = r'''-- 935 躲藏村民
+if HasEvent("YT_C3_BUJI") == 1 then
+  if HasEvent("YT_C3_VILLAGER_REWARD") == 0 then
+    Talk(0, "多谢你们赶走那些符兵……这是家里仅剩的一点符水，别嫌少。");
+    AddItem("符水", 2);
+    SetEvent("YT_C3_VILLAGER_REWARD", 1);
+    Talk(-100, "获得 符水 ×2。");
+  else
+    Talk(0, "荒村暂时安全了。你们去阳城妖坛，千万小心张宝的符雾。");
+  end;
+else
+  Talk(0, "求求你们……那些人还在村口摆阵。");
+end;
+'''
+
+LUA["93621"] = r'''-- 936 广宗枯河 开场
+Talk(-100, "岔道下到一条早已干涸的河床。龟裂的河泥上插着断箭，几顶破营帐歪在风里。");
+Talk(-1, "这里藏着黄巾的援军？");
+Talk(-100, "（枯河滩连战三阵，击败一人后才会出现下一支援军；河滩同样可触发第四回野外遭遇。）");
+FinishCurrentEvent();
+'''
+
+LUA["93622"] = r'''-- 936 老船夫
+Talk(0, "没水了，船也拖不动喽。张梁在祭坛上把最后的水都熬成了符汤。");
+Talk(0, "前面那支祭卫是梁仲宁带的，后面还有黄邵和张牛角的人马。你要打，就凭本事一个个打过去。");
+'''
+
+LUA["93623"] = r'''-- 936 梁仲宁祭卫
+Talk(0, "大贤良师病重，地公将军还在坛上！梁仲宁在此，谁也不许过河！");
+Talk(-1, "河都干了，你的援军也过不来。");
+if Battle() == 1 then
+  Talk(-100, "梁仲宁的长戟插进干泥里，祭卫四散。河床另一头又扬起一面黄旗。");
+  AddMoney(280);
+  AddItem("符水", 2);
+  SetEvent("YT_C4_LIANG", 1);
+  Talk(-100, "东面河滩上，黄邵的汝南援军正在列阵。");
+  FinishCurrentEvent();
+end;
+'''
+
+LUA["93624"] = r'''-- 936 黄邵援军
+Talk(0, "广宗还没破！我黄邵带汝南弟兄来援，正好拿你们的头祭旗！");
+if Battle() == 1 then
+  Talk(-100, "黄邵的援军被截在枯河滩上。南面旧营里，又传来沉重的鼓声。");
+  AddMoney(280);
+  AddItem("赤心丹", 1);
+  SetEvent("YT_C4_HUANGSHAO", 1);
+  FinishCurrentEvent();
+end;
+'''
+
+LUA["93625"] = r'''-- 936 张牛角黑山
+Talk(0, "黑山张牛角在此！黄巾未灭，冀州还有我们！");
+Talk(-1, "冀州的火，不能再让它烧到村落。");
+if Battle() == 1 then
+  Talk(-100, "张牛角的重盾砸进河泥，黑山援军沿河床退去。广宗祭坛外再没有新的黄旗升起。");
+  AddMoney(320);
+  AddItem("赤心丹", 1);
+  SetEvent("YT_C4_ZHANGNIU", 1);
+  Talk(-100, "枯河滩三支援军已清，可回广宗官道继续北上。");
+  FinishCurrentEvent();
+end;
+'''
+
+LUA["93631"] = r'''-- 937 宛城古战场 开场
+Talk(-100, "岔道尽头是一片旧战场。折断的旗杆插在黄土里，半埋的车轮上还缠着褪色的黄巾。");
+Talk(-1, "宛城外的最后一支黄巾残部，就藏在这里？");
+Talk(-100, "（古战场残部分两阵，首阵在旧营中央，次阵在东南；野外同样可触发第五回遭遇战。）");
+FinishCurrentEvent();
+'''
+
+LUA["93632"] = r'''-- 937 老卒
+Talk(0, "张曼成、赵弘、韩忠……当年南阳的黄巾渠帅，如今只剩这几位还守着旧营。");
+Talk(0, "往南是他们的残部，往东南还有孙夏和那个青州来的管亥。你们要替宛城收尾，就先过这两关。");
+'''
+
+LUA["93633"] = r'''-- 937 张曼成残部
+Talk(0, "南阳黄巾，起于饥民，战于荒野。张帅战死，赵弘、韩忠还在！今日便用你们的血，再祭一次黄天！");
+Talk(-1, "你们的黄天，早被你们自己烧成了焦土。");
+if Battle() == 1 then
+  Talk(-100, "张曼成三人退入断墙之后。旧营里最后一面完整的黄旗也被砍倒。");
+  AddMoney(320);
+  AddItem("赤心丹", 1);
+  SetEvent("YT_C5_ZHANG", 1);
+  Talk(-100, "东南方向传来沉重的脚步声，管亥与孙夏正带着死士赶来。");
+  FinishCurrentEvent();
+end;
+'''
+
+LUA["93634"] = r'''-- 937 管亥死士
+Talk(0, "青州管亥在此！宛城还没破，谁也别想过去！");
+Talk(1, "别跟他们废话，冲出去！");
+if Battle() == 1 then
+  Talk(-100, "管亥的重刀落地，孙夏扶着断枪退向宛城方向。古战场终于安静下来。");
+  AddMoney(360);
+  AddItem("伤药", 1);
+  SetEvent("YT_C5_GUANHAI", 1);
+  Talk(-100, "古战场残部已清，宛城府衙就在官道北面。");
+  FinishCurrentEvent();
+end;
+'''
+
+LUA["93635"] = r'''-- 937 流民
+if HasEvent("YT_C5_GUANHAI") == 1 then
+  if HasEvent("YT_C5_REFUGEE_REWARD") == 0 then
+    Talk(0, "那些当兵的走了……我们一家躲在地窖里三天没敢出声。这点干粮和药，你们拿着。");
+    AddMoney(120);
+    AddItem("符水", 1);
+    SetEvent("YT_C5_REFUGEE_REWARD", 1);
+    Talk(-100, "获得 金 120、符水 ×1。");
+  else
+    Talk(0, "宛城府衙就在前头。龚都将军……其实也是个苦命人。");
+  end;
+else
+  Talk(0, "别出声！旧营里还有黄巾残兵，他们还没走远。");
 end;
 '''
 
@@ -2153,6 +2556,30 @@ def build_content_patch() -> dict:
         base_char(9122, "黄巾亲卫", "黄巾贼", "51", [0, 0, 0, 0, 140, 70, 85]),
         base_char(9123, "黄巾悍将", "黄巾贼", "51", [0, 0, 0, 0, 150, 65, 80]),
         base_char(9124, "黄巾渠帅", "黄巾贼", "51", [0, 0, 0, 0, 145, 90, 85]),
+        # 野外支线与支线战斗的新敌将（10 名史实黄巾首领 + 4 名黄巾精锐头目）
+        base_char(9125, "唐周", "大众脸", "51", [0, 0, 0, 0, 150, 105, 85],
+                  skills=["炼火计", "赤心计"]),
+        base_char(9126, "张牛角", "山贼", "51", [0, 0, 0, 0, 185, 95, 95],
+                  skills=["嘲骂计", "赤心计"]),
+        base_char(9127, "张曼成", "大众脸", "51", [0, 0, 0, 0, 190, 105, 100],
+                  skills=["炼火计", "赤心计"]),
+        base_char(9128, "赵弘", "兵士", "51", [0, 0, 0, 0, 175, 90, 95]),
+        base_char(9129, "韩忠", "大众脸", "51", [0, 0, 0, 0, 170, 85, 95]),
+        base_char(9130, "孙夏", "兵士", "51", [0, 0, 0, 0, 165, 90, 95]),
+        base_char(9131, "卜己", "神秘武将", "51", [0, 0, 0, 0, 160, 115, 90],
+                  skills=["炼火计", "水途计", "赤心计"]),
+        base_char(9132, "梁仲宁", "大众脸", "51", [0, 0, 0, 0, 185, 105, 100],
+                  skills=["炼火计", "赤心计", "嘲骂计"]),
+        base_char(9133, "黄邵", "兵士", "51", [0, 0, 0, 0, 175, 100, 95],
+                  skills=["落木计", "赤心计"]),
+        base_char(9134, "管亥", "山贼", "51", [0, 0, 0, 0, 200, 75, 100],
+                  skills=["嘲骂计"]),
+        base_char(9135, "黄巾大祭酒", "大众脸", "51", [0, 0, 0, 0, 85, 130, 65],
+                  skills=["炼火计", "水途计", "落木计", "赤心计"]),
+        base_char(9136, "黄巾神符使", "大众脸", "51", [0, 0, 0, 0, 100, 125, 75],
+                  skills=["落木计", "赤心计", "嘲骂计"]),
+        base_char(9137, "黄巾飞骑", "兵士", "51", [0, 0, 0, 0, 140, 65, 115]),
+        base_char(9138, "黄巾盾卫", "兵士", "51", [0, 0, 0, 0, 165, 70, 95]),
         # 同伴：赵大牛
         base_char(9802, "赵大牛", "梁刚", "63", [0, 0, 8, 5, 120, 40, 60],
                   skills=["炼火计", "赤心计", "嘲骂计", "落木计"]),
@@ -2174,12 +2601,12 @@ def build_content_patch() -> dict:
     ]
 
     # ---- 敌军配置 ----
-    def enemy(name, max_hp, atk, defence, model="51", star=1):
+    def enemy(name, max_hp, atk, defence, model="51", star=5):
         return {
             "name": name, "tag": name, "maxHp": max_hp, "hp": -1, "maxMp": 0,
             "atk": atk, "def": defence, "character": name, "model": model,
             "enemySkills": None, "award": None, "skills": [],
-            # 黄巾战役从 Lv.1 / 1★ 主角起步，敌军按剧情节点指定星级（缺省 1★）。
+            # 黄巾战役敌将 5★ 起步、最高 12★（章节推进与敌将强度在 5–12★ 内梯度提升）。
             "star": star,
         }
 
@@ -2191,25 +2618,35 @@ def build_content_patch() -> dict:
             "random": False, "randomNum": 5, "auto": False, "scripts": [],
         }
 
-    e_dui = lambda: enemy("黄巾督队", 85, 10, 5)
-    e_li = lambda: enemy("黄巾力士", 85, 10, 5)
-    e_zei = lambda: enemy("黄巾贼", 70, 8, 4)
-    e_chi = lambda: enemy("黄巾斥候", 65, 9, 4)
-    e_you = lambda: enemy("黄巾游骑", 75, 9, 4)
+    e_dui = lambda: enemy("黄巾督队", 85, 10, 5, star=5)
+    e_li = lambda: enemy("黄巾力士", 85, 10, 5, star=5)
+    e_zei = lambda: enemy("黄巾贼", 70, 8, 4, star=5)
+    e_chi = lambda: enemy("黄巾斥候", 65, 9, 4, star=5)
+    e_you = lambda: enemy("黄巾游骑", 75, 9, 4, star=5)
 
     # 所有黄巾战役（含新章节与野外遭遇）均不再写死低经验：exp=-1 交由战斗结算
     # 走正常公式（8 + 主角等级×2，最低 12；野外同理），升级曲线与主线一致。
-    def b9205(): return [enemy("黄巾斥候", 80, 10, 5, star=2), enemy("黄巾斥候", 80, 10, 5, star=2)]
-    def b9206(): return [enemy("黄巾哨长", 90, 10, 5, star=2), enemy("黄巾贼", 75, 9, 4), enemy("黄巾贼", 75, 9, 4)]
-    def b9207(): return [enemy("程远志", 150, 16, 9, "63", star=3), enemy("邓茂", 140, 15, 8, "5A", star=3), enemy("黄巾力士", 100, 11, 6, star=2)]
-    def b9208(): return [enemy("黄巾督军", 120, 13, 7, star=3), enemy("黄巾力士", 105, 11, 6, star=3), enemy("黄巾哨长", 95, 10, 5, star=2)]
-    def b9209(): return [enemy("波才", 170, 18, 10, star=4), enemy("彭脱", 160, 17, 9, star=4), enemy("黄巾力士", 115, 12, 7, star=3)]
-    def b9210(): return [enemy("黄巾符兵", 120, 14, 7, star=5), enemy("黄巾术士", 95, 15, 6, star=5), enemy("黄巾祭兵", 130, 15, 8, star=5)]
-    def b9211(): return [enemy("张宝", 210, 21, 11, star=6), enemy("黄巾术士", 110, 16, 7, star=5), enemy("黄巾符兵", 130, 15, 8, star=5), enemy("黄巾祭兵", 140, 16, 9, star=6)]
-    def b9212(): return [enemy("张梁", 240, 23, 12, star=7), enemy("黄巾力士", 150, 18, 9, star=6), enemy("黄巾祭兵", 155, 18, 10, star=6), enemy("黄巾术士", 125, 18, 8, star=6)]
-    def b9213(): return [enemy("张角", 280, 26, 14, star=9), enemy("黄巾亲卫", 175, 20, 11, star=8), enemy("黄巾术士", 140, 20, 9, star=8), enemy("黄巾祭兵", 165, 19, 10, star=7)]
-    def b9214(): return [enemy("黄巾悍将", 190, 22, 11, star=8), enemy("黄巾亲卫", 180, 21, 12, star=8), enemy("黄巾术士", 145, 21, 9, star=8)]
-    def b9215(): return [enemy("龚都", 300, 27, 14, star=10), enemy("黄巾悍将", 200, 23, 12, star=9), enemy("黄巾亲卫", 190, 22, 12, star=9), enemy("黄巾术士", 150, 22, 10, star=9)]
+    # 敌将星级统一 5★ 起步、最高 12★：序幕 5★，第一至五章逐章抬升，末期 Boss 达到 12★。
+    def b9205(): return [enemy("黄巾斥候", 80, 10, 5, star=5), enemy("黄巾斥候", 80, 10, 5, star=5)]
+    def b9206(): return [enemy("黄巾哨长", 90, 10, 5, star=6), enemy("黄巾贼", 75, 9, 4, star=5), enemy("黄巾贼", 75, 9, 4, star=5)]
+    def b9207(): return [enemy("程远志", 150, 16, 9, "63", star=7), enemy("邓茂", 140, 15, 8, "5A", star=7), enemy("黄巾力士", 100, 11, 6, star=6)]
+    def b9208(): return [enemy("黄巾督军", 120, 13, 7, star=7), enemy("黄巾力士", 105, 11, 6, star=7), enemy("黄巾哨长", 95, 10, 5, star=6)]
+    def b9209(): return [enemy("波才", 170, 18, 10, star=8), enemy("彭脱", 160, 17, 9, star=8), enemy("黄巾力士", 115, 12, 7, star=7)]
+    def b9210(): return [enemy("黄巾符兵", 120, 14, 7, star=8), enemy("黄巾术士", 95, 15, 6, star=8), enemy("黄巾祭兵", 130, 15, 8, star=8)]
+    def b9211(): return [enemy("张宝", 210, 21, 11, star=9), enemy("黄巾术士", 110, 16, 7, star=8), enemy("黄巾符兵", 130, 15, 8, star=8), enemy("黄巾祭兵", 140, 16, 9, star=9)]
+    def b9212(): return [enemy("张梁", 240, 23, 12, star=10), enemy("黄巾力士", 150, 18, 9, star=9), enemy("黄巾祭兵", 155, 18, 10, star=9), enemy("黄巾术士", 125, 18, 8, star=9)]
+    def b9213(): return [enemy("张角", 280, 26, 14, star=12), enemy("黄巾亲卫", 175, 20, 11, star=11), enemy("黄巾术士", 140, 20, 9, star=11), enemy("黄巾祭兵", 165, 19, 10, star=10)]
+    def b9214(): return [enemy("黄巾悍将", 190, 22, 11, star=11), enemy("黄巾亲卫", 180, 21, 12, star=11), enemy("黄巾术士", 145, 21, 9, star=11)]
+    def b9215(): return [enemy("龚都", 300, 27, 14, star=12), enemy("黄巾悍将", 200, 23, 12, star=11), enemy("黄巾亲卫", 190, 22, 12, star=11), enemy("黄巾术士", 150, 22, 10, star=11)]
+    # 野外支线 · 新敌将战斗（9216–9223）
+    def b9216(): return [enemy("唐周", 150, 16, 8, star=7), enemy("黄巾符兵", 115, 13, 7, star=6), enemy("黄巾术士", 90, 14, 6, star=5)]
+    def b9217(): return [enemy("卜己", 175, 18, 9, star=9), enemy("黄巾神符使", 125, 16, 7, star=8), enemy("黄巾术士", 100, 15, 6, star=8)]
+    def b9218(): return [enemy("黄巾大祭酒", 140, 17, 8, star=9), enemy("黄巾符兵", 125, 14, 7, star=8), enemy("黄巾祭兵", 135, 15, 8, star=8)]
+    def b9219(): return [enemy("梁仲宁", 230, 22, 12, star=10), enemy("黄巾大祭酒", 145, 19, 9, star=9), enemy("黄巾盾卫", 170, 18, 10, star=9)]
+    def b9220(): return [enemy("黄邵", 215, 21, 11, star=10), enemy("黄巾飞骑", 150, 17, 9, star=9), enemy("黄巾亲卫", 160, 18, 10, star=9)]
+    def b9221(): return [enemy("张牛角", 250, 24, 13, star=11), enemy("黄巾盾卫", 175, 19, 11, star=10), enemy("黄巾大祭酒", 150, 20, 9, star=10), enemy("黄巾飞骑", 155, 18, 10, star=9)]
+    def b9222(): return [enemy("张曼成", 240, 24, 12, star=12), enemy("赵弘", 220, 21, 11, star=11), enemy("韩忠", 215, 20, 11, star=11)]
+    def b9223(): return [enemy("管亥", 270, 26, 13, star=12), enemy("孙夏", 220, 21, 11, star=12), enemy("黄巾盾卫", 185, 20, 11, star=11), enemy("黄巾飞骑", 160, 19, 10, star=10)]
 
     battle_defs = [
         (9201, "黄巾序-流民逃营", ["黄巾督队", "黄巾贼"], lambda: [e_dui(), e_zei()], 60, 0.5),
@@ -2227,6 +2664,14 @@ def build_content_patch() -> dict:
         (9213, "黄巾4-大贤良师张角", ["张角", "黄巾亲卫", "黄巾术士", "黄巾祭兵"], b9213, 400, 0.65),
         (9214, "黄巾5-宛城外城", ["黄巾悍将", "黄巾亲卫", "黄巾术士"], b9214, 380, 0.55),
         (9215, "黄巾5-宛城余烬", ["龚都", "黄巾悍将", "黄巾亲卫", "黄巾术士"], b9215, 500, 0.65),
+        (9216, "黄巾2-唐周叛众", ["唐周", "黄巾符兵", "黄巾术士"], b9216, 140, 0.55),
+        (9217, "黄巾3-卜己符阵", ["卜己", "黄巾神符使", "黄巾术士"], b9217, 200, 0.55),
+        (9218, "黄巾3-大祭酒伏兵", ["黄巾大祭酒", "黄巾符兵", "黄巾祭兵"], b9218, 180, 0.55),
+        (9219, "黄巾4-梁仲宁祭卫", ["梁仲宁", "黄巾大祭酒", "黄巾盾卫"], b9219, 280, 0.6),
+        (9220, "黄巾4-黄邵援军", ["黄邵", "黄巾飞骑", "黄巾亲卫"], b9220, 280, 0.6),
+        (9221, "黄巾4-张牛角黑山", ["张牛角", "黄巾盾卫", "黄巾大祭酒", "黄巾飞骑"], b9221, 320, 0.6),
+        (9222, "黄巾5-张曼成残部", ["张曼成", "赵弘", "韩忠"], b9222, 320, 0.6),
+        (9223, "黄巾5-管亥死士", ["管亥", "孙夏", "黄巾盾卫", "黄巾飞骑"], b9223, 360, 0.6),
     ]
 
     battles = [
@@ -2265,6 +2710,20 @@ def build_content_patch() -> dict:
         "黄巾亲卫": pal([1.0, 0.56, 0.08], [0.20, 0.12, 0.24], "51", "橙紫"),
         "黄巾悍将": pal([0.86, 0.50, 0.18], [0.28, 0.16, 0.10], "51", "黄褐"),
         "黄巾渠帅": pal([0.94, 0.60, 0.10], [0.18, 0.18, 0.30], "51", "黄蓝"),
+        "唐周": pal([0.70, 0.66, 0.56], [0.22, 0.20, 0.30], "51", "暗灰紫"),
+        "张牛角": pal([0.82, 0.40, 0.18], [0.20, 0.14, 0.12], "51", "赤褐黑"),
+        "张曼成": pal([0.96, 0.62, 0.10], [0.45, 0.12, 0.10], "51", "南阳橙红"),
+        "赵弘": pal([0.85, 0.72, 0.20], [0.22, 0.26, 0.20], "51", "橄榄黄"),
+        "韩忠": pal([0.90, 0.50, 0.24], [0.36, 0.14, 0.18], "51", "赤褐"),
+        "孙夏": pal([0.95, 0.70, 0.15], [0.16, 0.22, 0.42], "51", "琥珀青"),
+        "卜己": pal([0.88, 0.76, 0.30], [0.32, 0.18, 0.40], "51", "卜己黄紫"),
+        "梁仲宁": pal([0.98, 0.52, 0.08], [0.18, 0.16, 0.18], "51", "橙黑"),
+        "黄邵": pal([0.84, 0.78, 0.22], [0.18, 0.34, 0.20], "51", "黄绿"),
+        "管亥": pal([0.90, 0.48, 0.16], [0.32, 0.08, 0.10], "51", "管亥暗红"),
+        "黄巾大祭酒": pal([0.92, 0.80, 0.36], [0.40, 0.16, 0.42], "51", "金紫"),
+        "黄巾神符使": pal([0.86, 0.74, 0.30], [0.18, 0.30, 0.42], "51", "黄蓝"),
+        "黄巾飞骑": pal([0.96, 0.60, 0.20], [0.22, 0.24, 0.26], "51", "黄灰"),
+        "黄巾盾卫": pal([0.78, 0.58, 0.28], [0.24, 0.20, 0.14], "51", "铜褐"),
     }
 
     return {
@@ -2353,6 +2812,40 @@ def build_battle_events() -> dict:
         "黄巾5-宛城余烬": be([
             talk_line(-1, "", False, "大贤良师死了，可黄巾的魂没死！要过去，先问过我手里这杆枪！"),
             talk_line(1, "", True, "龚都，放下兵器。这仗已经打完了。"),
+        ]),
+        "黄巾2-唐周叛众": be([
+            talk_line(-1, "", False, "想拿我去领赏？先问过我手里这把符剑！"),
+            talk_line(1, "", True, "出卖同门的人，也配谈黄天？"),
+        ]),
+        "黄巾3-卜己符阵": be([
+            talk_line(-1, "", False, "东郡卜己在此！活人入阵，死骨成丹！"),
+            talk_line(1, "", True, "拿活人炼符，也敢称太平？"),
+        ]),
+        "黄巾3-大祭酒伏兵": be([
+            talk_line(-1, "", False, "阳城符阵未破，尔等休想离开荒村！"),
+            talk_line(1, "", True, "符灯再多，也照不亮你们的退路。"),
+        ]),
+        "黄巾4-梁仲宁祭卫": be([
+            talk_line(-1, "", False, "大贤良师病重，地公将军还在坛上！谁也不许过河！"),
+            talk_line(1, "", True, "河都干了，你的援军也过不来。"),
+        ]),
+        "黄巾4-黄邵援军": be([
+            talk_line(-1, "", False, "广宗还没破！汝南黄邵带弟兄来援！"),
+            talk_line(1, "", True, "援军？就在这枯河滩上截下你。"),
+        ]),
+        "黄巾4-张牛角黑山": be([
+            talk_line(-1, "", False, "黑山张牛角在此！黄巾未灭，冀州还有我们！"),
+            talk_line(1, "", True, "冀州的火，不能再让它烧到村落。"),
+        ]),
+        "黄巾5-张曼成残部": be([
+            talk_line(-1, "", False, "南阳黄巾，起于饥民！今日便用你们的血再祭黄天！"),
+            talk_line(-2, "", False, "张帅，赵弘与你同死！"),
+            talk_line(1, "", True, "你们的黄天，早被你们自己烧成了焦土。"),
+        ]),
+        "黄巾5-管亥死士": be([
+            talk_line(-1, "", False, "青州管亥在此！宛城还没破，谁也别想过去！"),
+            talk_line(-2, "", False, "别跟他们废话，冲出去！"),
+            talk_line(1, "", True, "宛城的最后一战，就在此处了结。"),
         ]),
     }
 

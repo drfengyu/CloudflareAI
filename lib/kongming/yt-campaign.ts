@@ -451,7 +451,7 @@ export function ytGradeStatus(
 /** 战斗胜利掉落主角碎片的概率与数量；章节首领（程远志/邓茂/波才/彭脱/张宝/张梁/张角/龚都）保底 2 片。 */
 export const YT_HERO_SHARD_DROP_CHANCE = 0.45;
 export function rollYtHeroShardDrop(battleName: string | undefined, rng: () => number = Math.random): number {
-  const boss = /程远志|邓茂|波才|彭脱|张宝|张梁|张角|龚都|刘辟/.test(battleName ?? "");
+  const boss = /程远志|邓茂|波才|彭脱|张宝|张梁|张角|龚都|刘辟|唐周|卜己|大祭酒|梁仲宁|黄邵|张牛角|张曼成|管亥/.test(battleName ?? "");
   if (boss) return 2;
   return rng() < YT_HERO_SHARD_DROP_CHANCE ? 1 : 0;
 }
@@ -1031,13 +1031,16 @@ const YT_WILD_POOLS: Record<string, string[]> = {
   c5: ["黄巾亲卫", "黄巾悍将", "黄巾术士", "黄巾渠帅"],
 };
 
+/** 黄巾战役敌将星级统一区间：5★ 起步、最高 12★（不影响主线敌将 1–10★）。 */
+export const YT_ENEMY_MIN_STAR = 5;
+export const YT_ENEMY_MAX_STAR = 12;
 const YT_WILD_STAR_RANGES: Record<string, [number, number]> = {
-  p0: [1, 2],
-  c1: [1, 3],
-  c2: [2, 4],
-  c3: [4, 6],
-  c4: [6, 8],
-  c5: [8, 10],
+  p0: [5, 5],
+  c1: [5, 6],
+  c2: [6, 7],
+  c3: [7, 9],
+  c4: [8, 10],
+  c5: [10, 12],
 };
 
 export function ytWildPoolFor(chapter: string | undefined): string[] {

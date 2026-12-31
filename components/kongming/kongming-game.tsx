@@ -126,6 +126,8 @@ import {
   ytKillsToNextRank,
   ytRollIdentity,
   ytUniqueRanksFor,
+  YT_ENEMY_MAX_STAR,
+  YT_ENEMY_MIN_STAR,
   ytWildPoolFor,
   ytWildStarRangeFor,
   type YtCampaignSnapshot,
@@ -4738,10 +4740,13 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
         ? hpList[Math.floor(Math.random() * (hpList.length - 1))]
         : (hpList[0] ?? 180);
       // 敌方部将星级：野外遭遇随机 1–ENEMY_MAX_STAR；
-      // 黄巾战役等低起点剧情战若在 enemyStats 指定了 star 则优先采用；
+      // 黄巾战役敌将统一 5★ 起步、最高 12★（剧情战按 enemyStats.star，野外按章节区间 5–12★）；
       // 其余非野外剧情战固定当前最高星级；千层塔从 1★ 起步，随层数提升至 15★。
+      const ytCampaignStar = !!s.ytCampaign?.active && !towerFloor;
+      const enemyMinStar = ytCampaignStar ? YT_ENEMY_MIN_STAR : 1;
+      const enemyMaxStar = ytCampaignStar ? YT_ENEMY_MAX_STAR : ENEMY_MAX_STAR;
       const storyStar = !wild && !towerFloor && storyReal && Number.isFinite(Number(storyReal.star))
-        ? Math.max(1, Math.min(ENEMY_MAX_STAR, Math.round(Number(storyReal.star))))
+        ? Math.max(enemyMinStar, Math.min(enemyMaxStar, Math.round(Number(storyReal.star))))
         : 0;
       const ytWildRange = wild && s.ytCampaign?.active ? ytWildStarRangeFor(s.ytCampaign.chapter) : null;
       const star = towerFloor > 0
@@ -4749,10 +4754,10 @@ if (bridge) return !bridge.unlocked(curFlags, curChapter);
         : storyStar > 0
           ? storyStar
           : !wild
-            ? ENEMY_MAX_STAR
+            ? enemyMaxStar
             : ytWildRange
               ? ytWildRange[0] + Math.floor(Math.random() * (ytWildRange[1] - ytWildRange[0] + 1))
-              : 1 + Math.floor(Math.random() * ENEMY_MAX_STAR);
+              : enemyMinStar + Math.floor(Math.random() * (enemyMaxStar - enemyMinStar + 1));
       // 原版敌方谋略不是从角色可学表里挑的：BattleCharacterData.enemySkills 指向
       // EnemySkills 资产（含该敌将的谋略点与火 / 水 / 木 / 回复计策）。没有配表的
       // 杂兵才退回角色自身可学计策里等级最低的几手；千层塔智力 >100 的敌将统一走适配。

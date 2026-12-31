@@ -475,5 +475,265 @@
   "tempTeam": false,
   "thirds": 0,
   "withDrawnRate": 0
+ },
+ "黄巾2-唐周叛众": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "想拿我去领赏？先问过我手里这把符剑！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "出卖同门的人，也配谈黄天？"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾3-卜己符阵": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "东郡卜己在此！活人入阵，死骨成丹！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "拿活人炼符，也敢称太平？"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾3-大祭酒伏兵": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "阳城符阵未破，尔等休想离开荒村！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "符灯再多，也照不亮你们的退路。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾4-梁仲宁祭卫": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "大贤良师病重，地公将军还在坛上！谁也不许过河！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "河都干了，你的援军也过不来。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾4-黄邵援军": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "广宗还没破！汝南黄邵带弟兄来援！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "援军？就在这枯河滩上截下你。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾4-张牛角黑山": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "黑山张牛角在此！黄巾未灭，冀州还有我们！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "冀州的火，不能再让它烧到村落。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾5-张曼成残部": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "南阳黄巾，起于饥民！今日便用你们的血再祭黄天！"
+       },
+       {
+        "index": -2,
+        "name": "",
+        "our": false,
+        "text": "张帅，赵弘与你同死！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "你们的黄天，早被你们自己烧成了焦土。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
+ },
+ "黄巾5-管亥死士": {
+  "events": [
+   {
+    "scripts": [
+     {
+      "kind": "talk",
+      "lines": [
+       {
+        "index": -1,
+        "name": "",
+        "our": false,
+        "text": "青州管亥在此！宛城还没破，谁也别想过去！"
+       },
+       {
+        "index": -2,
+        "name": "",
+        "our": false,
+        "text": "别跟他们废话，冲出去！"
+       },
+       {
+        "index": 1,
+        "name": "",
+        "our": true,
+        "text": "宛城的最后一战，就在此处了结。"
+       }
+      ]
+     }
+    ],
+    "turn": -1,
+    "when": "start"
+   }
+  ],
+  "failedKeepScene": false,
+  "tempTeam": false,
+  "thirds": 0,
+  "withDrawnRate": 0
  }
 }
